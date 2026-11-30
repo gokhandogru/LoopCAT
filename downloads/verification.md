@@ -1,4 +1,37 @@
-# LoopCAT 0.0.4-dev.20261130.1 release verification
+# LoopCAT 0.0.4-dev.20261130.2 release verification
+
+Verified and published on 30 November 2026.
+
+- [GitHub prerelease and all twelve assets](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.2)
+- [Successful all-platform workflow](https://github.com/gokhandogru/LoopCAT/actions/runs/46464008629)
+- [Release manifest with sizes, SHA-256 hashes and direct URLs](latest-release.json)
+- [Public downloads website](https://loopcat-downloads.gokhan-dogru.chatgpt.site/)
+
+## Source and download verification
+
+The release tag and all application builds use commit `661f433b23d92d4372de24fc0136d048b852a4ab`. The source fingerprint is `3d142ec542d25cdb9c4eacf885f842d0b643f9c3e52d24d21f302a6bfbdf5917`, giving build ID `0.0.4-dev.20261130.2+source.3d142ec542d2`. Later download-only commits do not change this packaged source snapshot.
+
+The release contains ten application packages: Windows installer and portable EXE/ZIP, universal macOS DMG/ZIP, Linux x64 AppImage/DEB and a ZIP containing both, and the web ZIP. The Mac installation guide and combined checksum file bring the total to twelve assets.
+
+Downloaded CI artifacts passed local checksum and all-platform artifact validation. Windows/web build receipts matched the exact source identity and repository mirror bytes. The Linux wrapper's decoded AppImage and DEB matched their original hashes, and the AppImage retains executable permissions. All twelve uploaded assets matched GitHub's stored SHA-256 digests and byte sizes; anonymous requests to every public download returned HTTP 200 with the expected content length. The public checksum file was downloaded and matched the prepared bytes. The release tag points to the recorded source commit. Repository ZIP mirrors pass `verify-repository-downloads.cjs`.
+
+## Platform verification
+
+All seven workflow jobs passed: Windows, macOS, Linux, static web, Apple Silicon launch, Intel Mac launch and combined release-bundle verification. The unit suite passed all 1,863 tests. Release checks also cover browser workflows, file formats, Exchange, accessibility, Resources, native window lifecycle, packaged launch, artifact integrity, Electron fuses and platform checksums. Windows translation-package, returned-work and resource-recovery checks passed. Firefox and WebKit Resources checks passed in the static-web job. Both native Mac launch checks used the exact distributed universal archive.
+
+## Tutorial invitation verification
+
+Fourteen focused invitation and locale tests passed. Production renderer verification confirmed that test-harness markers are excluded. The built web package contains the published Google Form URL. Tests of both registered desktop external-link handlers accepted that exact URL and rejected eleven altered or unrelated URL variants; OS-level browser launching was stubbed in that handler test.
+
+Browser checks of the corresponding hosted-app preview confirmed no invitation on the first session, a nonmodal invitation on the second, **Not now** persisting across reload, focus returning to **New project**, and the permanent **Workspace → Tutorials and feedback** link opening the live form. Local policy tests cover 30-day postponement and permanent suppression on the device. Downloads and app use remain available without registration; the form link contains no translation content.
+
+## Qualification limits
+
+This remains a development preview. Windows packages are unsigned; macOS uses ad-hoc signatures without Developer ID signing or notarization. Passing automated checks does not establish that every workflow is bug-free. The previously recorded large-resource cold-load performance target remains open; this release did not repeat that benchmark.
+
+---
+
+# Historical verification: 0.0.4-dev.20261130.1
 
 Verified and published on 30 November 2026.
 
