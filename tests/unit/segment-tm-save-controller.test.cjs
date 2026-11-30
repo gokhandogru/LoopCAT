@@ -108,6 +108,71 @@ test("SegmentTmSaveController saves the active segment, refreshes matches, and r
   assert.deepEqual(harness.statuses, [["Segment saved to TM", "saved"]]);
 });
 
+test("SegmentTmSaveController preserves explicit manual saves and errors for ordinary segments needing review", async () => {
+  const { createSegmentTmSaveController } = await moduleAt("src/features/editor/segment-tm-save-controller.js");
+  const segment = { id: "s1", source: "Source", target: "Target", status: "draft", reviewState: "needs-review" };
+  const harness = createHarness(createSegmentTmSaveController, { segment });
+  assert.equal(await harness.controller.save(segment), harness.savedEntry);
+  assert.equal(await harness.controller.saveActive(), harness.savedEntry);
+  assert.deepEqual(harness.statuses, [["Segment saved to TM", "saved"]]);
+  assert.equal(segment.reviewState, "needs-review");
+  assert.equal(segment.status, "draft");
+
+  const failed = createHarness(createSegmentTmSaveController, {
+    segment,
+    beforeSaveError: new Error("Simulated TM save failure")
+  });
+  assert.equal(await failed.controller.saveActive(), null);
+  assert.deepEqual(failed.statuses, [["Simulated TM save failure", "dirty"]]);
+  assert.equal(
+    failed.calls.some(([name]) => name === "saveEntry"),
+    false
+  );
+});
+
+test("SegmentTmSaveController requires eligible returned assignment work for both manual entry points", async () => {
+  const { createSegmentTmSaveController } = await moduleAt("src/features/editor/segment-tm-save-controller.js");
+  const reviewed = {
+    id: "s1",
+    source: "Source {name}",
+    target: "Target {name}",
+    status: "confirmed",
+    reviewState: "reviewed",
+    tags: [{ text: "{name}" }],
+    assignmentProvenance: {
+      assignmentId: "a1",
+      reviewPolicy: "needs-review",
+      ownerReviewedAt: "2026-11-30T00:00:00Z",
+      ownerReviewedTarget: "Target {name}"
+    }
+  };
+  for (const patch of [
+    { reviewState: "needs-review" },
+    { reviewState: "blocked" },
+    { status: "draft" },
+    { invalid: true },
+    { assignmentProvenance: { assignmentId: "a1", reviewPolicy: "needs-review" } },
+    {
+      target: "Target",
+      assignmentProvenance: { ...reviewed.assignmentProvenance, ownerReviewedTarget: "Target" }
+    }
+  ]) {
+    const segment = { ...reviewed, ...patch };
+    const harness = createHarness(createSegmentTmSaveController, { segment });
+    assert.equal(await harness.controller.save(segment), null);
+    assert.equal(await harness.controller.saveActive(), null);
+    assert.equal(
+      harness.calls.some(([name]) => ["beforeSave", "saveEntry", "markDirty", "refreshMatches"].includes(name)),
+      false
+    );
+    assert.deepEqual(harness.statuses, []);
+  }
+  const allowed = createHarness(createSegmentTmSaveController, { segment: reviewed });
+  assert.equal(await allowed.controller.save(reviewed), allowed.savedEntry);
+  assert.equal(await allowed.controller.saveActive(), allowed.savedEntry);
+  assert.deepEqual(allowed.statuses, [["Segment saved to TM", "saved"]]);
+});
+
 test("SegmentTmSaveController preserves active eligibility and status suppression", async () => {
   const { createSegmentTmSaveController } = await moduleAt("src/features/editor/segment-tm-save-controller.js");
   const missingProject = createHarness(createSegmentTmSaveController, { project: null });
