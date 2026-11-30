@@ -1,4 +1,45 @@
-# LoopCAT 0.0.4-dev.20261127.1 release verification
+# LoopCAT 0.0.4-dev.20261130.1 release verification
+
+Verified and published on 30 November 2026.
+
+- [GitHub prerelease and all twelve assets](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1)
+- [Successful all-platform workflow](https://github.com/gokhandogru/LoopCAT/actions/runs/46414806055)
+- [Release manifest with sizes, SHA-256 hashes and direct URLs](latest-release.json)
+- [Public downloads website](https://loopcat-downloads.gokhan-dogru.chatgpt.site/)
+
+## Source and download verification
+
+The release tag and all application builds use commit `d652c4bfe3ff752505281e816391ab9d3fd42600`. The source fingerprint is `db3cc4d245f8ce958b8b6f31b575497aad4a927fe4d7004cb90d085e3787608f`, giving build ID `0.0.4-dev.20261130.1+source.db3cc4d245f8`. Download-only commits do not change this packaged source snapshot.
+
+The release contains ten application packages: Windows installer and portable EXE/ZIP, universal macOS DMG/ZIP, Linux x64 AppImage/DEB and a ZIP containing both, and the web ZIP. The Mac installation guide and combined checksum file bring the total to twelve assets.
+
+Downloaded CI artifacts passed local checksum and all-platform artifact validation. Windows/web build receipts matched the exact source identity and repository mirror bytes. The Linux wrapper's extracted AppImage and DEB matched their original hashes. All twelve uploaded assets matched GitHub's stored SHA-256 digests and byte sizes; anonymous requests to every public download returned HTTP 200 with the expected content length. The release tag points to the recorded source commit. Repository ZIP mirrors pass `verify-repository-downloads.cjs`.
+
+## Platform and translation-package verification
+
+All seven workflow jobs passed: Windows, macOS, Linux, static web, Apple Silicon launch, Intel Mac launch and combined release-bundle verification. The unit suite passed all 1,853 tests. Release checks also cover browser workflows, file formats, Exchange, accessibility, Resources, native window lifecycle, packaged launch, artifact integrity, Electron fuses and platform checksums.
+
+The final Windows build passed the translation-package journey across three isolated profiles and three completed-file batches. Evidence includes conflict resolution, duplicate-return protection, owner review, term proposals, canceled/failed exports, restart recovery, keyboard access, narrow RTL layout and 23 UI states with no reported UX failures. The workflow retains the `Translation-packages-evidence` artifact.
+
+TM and TB lookups passed after same-profile and isolated-profile import, reopening, repair and restart. Exact TM matches scored 100, fuzzy matches scored 73, terminology and QA matches were present, disabled resources were excluded, and packaged TM/TB snapshots stayed read-only. Editor suggestions were checked as well as the lookup APIs.
+
+The first Windows attempt timed out at the Resources Save and next page-boundary check. The complete local Resources journey passed, and a single retry passed the Windows job without changing source. Earlier release preparation corrected outdated schema fixtures, preserved ordinary explicit Save to TM behavior while enforcing assignment review eligibility, and preserved scoped terminology graph links in shared package conversion.
+
+## Website verification
+
+Sites version 9 was published from commit `915f8925c994129b3f5a391e9404ac9958ca68d1`. Its bundled release feed includes all current assets. The page now describes assignments, completed-file returns, review and index recovery; the English online manual includes the package workflow. Existing public access, counters, other manuals and earlier news remain available. The downloadable Word guide retains its stated September date.
+
+Browser checks verified all ten package selections against the November 30 release. Both Mac chip choices resolved to the universal DMG and ZIP through the guide-first dialog. The updated screenshot and manual loaded on the published website, its release badge and primary download showed the new version, and the inspected desktop viewport had no horizontal overflow. Desktop and narrower preview layouts were visually inspected. JavaScript syntax checks and the Worker build passed.
+
+## Qualification and performance limits
+
+This is a development preview. Windows is unsigned; macOS uses ad-hoc signatures without Developer ID signing or notarization. Passing automated checks does not establish that every workflow is bug-free.
+
+The local 100,000-entry Resources benchmark measured a 4,806 ms cold query against a 2,000 ms target, a 1 ms warm query, a 153 ms search and a 33 ms maximum timer gap. The optional cold-load performance target was missed and remains open; it is not reported as release-qualified performance.
+
+---
+
+# Historical verification: 0.0.4-dev.20261127.1
 
 Verified and published on 27 November 2026.
 
