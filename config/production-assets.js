@@ -53,7 +53,7 @@
   ]);
 
   return Object.freeze({
-    appVersion: "0.0.4-dev.20261130.1",
+    appVersion: "0.0.4-dev.20261130.2",
     contractVersion: 1,
     runtimeAssets,
     offlineAssets,

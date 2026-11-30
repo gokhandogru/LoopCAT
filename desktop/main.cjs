@@ -9,6 +9,7 @@ const { attachPersistenceClose } = require("./persistence-close.cjs");
 const { createResourceEditorWindows, createQuitCoordinator } = require("./resource-editor-windows.cjs");
 const { createVerifiedExports } = require("./verified-export.cjs");
 const { createNativeLocalization } = require("./ui-localization.cjs");
+const { isTutorialFeedbackUrl } = require("./tutorial-feedback.cjs");
 const nativeUi = createNativeLocalization(require("./ui-catalogs.json"));
 // A normal launch reads the atomically committed database. Reconstruction is
 // reserved for the renderer-crash route and explicit recovery operations.
@@ -496,6 +497,7 @@ function isAllowedAppNavigationUrl(url) {
 }
 
 function isExternalHttpsUrl(url) {
+  if (isTutorialFeedbackUrl(url)) return true;
   try {
     const parsed = new URL(url);
     const searchKeys = [...parsed.searchParams.keys()];

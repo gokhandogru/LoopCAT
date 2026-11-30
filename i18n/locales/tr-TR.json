@@ -3859,6 +3859,15 @@
     "packages.worker.cancelled": "Paket işlemi iptal edildi",
     "packages.worker.retry": "Paket işleyicisi yanıt vermiyor. İşlemi yeniden deneyin.",
     "packages.copy.source": "Kopyalanan belgenin kaynağı değişti.",
-    "packages.recovery.update": "Bu çeviri paketi yedeğini geri yüklemek için Loopcat’i güncelleyin."
+    "packages.recovery.update": "Bu çeviri paketi yedeğini geri yüklemek için Loopcat’i güncelleyin.",
+    "ui.tutorial.menu": "Eğitimler ve geri bildirim",
+    "ui.tutorial.title": "Ücretsiz canlı eğitimlerle LoopCAT’i öğrenin",
+    "ui.tutorial.description": "İngilizce düzenlenen ücretsiz eğitimlere katılın veya nelerin işe yaradığını ve nelerin geliştirilebileceğini bizimle paylaşın.",
+    "ui.tutorial.signup": "Ücretsiz eğitimlerden haberdar olmak istiyorum",
+    "ui.tutorial.feedback": "Deneyiminizi paylaşın",
+    "ui.tutorial.later": "Şimdi değil",
+    "ui.tutorial.never": "Bir daha sorma",
+    "ui.tutorial.note": "Tarihler yakında duyurulacak. Bir Google Formu açılır. Geri bildirim için e-posta adresinizi paylaşmanız isteğe bağlıdır.",
+    "ui.tutorial.close": "Eğitim davetini kapat"
   }
 }

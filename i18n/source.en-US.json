@@ -64011,6 +64011,69 @@
       "locations": [
         "src/features/assignments/package-exchange-client.js"
       ]
+    },
+    "ui.tutorial.menu": {
+      "message": "Tutorials and feedback",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.title": {
+      "message": "Learn LoopCAT with free live tutorials",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.description": {
+      "message": "Join free guided sessions in English, or tell us what worked and what could improve.",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.signup": {
+      "message": "Notify me about free tutorials",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.feedback": {
+      "message": "Share your experience",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.later": {
+      "message": "Not now",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.never": {
+      "message": "Don't ask again",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.note": {
+      "message": "Dates coming soon. Opens a Google Form. Sharing your email is optional for feedback.",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
+    },
+    "ui.tutorial.close": {
+      "message": "Dismiss tutorial invitation",
+      "description": "Optional live tutorial and feedback invitation.",
+      "locations": [
+        "index.html"
+      ]
     }
   }
 }

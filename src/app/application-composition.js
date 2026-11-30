@@ -28,6 +28,7 @@ import { createCommandPersistenceService } from "../features/editor/command-pers
 import { createRecentProjectCache } from "../features/projects/recent-project-cache.js";
 import { sortProjects } from "../features/projects/project-order.js";
 import { installSubtitleController } from "../features/editor/subtitle-controller.js";
+import { installTutorialInvitation } from "../features/workspace/tutorial-invitation-controller.js";
 import { createAssignmentPackageService } from "../features/assignments/assignment-package-service.js";
 import { createAssignmentService } from "../features/assignments/assignment-service.js";
 import {
@@ -6795,8 +6796,16 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     const started = applicationStartupController.start();
     started
       .then(async () => {
-        await refreshSharedResources();
         if (window.location.hash === "#resources") await openResourceLibrary();
+        installTutorialInvitation({
+          document,
+          window,
+          storage: localStorage,
+          sessionStorage,
+          getView: () => applicationStore.getState().navigation.view,
+          isBusy: () => Boolean(state.importTask || document.querySelector("#workspaceRecoveryPanel:not(.hidden)"))
+        });
+        await refreshSharedResources();
       })
       .catch(console.warn);
     return started;

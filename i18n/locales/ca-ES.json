@@ -3859,6 +3859,15 @@
     "packages.worker.cancelled": "S’ha cancel·lat l’operació del paquet",
     "packages.worker.retry": "El procés del paquet ha deixat de respondre. Torneu a provar l’operació.",
     "packages.copy.source": "Ha canviat l’original del document copiat.",
-    "packages.recovery.update": "Actualitzeu el Loopcat per restaurar aquesta còpia de seguretat del paquet de traducció."
+    "packages.recovery.update": "Actualitzeu el Loopcat per restaurar aquesta còpia de seguretat del paquet de traducció.",
+    "ui.tutorial.menu": "Tutorials i comentaris",
+    "ui.tutorial.title": "Aprèn a fer servir el LoopCAT amb tutorials gratuïts en directe",
+    "ui.tutorial.description": "Participa en sessions guiades gratuïtes en anglès o explica’ns què ha funcionat i què es podria millorar.",
+    "ui.tutorial.signup": "Avisa’m dels tutorials gratuïts",
+    "ui.tutorial.feedback": "Comparteix la teva experiència",
+    "ui.tutorial.later": "Ara no",
+    "ui.tutorial.never": "No m’ho tornis a preguntar",
+    "ui.tutorial.note": "Les dates s’anunciaran aviat. S’obre un formulari de Google. Pots enviar comentaris sense indicar el correu electrònic.",
+    "ui.tutorial.close": "Tanca la invitació als tutorials"
   }
 }

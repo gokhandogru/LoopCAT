@@ -84,6 +84,7 @@
                 title="Open the LoopCAT Beginner's Guide"
                 >Beginner Guide</a
               >
+              <a id="tutorialFeedbackLink" class="menu-item workspace-guide-link" data-i18n="ui.tutorial.menu" hidden>Tutorials and feedback</a>
               <button id="aboutBtn" type="button">About LoopCAT</button>
               <details class="workspace-submenu">
                 <summary>Projects</summary>
@@ -235,6 +236,21 @@
           </section>
 
           <div id="projectsView" class="projects-view">
+            <section id="tutorialInvitation" class="tutorial-invitation" aria-labelledby="tutorialInvitationTitle" hidden>
+              <img src="./icons/loopcat-loopbird-mono.svg" alt="" width="48" height="48" />
+              <div class="tutorial-invitation-copy">
+                <h2 id="tutorialInvitationTitle" data-i18n="ui.tutorial.title">Learn LoopCAT with free live tutorials</h2>
+                <p data-i18n="ui.tutorial.description">Join free guided sessions in English, or tell us what worked and what could improve.</p>
+                <div class="tutorial-invitation-actions">
+                  <a class="button primary" data-tutorial-form data-i18n="ui.tutorial.signup">Notify me about free tutorials</a>
+                  <a class="button" data-tutorial-form data-i18n="ui.tutorial.feedback">Share your experience</a>
+                  <button id="tutorialInvitationLater" type="button" data-i18n="ui.tutorial.later">Not now</button>
+                  <button id="tutorialInvitationNever" type="button" data-i18n="ui.tutorial.never">Don't ask again</button>
+                </div>
+                <p class="tutorial-invitation-note" data-i18n="ui.tutorial.note">Dates coming soon. Opens a Google Form. Sharing your email is optional for feedback.</p>
+              </div>
+              <button id="tutorialInvitationClose" type="button" class="tutorial-invitation-close" aria-label="Dismiss tutorial invitation" data-i18n-aria-label="ui.tutorial.close">×</button>
+            </section>
             <div class="projects-header">
               <div>
                 <h2>Projects</h2>

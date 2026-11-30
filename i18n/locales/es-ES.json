@@ -3859,6 +3859,15 @@
     "packages.worker.cancelled": "Package operation canceled",
     "packages.worker.retry": "Package worker stopped responding. Retry the operation.",
     "packages.copy.source": "The copied document source changed.",
-    "packages.recovery.update": "Update Loopcat to restore this translation-package backup."
+    "packages.recovery.update": "Update Loopcat to restore this translation-package backup.",
+    "ui.tutorial.menu": "Tutoriales y comentarios",
+    "ui.tutorial.title": "Aprende a usar LoopCAT con tutoriales gratuitos en directo",
+    "ui.tutorial.description": "Participa en sesiones guiadas gratuitas en inglés o cuéntanos qué ha funcionado y qué podríamos mejorar.",
+    "ui.tutorial.signup": "Avisadme de los tutoriales gratuitos",
+    "ui.tutorial.feedback": "Comparte tu experiencia",
+    "ui.tutorial.later": "Ahora no",
+    "ui.tutorial.never": "No volver a preguntar",
+    "ui.tutorial.note": "Pronto anunciaremos las fechas. Abre un formulario de Google. Puedes enviar comentarios sin indicar tu correo electrónico.",
+    "ui.tutorial.close": "Cerrar la invitación a los tutoriales"
   }
 }
