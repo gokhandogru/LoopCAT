@@ -220,7 +220,7 @@ test("close snoozes and Don't ask again suppresses the banner", async () => {
 
 test("secondary resource windows never count or prompt, and an unconfigured form exposes no dead link", async () => {
   const { TUTORIAL_INVITATION_STORAGE_KEY } = await loadPolicy();
-  for (const hash of ["#resource/tm/id", "#app-workflow-test"]) {
+  for (const hash of ["#resource/tm/id", "#resource/tb/id"]) {
     const h = await harness({ hash });
     h.state.now = 3000;
     h.state.tick();

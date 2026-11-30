@@ -17,7 +17,7 @@ export function installTutorialInvitation({
   if (!panel || !menuLink || !tutorialFeedback.isTutorialFeedbackUrl(formUrl, formUrl)) return null;
 
   const policy = createTutorialInvitationPolicy({ storage, sessionStorage, now });
-  const mainWindow = !/^#(?:resource\/|app-workflow-test$)/.test(window.location.hash);
+  const mainWindow = !window.location.hash.startsWith("#resource/");
   const links = [menuLink, ...panel.querySelectorAll("a[data-tutorial-form]")];
   let lastInteraction = now();
   let mounted = false;

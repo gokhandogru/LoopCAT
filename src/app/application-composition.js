@@ -6797,14 +6797,16 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     started
       .then(async () => {
         if (window.location.hash === "#resources") await openResourceLibrary();
-        installTutorialInvitation({
-          document,
-          window,
-          storage: localStorage,
-          sessionStorage,
-          getView: () => applicationStore.getState().navigation.view,
-          isBusy: () => Boolean(state.importTask || document.querySelector("#workspaceRecoveryPanel:not(.hidden)"))
-        });
+        if (!LOOPCAT_TEST_BUILD) {
+          installTutorialInvitation({
+            document,
+            window,
+            storage: localStorage,
+            sessionStorage,
+            getView: () => applicationStore.getState().navigation.view,
+            isBusy: () => Boolean(state.importTask || document.querySelector("#workspaceRecoveryPanel:not(.hidden)"))
+          });
+        }
         await refreshSharedResources();
       })
       .catch(console.warn);
