@@ -88,7 +88,8 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     assert(Boolean(document.querySelector('link[rel="manifest"]')), "installable app manifest linked");
     const workflowDatabase = await storageApi.openDatabase();
     assert(
-      workflowDatabase.version === 10 &&
+      workflowDatabase.version === storageConstants.SCHEMA_VERSION &&
+        workflowDatabase.objectStoreNames.contains("assignmentRecords") &&
         workflowDatabase.objectStoreNames.contains("documentVersions") &&
         workflowDatabase.objectStoreNames.contains("versionSegments") &&
         workflowDatabase.objectStoreNames.contains("fileLifecycleReceipts") &&
@@ -101,9 +102,9 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
         workflowDatabase.objectStoreNames.contains("termDesignations") &&
         workflowDatabase.objectStoreNames.contains("resourceDrafts") &&
         workflowDatabase.objectStoreNames.contains("resourceOperations") &&
-        storageConstants.PROJECT_PACKAGE_SCHEMA_VERSION === 8 &&
-        storageConstants.BACKUP_SCHEMA_VERSION === 9,
-      "schema 10 preserves shared resources, resource drafts, and file history while portable schemas remain versioned independently"
+        storageConstants.PROJECT_PACKAGE_SCHEMA_VERSION === 9 &&
+        storageConstants.BACKUP_SCHEMA_VERSION === 10,
+      "declared schema preserves assignments, shared resources, resource drafts, and file history while portable schemas remain versioned independently"
     );
     const productionMockAiSelector = "#mock" + "AiSuggestionBtn";
     assert(!document.querySelector(productionMockAiSelector), "production UI does not expose mock AI suggestions");
