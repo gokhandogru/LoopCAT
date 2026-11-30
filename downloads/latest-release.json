@@ -1,77 +1,83 @@
 {
   "schemaVersion": 1,
-  "version": "0.0.4-dev.20261127.1",
+  "version": "0.0.4-dev.20261130.1",
   "channel": "development-preview",
-  "releaseUrl": "https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1",
-  "sourceCommit": "5942ea519e235a86ed854cdd0ead0c506a281c08",
-  "verificationRun": "https://github.com/gokhandogru/LoopCAT/actions/runs/46014416062",
-  "verifiedAt": "2026-11-27T14:30:41.994Z",
+  "releaseUrl": "https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1",
+  "sourceCommit": "d652c4bfe3ff752505281e816391ab9d3fd42600",
+  "verificationRun": "https://github.com/gokhandogru/LoopCAT/actions/runs/46414806055",
+  "verifiedAt": "2026-11-30T12:42:47.832Z",
   "artifacts": [
     {
-      "name": "LoopCAT-0.0.4-dev.20261127.1-universal-mac.zip",
-      "bytes": 218821713,
-      "sha256": "ccf487a3b3429b7195f11d985f12287b1c3aba3cdc30a3f773b252064dcde538",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT-0.0.4-dev.20261127.1-universal-mac.zip"
+      "name": "LoopCAT-0.0.4-dev.20261130.1-universal-mac.zip",
+      "bytes": 219460256,
+      "sha256": "1f9f4d5367320348639e63bd6689e5a40ec6e05644efffc12d6b1fdc7f0ec6ba",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT-0.0.4-dev.20261130.1-universal-mac.zip"
     },
     {
-      "name": "LoopCAT-0.0.4-dev.20261127.1-universal.dmg",
-      "bytes": 218830805,
-      "sha256": "bc2c0cdf08555802cd84be2e8268fcad658b5ab3de8770d977b55d8fb9113888",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT-0.0.4-dev.20261127.1-universal.dmg"
+      "name": "LoopCAT-0.0.4-dev.20261130.1-universal.dmg",
+      "bytes": 219503453,
+      "sha256": "1750d960917b8871f6bce7a5391f6ea9240da3341163aca7927d92561c485371",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT-0.0.4-dev.20261130.1-universal.dmg"
     },
     {
-      "name": "LoopCAT-0.0.4-dev.20261127.1.AppImage",
-      "bytes": 129709556,
-      "sha256": "f26d37b68691b5d8dfc8316f9ca6b0c03508555ba1b28cd4af67fde7cb37629f",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT-0.0.4-dev.20261127.1.AppImage"
+      "name": "LoopCAT-0.0.4-dev.20261130.1.AppImage",
+      "bytes": 130377803,
+      "sha256": "92721e7d305f369b0ad410ea818abd00dcae15c1669387a22818146d849c4ba9",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT-0.0.4-dev.20261130.1.AppImage"
     },
     {
       "name": "LoopCAT-macOS-INSTALL.txt",
       "bytes": 4876,
       "sha256": "1aeacb40361a47331592638635b8d4a4f62dc57cda2df2fcc601a75bf82f76f5",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT-macOS-INSTALL.txt"
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT-macOS-INSTALL.txt"
     },
     {
-      "name": "LoopCAT.0.0.4-dev.20261127.1.exe",
-      "bytes": 100810573,
-      "sha256": "807b4ba14447fc8e3a5f33d14cfa1f019f165cdf783fc7939ce1ac274a440b5b",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.0.0.4-dev.20261127.1.exe"
+      "name": "LoopCAT.0.0.4-dev.20261130.1.Portable.zip",
+      "bytes": 101351881,
+      "sha256": "0c4911ef72560af309e8ed91320d9f01d6bc4966db89510d75f906826d402093",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.0.0.4-dev.20261130.1.Portable.zip"
     },
     {
-      "name": "LoopCAT.0.0.4-dev.20261127.1.Portable.zip",
-      "bytes": 100872885,
-      "sha256": "479ffd8732fd9c5d466caf629396e7587bfd4d5f0e37a6c3c9aff4d524cd0a94",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.0.0.4-dev.20261127.1.Portable.zip"
+      "name": "LoopCAT.0.0.4-dev.20261130.1.exe",
+      "bytes": 101287726,
+      "sha256": "39b9f47f8d78cdb4d8f415c7ac31c83eec16585dcb61e985b5796ca6281d3221",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.0.0.4-dev.20261130.1.exe"
     },
     {
-      "name": "LoopCAT.Setup.0.0.4-dev.20261127.1.exe",
-      "bytes": 100970912,
-      "sha256": "e64bb29a8bc59bba6171d6a625e4428bd5b835f4aa575dcf4635e4ae9b2594ec",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.Setup.0.0.4-dev.20261127.1.exe"
+      "name": "LoopCAT.Linux.x64.0.0.4-dev.20261130.1.zip",
+      "bytes": 232047285,
+      "sha256": "b5150ea13693ce285e97d23827aa3a00e6b0e2db1bfb30f64be12f25e551d810",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Linux.x64.0.0.4-dev.20261130.1.zip"
     },
     {
-      "name": "LoopCAT.Web.0.0.4-dev.20261127.1.zip",
-      "bytes": 10262975,
-      "sha256": "7706e416335ebe6d542d445ac24984dc85c2aedb8d7985b46fe5b45aecaad89e",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.Web.0.0.4-dev.20261127.1.zip"
+      "name": "LoopCAT.Setup.0.0.4-dev.20261130.1.exe",
+      "bytes": 101448071,
+      "sha256": "da90b943a3659374da277f4044899be84c4e25088b3e7f079788dbdcd9ea48b0",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Setup.0.0.4-dev.20261130.1.exe"
     },
     {
-      "name": "LoopCAT.Windows.Setup.0.0.4-dev.20261127.1.zip",
-      "bytes": 101027185,
-      "sha256": "f905f5e616aaa64e3aba5d70d8eee0d691cd35ec03c90b3c9d76b2caa09663aa",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.Windows.Setup.0.0.4-dev.20261127.1.zip"
+      "name": "LoopCAT.Web.0.0.4-dev.20261130.1.zip",
+      "bytes": 14025535,
+      "sha256": "0c6af9757ea73c8cc5b0c8934e6bbce312f4ac20400304665d04e756d4b2e478",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Web.0.0.4-dev.20261130.1.zip"
     },
     {
-      "name": "loopcat_0.0.4-dev.20261127.1_amd64.deb",
-      "bytes": 101703140,
-      "sha256": "8019a5767c756fcaded6ebf3913086a5daaed4cbad21fa29f7844a0ffd0483bd",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/loopcat_0.0.4-dev.20261127.1_amd64.deb"
+      "name": "LoopCAT.Windows.Setup.0.0.4-dev.20261130.1.zip",
+      "bytes": 101506239,
+      "sha256": "1cfae3a4c65a625177de523a989777dd4e5d20c498cce11fd8c0f5c782e3586e",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Windows.Setup.0.0.4-dev.20261130.1.zip"
+    },
+    {
+      "name": "loopcat_0.0.4-dev.20261130.1_amd64.deb",
+      "bytes": 102148236,
+      "sha256": "f60cab262385dec60f611469f9cd12f49a5d505ef5a8862eacf7b11313d8e170",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/loopcat_0.0.4-dev.20261130.1_amd64.deb"
     },
     {
       "name": "SHA256SUMS.txt",
-      "bytes": 1051,
-      "sha256": "2a0b9775d1a3a8769fc787d43e3f05a620d8dec97ef140a916cdb845c9f73d5a",
-      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/SHA256SUMS.txt"
+      "bytes": 1160,
+      "sha256": "7f9f32e544a5bf267d3a043b6c9b51779fcc9fac3d3428b5c2bfc8472aa23c92",
+      "url": "https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/SHA256SUMS.txt"
     }
   ]
 }
