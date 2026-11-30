@@ -102,3 +102,30 @@ test("preflight failure prevents every write and releases the busy guard", async
   await assert.rejects(service.run({ project, segments: [row("a")] }), /Missing TM/);
   assert.equal(writes, 0);
 });
+
+test("one eligibility gate rejects pending review, forged review labels, stale trust and invalid protected tags", async () => {
+  const { eligibleForTmUpdate } = await load();
+  const provenance = { assignmentId: "a", reviewPolicy: "needs-review", acceptedAt: "now", acceptedTarget: "Ziel" };
+  for (const overrides of [
+    { reviewState: "needs-review" },
+    { reviewState: "blocked" },
+    { invalid: true },
+    { assignmentProvenance: provenance, reviewState: "reviewed" },
+    { assignmentProvenance: { ...provenance, reviewPolicy: "trusted", acceptedTarget: "Old target" } },
+    { tags: [{ text: "{name}" }] }
+  ])
+    assert.equal(eligibleForTmUpdate(row("a", overrides)), false);
+  assert.equal(
+    eligibleForTmUpdate(row("a", { assignmentProvenance: { ...provenance, reviewPolicy: "trusted" } })),
+    true
+  );
+  assert.equal(
+    eligibleForTmUpdate(
+      row("a", {
+        reviewState: "reviewed",
+        assignmentProvenance: { ...provenance, ownerReviewedAt: "now", ownerReviewedTarget: "Ziel" }
+      })
+    ),
+    true
+  );
+});

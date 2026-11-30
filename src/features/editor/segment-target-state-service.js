@@ -110,6 +110,12 @@ export function createSegmentTargetStateService(options) {
     adjustSubtitleBoundaries(segment, String(segment.target || ""), nextTarget);
     segment.target = nextTarget;
     segment.status = nextStatus;
+    if (segment.assignmentProvenance && segment.assignmentProvenance.ownerReviewedTarget !== nextTarget) {
+      segment.assignmentProvenance = { ...segment.assignmentProvenance };
+      delete segment.assignmentProvenance.ownerReviewedAt;
+      delete segment.assignmentProvenance.ownerReviewedTarget;
+      segment.reviewState = "needs-review";
+    }
     if (reason !== "pretranslate") delete segment.tmPretranslation;
   }
 
@@ -128,6 +134,9 @@ export function createSegmentTargetStateService(options) {
       tmPretranslation: optionalField(segment, "tmPretranslation"),
       aiPretranslation: optionalField(segment, "aiPretranslation"),
       reviewState: optionalField(segment, "reviewState"),
+      ...(segment?.assignmentProvenance
+        ? { assignmentProvenance: optionalField(segment, "assignmentProvenance") }
+        : {}),
       aiApplication: optionalField(segment, "aiApplication"),
       ...(segment?.subtitle ? { subtitle: optionalField(segment, "subtitle") } : {})
     };
@@ -147,6 +156,8 @@ export function createSegmentTargetStateService(options) {
     applyOptionalField(segment, "tmPretranslation", patch?.tmPretranslation);
     applyOptionalField(segment, "aiPretranslation", patch?.aiPretranslation);
     applyOptionalField(segment, "reviewState", patch?.reviewState);
+    if (patch?.assignmentProvenance || segment.assignmentProvenance)
+      applyOptionalField(segment, "assignmentProvenance", patch?.assignmentProvenance);
     applyOptionalField(segment, "aiApplication", patch?.aiApplication);
     if (
       patch?.subtitle?.present &&

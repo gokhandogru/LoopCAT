@@ -95,3 +95,26 @@ test("SegmentConfirmationStateService validates boundaries and exposes an immuta
   const { service } = createHarness(createSegmentConfirmationStateService);
   assert.equal(Object.isFrozen(service), true);
 });
+
+test("returned confirmation records owner approval for the exact target but translator confirmation never grants it", async () => {
+  const { createSegmentConfirmationStateService } = await moduleAt(
+    "src/features/editor/segment-confirmation-state-service.js"
+  );
+  const { service } = createHarness(createSegmentConfirmationStateService);
+  const base = {
+    target: "Corrected target",
+    status: "confirmed",
+    reviewState: "needs-review",
+    assignmentProvenance: { assignmentId: "a", reviewPolicy: "needs-review" }
+  };
+  const owner = structuredClone(base);
+  service.confirm(owner, { project: { id: "owner" } });
+  assert.equal(owner.reviewState, "reviewed");
+  assert.equal(owner.assignmentProvenance.ownerReviewedTarget, "Corrected target");
+  assert.ok(owner.assignmentProvenance.ownerReviewedAt);
+  const translator = structuredClone(base);
+  service.confirm(translator, { project: { assignmentContext: { role: "translator" } } });
+  assert.equal(translator.assignmentProvenance.ownerReviewedAt, undefined);
+  assert.notEqual(translator.reviewState, "reviewed");
+  assert.throws(() => service.confirm({ ...base, reviewState: "blocked" }), /blocked translation/);
+});

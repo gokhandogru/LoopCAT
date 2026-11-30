@@ -28,7 +28,7 @@ function fakeButton() {
 function createHarness(createStructuralSegmentController, overrides = {}) {
   const splitButton = fakeButton();
   const mergeButton = fakeButton();
-  const project = { id: "p1" };
+  const project = { id: "p1", ...overrides.project };
   let segments = structuredClone(
     overrides.segments || [
       {
@@ -145,6 +145,7 @@ function createHarness(createStructuralSegmentController, overrides = {}) {
     status: { set: (message, mode) => statuses.push([message, mode]) },
     ids: { segment: () => "s-created" },
     clock: { now: () => "created" },
+    beforeSourceChange: overrides.beforeSourceChange,
     testHooks: overrides.testHooks
   });
 
@@ -161,6 +162,45 @@ function createHarness(createStructuralSegmentController, overrides = {}) {
     statuses
   };
 }
+
+test("owner cancellation of the active-assignment source warning stops split and merge before writes", async () => {
+  const { createStructuralSegmentController } = await loadFactory();
+  for (const action of ["split", "merge"]) {
+    const warned = [];
+    const harness = createHarness(createStructuralSegmentController, {
+      beforeSourceChange(projectId, documentId) {
+        warned.push([projectId, documentId]);
+        return Promise.resolve(false);
+      }
+    });
+    const original = structuredClone(harness.segments());
+    assert.equal(await harness.controller[action](), null);
+    assert.deepEqual(warned, [["p1", "d1"]]);
+    assert.deepEqual(harness.segments(), original);
+    assert.deepEqual(harness.calls, []);
+    assert.deepEqual(harness.created, {});
+  }
+});
+
+test("translator assignment scope blocks split and merge before warnings, commands or persistence", async () => {
+  const { createStructuralSegmentController } = await loadFactory();
+  for (const action of ["split", "merge"]) {
+    let warningCalls = 0;
+    const harness = createHarness(createStructuralSegmentController, {
+      project: { assignmentContext: { role: "translator", assignmentId: "assignment-1" } },
+      beforeSourceChange() {
+        warningCalls += 1;
+        return Promise.resolve(true);
+      }
+    });
+    const original = structuredClone(harness.segments());
+    assert.equal(await harness.controller[action](), null);
+    assert.equal(warningCalls, 0);
+    assert.deepEqual(harness.calls, []);
+    assert.deepEqual(harness.segments(), original);
+    assert.match(harness.statuses.at(-1)[0], /Assigned source segments cannot be split or merged/);
+  }
+});
 
 test("structural controller maps split cursors outside protected ranges and owns action listener lifecycle", async () => {
   const { createStructuralSegmentController } = await loadFactory();

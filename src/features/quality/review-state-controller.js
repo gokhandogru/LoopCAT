@@ -1,3 +1,5 @@
+import { recordAssignmentOwnerReview } from "../editor/assignment-review-state.js";
+
 /**
  * Owns quick review-state toggle, command, persistence, optional activity,
  * presentation synchronization, and failure-recovery orchestration. Segment
@@ -8,10 +10,10 @@
  *   commands: { bus: { execute: (command: any) => Promise<unknown> }, create: (options: object) => any, changed: () => void },
  *   selection: { getActiveIndex: () => number },
  *   mutation: { toggle: (segment: any, reviewState: string) => void, touch: (segment: any) => unknown, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown },
- *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any) => Promise<unknown> },
- *   restoration: { restoreCommand: (segmentId: string, snapshot: any) => Promise<unknown> | unknown },
+ *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any) => Promise<unknown>, saveReviewAtomic?: (segment: any, previous: any) => Promise<unknown> },
+ *   restoration: { restoreCommand: (segmentId: string, snapshot: any, options?: { resourceAware: boolean }) => Promise<unknown> | unknown },
  *   activity: { log: (segment: any, project: any, summary: string) => Promise<unknown> | unknown },
- *   presentation: { syncState: (reviewState: string) => void, renderReview: () => void, updateRow: (index: number) => void, renderHistory: () => void },
+ *   presentation: { syncState: (reviewState: string) => void, renderReview: () => void, updateRow: (index: number) => void, renderHistory: () => void, renderProgress?: () => void },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   describeState: (reviewState: string) => string,
@@ -89,19 +91,24 @@ export function createReviewStateController(options) {
     const project = editorSessionStore.getProject();
     if (!project || !segment) return undefined;
     const snapshot = structuredClone(segment);
+    let savingRevision = 0;
     try {
       const command = commands.create({
         projectId: project.id,
         segmentId: segment.id,
         beforeSnapshot: snapshot,
-        restoreSnapshot: (nextSnapshot) => restoration.restoreCommand(segment.id, nextSnapshot),
+        restoreSnapshot: (nextSnapshot) =>
+          restoration.restoreCommand(segment.id, nextSnapshot, { resourceAware: true }),
         applyFirst: async () => {
           mutation.toggle(segment, reviewState);
+          recordAssignmentOwnerReview(segment, project);
           mutation.touch(segment);
+          savingRevision = Number(segment.revision || 0);
           presentation.syncState(segment.reviewState || "");
           persistence.clearPending(segment);
           beforeSave(segment);
-          await persistence.save(segment);
+          if (persistence.saveReviewAtomic) await persistence.saveReviewAtomic(segment, snapshot);
+          else await persistence.save(segment);
           const summary = stateSummary(segment.reviewState);
           try {
             await activity.log(segment, project, summary);
@@ -109,6 +116,7 @@ export function createReviewStateController(options) {
             warn("Review activity log failed.", error);
           }
           presentation.updateRow(selection.getActiveIndex());
+          presentation.renderProgress?.();
           workspace.markDirty();
           return { snapshot: structuredClone(segment), activeSegmentId: segment.id };
         }
@@ -117,11 +125,12 @@ export function createReviewStateController(options) {
       commands.changed();
       status.set(`${stateSummary(segment.reviewState)}; Undo is available`, "saved");
     } catch (error) {
-      mutation.restore(segment, snapshot);
+      if (!savingRevision || Number(segment.revision || 0) <= savingRevision) mutation.restore(segment, snapshot);
       mutation.prepareHistory(segment);
       presentation.renderReview();
       presentation.updateRow(selection.getActiveIndex());
       presentation.renderHistory();
+      presentation.renderProgress?.();
       status.set(error?.message || "Review state save failed", "dirty");
     }
     return undefined;

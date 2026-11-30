@@ -72,7 +72,7 @@ test("v9 upgrade keeps entries and adds local-only draft and operation stores", 
   });
   const h = await setup(t, indexedDB);
   const db = await h.storage.openDatabase();
-  assert.equal(db.version, 10);
+  assert.equal(db.version, 11);
   assert.ok(db.objectStoreNames.contains("resourceDrafts"));
   assert.ok(db.objectStoreNames.contains("resourceOperations"));
   assert.equal((await h.storage.get("tmEntries", tmInput.id)).target, tmInput.target);

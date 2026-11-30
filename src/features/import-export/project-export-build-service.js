@@ -145,7 +145,7 @@ export function createProjectExportBuildService(options) {
       ),
       segments: portable.sanitize(projectSegments, "", [], portableContext),
       ...Object.fromEntries(
-        ["documentVersions", "versionSegments", "fileLifecycleReceipts", "trashEntries"]
+        ["documentVersions", "versionSegments", "fileLifecycleReceipts", "assignmentRecords", "trashEntries"]
           .filter((name) => Array.isArray(committed?.[name]))
           .map((name) => [name, portable.sanitize(committed[name], "", [], portableContext)])
       ),

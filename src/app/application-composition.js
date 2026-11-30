@@ -28,6 +28,18 @@ import { createCommandPersistenceService } from "../features/editor/command-pers
 import { createRecentProjectCache } from "../features/projects/recent-project-cache.js";
 import { sortProjects } from "../features/projects/project-order.js";
 import { installSubtitleController } from "../features/editor/subtitle-controller.js";
+import { createAssignmentPackageService } from "../features/assignments/assignment-package-service.js";
+import { createAssignmentService } from "../features/assignments/assignment-service.js";
+import {
+  createPackageWireService,
+  readExchangePackage,
+  writeExchangePackage,
+  cancelPackageJobs
+} from "../features/assignments/package-exchange-client.js";
+import {
+  createAssignmentController,
+  installAssignmentWorkflowApi
+} from "../features/assignments/assignment-controller.js";
 
 function tmDocumentContextKey(segment, documentIndex = -1) {
   const explicit = String(segment?.contextKey || "").trim();
@@ -2560,6 +2572,27 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   const deliveryExportController = appRuntime.featureFactories.createDeliveryExportController({
     exchange,
+    exportPackageNative: (projectId, documentId, rows) => assignmentService.exportNative(projectId, documentId, rows),
+    savePackageNative: async (filename, result) => {
+      const destination = await createVerifiedOutputService(window).choose(filename, result.mime, {
+        verification: "bytes"
+      });
+      if (!destination) return applicationDownloadController.download(filename, result.bytes, result.mime);
+      try {
+        const writer = destination.writable.getWriter();
+        try {
+          for (let offset = 0; offset < result.bytes.length; offset += 1024 * 1024)
+            await writer.write(result.bytes.subarray(offset, offset + 1024 * 1024));
+          await writer.close();
+        } finally {
+          writer.releaseLock();
+        }
+        return await destination.verify(result.digest);
+      } catch (error) {
+        await destination.abort?.().catch(() => {});
+        throw error;
+      }
+    },
     session: {
       getProject: editorSessionStore.getProject,
       getSegments: editorSessionStore.getSegments,
@@ -2692,6 +2725,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
         }
         return commandPersistence.run([segment], () => confirmSegmentWithMainTm(project, segment, context));
       },
+      restoreAtomic: (project, segment) =>
+        commandPersistence.run([segment], () => restoreSegmentWithMainTm(project, segment)),
       saveToTm: segmentTmSaveController.save,
       logActivity: (segment, project) =>
         projectActivityController.log(
@@ -4290,6 +4325,22 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     status: { set: applicationSaveStatusController.set }
   });
   const structuralSegmentController = appRuntime.featureFactories.createStructuralSegmentController({
+    beforeSourceChange: async (projectId, documentId) => {
+      const records = await storageApi.getAllByIndex("assignmentRecords", "projectId", projectId);
+      if (
+        !records.some(
+          (row) =>
+            row.kind === "owner" &&
+            row.files.some(
+              (file) => file.documentId === documentId && ["prepared", "sent", "pending"].includes(file.status)
+            )
+        )
+      )
+        return true;
+      return uiLocalizationService.confirm(
+        "This file has an active translator assignment. Changing segmentation will block its return. Continue and reissue the file afterward?"
+      );
+    },
     elements: {
       splitButton: els.splitSegmentBtn,
       mergeButton: els.mergeNextBtn
@@ -5423,7 +5474,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     importProjectPackage: async (file) => {
       await autosaveService.flush();
-      return projectImportRestoreController.importProjectPackage(file);
+      const pkg = await readExchangePackage(file, (value) => fileImportService.parseJson(value, "Project package"));
+      if (
+        ["translation-package", "return-package"].includes(pkg?.type) ||
+        ["loopcat-translation-package", "loopcat-return-package"].includes(pkg?.format)
+      )
+        return assignmentController.importData(pkg);
+      return projectImportRestoreController.importProjectPackageData(pkg, { sourceName: file.name });
     },
     restoreBackup: async (file) => {
       await autosaveService.flush();
@@ -6053,7 +6110,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     persistence: {
       clearPending: commandPersistence.clear,
-      save: saveSegment
+      save: saveSegment,
+      saveReviewAtomic: (segment) =>
+        segment.assignmentProvenance
+          ? commandPersistence.run([segment], () =>
+              compatibilityModules.tm.reviewSegmentWithMainTm(editorSessionStore.getProject(), segment)
+            )
+          : saveSegment(segment)
     },
     activity: {
       log: (segment) =>
@@ -6063,6 +6126,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
         })
     },
     presentation: {
+      renderProgress: segmentProgressPresentationService.render,
       renderReview: (options = {}) =>
         qualityReviewController?.renderReview?.({
           segment: applicationActiveSegmentService.get(),
@@ -6152,10 +6216,17 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     persistence: {
       clearPending: commandPersistence.clear,
-      save: saveSegment
+      save: saveSegment,
+      saveReviewAtomic: (segment) =>
+        segment.assignmentProvenance
+          ? commandPersistence.run([segment], () =>
+              compatibilityModules.tm.reviewSegmentWithMainTm(editorSessionStore.getProject(), segment)
+            )
+          : saveSegment(segment)
     },
     restoration: {
-      restoreCommand: (segmentId, snapshot) => segmentCommandRestorationController.restoreSnapshot(segmentId, snapshot)
+      restoreCommand: (segmentId, snapshot, options) =>
+        segmentCommandRestorationController.restoreSnapshot(segmentId, snapshot, options)
     },
     activity: {
       log: (segment, _project, summary) =>
@@ -6165,6 +6236,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
         })
     },
     presentation: {
+      renderProgress: segmentProgressPresentationService.render,
       syncState: (reviewState) => qualityReviewController?.syncReviewState?.(reviewState),
       renderReview: () =>
         qualityReviewController?.renderReview?.({ segment: applicationActiveSegmentService.get(), force: false }),
@@ -6420,6 +6492,18 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     document,
     session: editorSessionStore,
     service: fileLifecycleService,
+    assignmentWarning: async (projectId, documentId) => {
+      const assignments = await storageApi.getAllByIndex("assignmentRecords", "projectId", projectId);
+      return assignments.some(
+        (row) =>
+          row.kind === "owner" &&
+          row.files.some(
+            (file) => file.documentId === documentId && ["prepared", "sent", "pending"].includes(file.status)
+          )
+      )
+        ? "This file has an active translator assignment. Changing its source or segmentation will block normal merging of that return. Reissue the affected file after the change."
+        : "";
+    },
     translate: uiLocalizationService.source,
     accept: els.projectFileImportInput.accept,
     encodingOptions: () => encodingApi.TEXT_ENCODING_OPTIONS,
@@ -6463,6 +6547,129 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     restoreMany: (ids) => fileLifecycleService.restoreTrash(ids)
   });
+  const packageWire = createPackageWireService();
+  storageApi.setExchangeBackupValidator(packageWire.validateBackup);
+  const assignmentService = createAssignmentService({
+    storage: storageApi,
+    wire: packageWire,
+    packages: createAssignmentPackageService({ sanitize: sanitizePortableValue, makeId }),
+    makeId,
+    prepareTm: (project, segments) =>
+      compatibilityModules.tm.prepareSegmentsTmMutation(
+        project,
+        segments.filter((segment) => linguistics.eligibleForTmUpdate(segment)),
+        { recordReviewReceipt: false }
+      ),
+    rebuildIndexes: async () => {
+      await rebuildAllTmIndexes();
+      await rebuildAllTermIndexes();
+    },
+    validateTargets: async (project, segments) => {
+      for (const segment of segments) {
+        if (protectedTagInspectionService.missing(segment).length)
+          throw new Error(
+            "A target has missing or invalid protected tags. Correct it before returning or merging the file."
+          );
+      }
+      for (const documentId of new Set(segments.map((segment) => segment.documentId))) {
+        const file = project.documents.find((item) => item.id === documentId);
+        if (!file) throw new Error("An assigned file no longer exists.");
+        const rows = segments.filter((segment) => segment.documentId === documentId);
+        if (await assignmentService.exportNative(project.id, documentId, rows)) continue;
+        if (file.type === "docx")
+          await buildTargetDocx(
+            { ...project, docxStructure: project.docxStructures?.[file.id] || project.docxStructure },
+            rows
+          );
+        else if (XLIFF_DOCUMENT_TYPES.has(file.type))
+          await buildTargetXliff(project, rows, project.localizationStructures?.[file.id]);
+        else await buildLocalizationFile(file.type, rows, project.localizationStructures?.[file.id]);
+      }
+    }
+  });
+  const assignmentController = createAssignmentController({
+    document,
+    service: assignmentService,
+    session: editorSessionStore,
+    translate: uiLocalizationService.source,
+    flush: autosaveService.flush,
+    setupResources: async (project) => {
+      const links = (project.resourceLinks || []).filter((link) => ["tm", "termbase"].includes(link.type));
+      const definitions = links.some((link) => !link.resourceId) ? await storageApi.getAll("resources") : [];
+      return (
+        await Promise.all(
+          links.map(async (link) => {
+            const entryStore = link.type === "tm" ? "tmEntries" : "terms";
+            if (link.resourceId) {
+              const [resource, entryCount] = await Promise.all([
+                storageApi.get("resources", link.resourceId),
+                storageApi.countByIndex(entryStore, "resourceId", link.resourceId)
+              ]);
+              return resource && { ...resource, entryCount };
+            }
+            const name = link.cachedName || link.name;
+            if (!name) return null;
+            const resource = definitions.find(
+              (item) =>
+                item.type === link.type &&
+                item.name === name &&
+                (item.type !== "tm" ||
+                  (item.sourceLang === project.sourceLang && item.targetLang === project.targetLang) ||
+                  (!item.sourceLang &&
+                    !item.targetLang &&
+                    item.languagePair === project.sourceLang + "::" + project.targetLang))
+            );
+            const entryCount = resource?.id
+              ? await storageApi.countByIndex(entryStore, "resourceId", resource.id)
+              : await storageApi.countByIndex(entryStore, link.type === "tm" ? "tmName" : "termBaseName", name);
+            return { ...(resource || { type: link.type, name }), legacyName: name, entryCount };
+          })
+        )
+      ).filter(Boolean);
+    },
+    needsTranslation: (row) => Boolean(row.source?.trim()) && !linguistics.isPreservedXliffLayout(row),
+    packageFilename: (name) => applicationDownloadController.safeFilename(name),
+    confirm: (message) => window.confirm(message),
+    resources: () => storageApi.getAll("resources"),
+    cancelPackage: cancelPackageJobs,
+    readPackage: (file) =>
+      readExchangePackage(file, (value) => fileImportService.parseJson(value, "Assignment package")),
+    writePackage: async (pkg, rawName) => {
+      const filename = applicationDownloadController.safeFilename(rawName);
+      const common = ["loopcat-translation-package", "loopcat-return-package"].includes(pkg.format);
+      const destination = await createVerifiedOutputService(window).choose(
+        filename,
+        "application/zip",
+        common ? { verification: "bytes" } : {}
+      );
+      try {
+        if (common)
+          return await writeExchangePackage(pkg, destination, applicationDownloadController.download, filename);
+        const { writeArchive } = await import("../features/import-export/archive-worker-client.js");
+        const written = await writeArchive(pkg, destination?.writable);
+        return destination
+          ? await destination.verify(written.digest)
+          : applicationDownloadController.download(filename, written.data, "application/zip");
+      } catch (error) {
+        await destination?.abort?.().catch(() => {});
+        throw error;
+      }
+    },
+    showDialog: (dialog) =>
+      focusController.showModal(dialog, {
+        initialFocus: dialog.querySelector("h2"),
+        returnTarget: document.activeElement
+      }),
+    refresh: async (projectId) => {
+      if (editorSessionStore.getProject()?.id === projectId) await refreshFileLifecycle(projectId);
+      else workspaceDirtyStateController.mark(projectId);
+    },
+    openProject: async (projectId) => {
+      await projectCollectionLoadController.load(false);
+      await projectOpenController.open(projectId);
+    }
+  });
+  installAssignmentWorkflowApi(window, assignmentService, assignmentController);
   const subtitleController = installSubtitleController({
     session: editorSessionStore,
     application: applicationStore,

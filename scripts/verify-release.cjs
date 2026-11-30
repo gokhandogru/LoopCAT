@@ -2166,11 +2166,21 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/createProjectOpenController\(/g) || []).length === 1 &&
-    (appJs.match(/\bprojectOpenController\.open\b/g) || []).length === 7 &&
+    (appJs.match(/\bprojectOpenController\.open\b/g) || []).length === 8 &&
     (appWorkflowDriverJs.match(/\bprojectOpenController\.open\b/g) || []).length === 12,
   "app.js must compose one project-open controller and all characterized application and workflow consumers must call it directly."
 );
-const appWithoutInjectedNavigationOpen = appJs.replace("applicationNavigation?.openProject?.(...args)", "");
+const assignmentProjectOpenAdapter =
+  "openProject: async (projectId) => { await projectCollectionLoadController.load(false); await projectOpenController.open(projectId); }";
+assertIncludes(
+  applicationCompositionJs.replace(/\s+/g, " "),
+  assignmentProjectOpenAdapter,
+  "assignment navigation must reload the project collection and delegate opening to ProjectOpenController."
+);
+const appWithoutInjectedNavigationOpen = appJs
+  .replace(/\s+/g, " ")
+  .replace("applicationNavigation?.openProject?.(...args)", "")
+  .replace(assignmentProjectOpenAdapter, "");
 assert(
   !/\bopenProject\b/.test(appWithoutInjectedNavigationOpen) && !/\bopenProject\b/.test(appWorkflowDriverJs),
   "openProject must not return to app.js or the workflow driver after project-open extraction."
@@ -2369,9 +2379,9 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/createProjectCollectionLoadController\(/g) || []).length === 1 &&
-    (appJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 8 &&
+    (appJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 9 &&
     (appWorkflowDriverJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 12,
-  "app.js must compose one project-collection load controller and all seven application and twelve workflow consumers must call it directly."
+  "app.js must compose one project-collection load controller and all nine application and twelve workflow consumers must call it directly."
 );
 assert(
   !/\bloadProjects\b/.test(appJs) && !/\bloadProjects\b/.test(appWorkflowDriverJs),
@@ -2850,7 +2860,7 @@ for (const [method, appCount, workflowCount] of [
   ["clearMemory", 0, 1],
   ["hasUnsaved", 1, 0],
   ["ids", 2, 0],
-  ["mark", 44, 6],
+  ["mark", 45, 6],
   ["markProjects", 3, 0],
   ["markProjectsUsingResource", 6, 1],
   ["prune", 1, 1],
@@ -4305,7 +4315,9 @@ assertCompositionReferences("qaResultsController.render", [
   "async function refreshSharedResources("
 ]);
 assert(
-  /next\.navigation\.projectId !== previous\.navigation\.projectId\s*\|\|\s*next\.navigation\.documentId !== previous\.navigation\.documentId\s*\)\s*\{\s*editorSessionStore\.replaceQaChecks\(\[\]\);\s*editorSessionStore\.replaceQualityRiskQueue\(null\);\s*qaResultsController\.render\(\);/.test(appJs),
+  /next\.navigation\.projectId !== previous\.navigation\.projectId\s*\|\|\s*next\.navigation\.documentId !== previous\.navigation\.documentId\s*\)\s*\{\s*editorSessionStore\.replaceQaChecks\(\[\]\);\s*editorSessionStore\.replaceQualityRiskQueue\(null\);\s*qaResultsController\.render\(\);/.test(
+    appJs
+  ),
   "switching project or document scope must discard stale findings and risks before rendering QA."
 );
 assert(
@@ -6434,10 +6446,14 @@ assertIncludes(
 for (const boundary of [
   "const resourceLibraryWorkspace = createResourceLibraryController({",
   "openEditor: (descriptor) => appRuntime.platform.openResourceEditor(descriptor)",
-  "window.addEventListener(\"loopcat-resources-changed\", scheduleResourceRefresh)",
+  'window.addEventListener("loopcat-resources-changed", scheduleResourceRefresh)',
   "const dirty = await storageApi.listResourceDirtyProjects();"
 ]) {
-  assertIncludes(appJs, boundary, `the Resources library must preserve its dedicated-editor and shared-change boundary: ${boundary}.`);
+  assertIncludes(
+    appJs,
+    boundary,
+    `the Resources library must preserve its dedicated-editor and shared-change boundary: ${boundary}.`
+  );
 }
 for (const removedHelper of [
   "renderResourcesContent",
@@ -6954,6 +6970,20 @@ assert(
     !appEntryJs.includes("/* LOOPCAT_TEST_WORKFLOW_DRIVER */") &&
     applicationCompositionJs.includes("/* LOOPCAT_TEST_WORKFLOW_DRIVER */"),
   "ApplicationComposition must consume explicit inputs and remain the sole lexical workflow-driver insertion boundary."
+);
+assertIncludes(
+  applicationCompositionJs,
+  "storageApi.setExchangeBackupValidator(packageWire.validateBackup);",
+  "ApplicationComposition must register exchange backup validation through its injected storage boundary."
+);
+assertIncludes(
+  storageJs,
+  "const validate = exchangeBackupValidator;",
+  "exchange backup restoration must use the explicitly registered validator rather than a global feature lookup."
+);
+assert(
+  !storageJs.includes("window.CatHan?.packageExchange") && !storageJs.includes("window.CatHan.packageExchange"),
+  "storage must not rediscover the exchange validator from a mutable global feature registry."
 );
 for (const testName of [
   "application entry is a bootstrap-only explicit composition call below 300 lines",
@@ -7626,8 +7656,8 @@ assert(
 
 assertIncludes(
   storageJs,
-  "const DB_VERSION = 10;",
-  "storage.js local database schema must be version 10 after adding resource drafts and operation recovery."
+  "const DB_VERSION = 11;",
+  "storage.js local database schema must be version 11 after adding assignment records."
 );
 assertIncludes(
   validationJs,
@@ -7636,13 +7666,13 @@ assertIncludes(
 );
 assertIncludes(
   validationJs,
-  "const MAX_PACKAGE_SCHEMA_VERSION = 8;",
-  "validation.js must identify package schema version 7 as the current maximum."
+  "const MAX_PACKAGE_SCHEMA_VERSION = 9;",
+  "validation.js must identify assignment-aware package schema version 9 as the current maximum."
 );
 assertIncludes(
   validationJs,
-  "const MAX_BACKUP_SCHEMA_VERSION = 9;",
-  "validation.js must accept schema-8 history backups while preserving legacy Trash data."
+  "const MAX_BACKUP_SCHEMA_VERSION = 10;",
+  "validation.js must accept schema-10 assignment backups while preserving legacy history and Trash data."
 );
 assertIncludes(
   workspaceStorageJs,
@@ -7653,11 +7683,11 @@ assert(
   !appJs.includes("storageConstants?.SCHEMA_VERSION ||"),
   "app.js must not use a stale numeric schema fallback when writing packages or backups."
 );
-assertIncludes(packageFormatDocs, "Current version: `8`", "Project-package documentation must name schema version 7.");
+assertIncludes(packageFormatDocs, "Current version: `9`", "Project-package documentation must name schema version 9.");
 assertIncludes(
   packageFormatDocs,
-  "`3` through `8`",
-  "Project-package documentation must describe the accepted schema range 3 through 7."
+  "`3` through `9`",
+  "Project-package documentation must describe the accepted schema range 3 through 9."
 );
 assert(
   modernizationFixture.schemaVersion === 5,
@@ -7748,8 +7778,10 @@ assert(
   "package.json verify:browser-runner script must execute the browser test runner."
 );
 assert(
-  packageJson.scripts?.["verify:resources"] === "node scripts/build-renderer.cjs && node scripts/verify-resource-workspace.cjs" &&
-    packageJson.scripts?.["verify:resource-browsers"] === "node scripts/build-renderer.cjs && node scripts/verify-resource-browsers.cjs" &&
+  packageJson.scripts?.["verify:resources"] ===
+    "node scripts/build-renderer.cjs && node scripts/verify-resource-workspace.cjs" &&
+    packageJson.scripts?.["verify:resource-browsers"] ===
+      "node scripts/build-renderer.cjs && node scripts/verify-resource-browsers.cjs" &&
     packageJson.scripts?.["verify:resource-native"] === "node scripts/verify-resource-native.cjs",
   "Resources desktop and Firefox/WebKit verification must exercise the built production renderer."
 );
@@ -12235,8 +12267,15 @@ for (const snippet of [
   "const metrics = sourceWordMetrics(segment)",
   "words += metrics.words",
   "countingComplete &&= metrics.countingComplete",
-  "return { total, confirmed, draft, words, percent, ...(countingComplete ? {} : { countingComplete: false }) }",
-  "const { total, confirmed, words, countingComplete } = projectProgress(getSegments())",
+  "if (segment.reviewState || segment.assignmentProvenance) reviewTracked = true",
+  'if (segment.reviewState === "reviewed") reviewed += 1',
+  'if (segment.reviewState === "needs-review") needsReview += 1',
+  "...(reviewTracked ? { reviewed, needsReview } : {})",
+  "...(countingComplete ? {} : { countingComplete: false })",
+  "const { total, confirmed, words, countingComplete, reviewed, needsReview } = projectProgress(getSegments())",
+  "...(reviewed !== undefined ? { reviewed, needsReview } : {})",
+  "cached.reviewed === undefined",
+  "!getSegments().some((segment) => segment.reviewState || segment.assignmentProvenance)",
   'projectId: getProjectId() || ""',
   "...(countingComplete === false ? { countingComplete } : {})",
   'cached.projectId === (getProjectId() || "")',
@@ -12254,6 +12293,11 @@ for (const snippet of [
     `SegmentProgressService must retain characterized word/progress policy: ${snippet}`
   );
 }
+assertIncludes(
+  segmentProgressServiceJs.replace(/\s+/g, " "),
+  "return { total, confirmed, draft, words, percent, ...(reviewTracked ? { reviewed, needsReview } : {}), ...(countingComplete ? {} : { countingComplete: false }) };",
+  "SegmentProgressService must preserve every legacy progress field and expose review totals only for review-tracked work."
+);
 assertIncludes(appJs, "createSegmentProgressService({", "app.js must compose the checked segment progress service.");
 for (const boundary of [
   "getSegments: () => editorSessionStore.getSegments()",
@@ -12374,8 +12418,8 @@ assert(
   "SegmentProgressPresentationService must follow progress derivation and precede every presentation consumer."
 );
 assert(
-  (appJs.match(/\bsegmentProgressPresentationService\.render\b/g) || []).length === 12,
-  "all 12 application progress consumers must call SegmentProgressPresentationService.render directly."
+  (appJs.match(/\bsegmentProgressPresentationService\.render\b/g) || []).length === 14,
+  "all 14 application progress consumers must call SegmentProgressPresentationService.render directly."
 );
 assert(
   !/function\s+renderProgress\b/.test(appJs) && !/function\s+renderProgress\b/.test(appWorkflowDriverJs),
@@ -12758,13 +12802,21 @@ for (const snippet of [
 }
 for (const [start, end, project, firstEffect] of [
   ["async function save(segment,", "async function saveActive(", "!project", "beforeSave(segment)"],
-  ["async function saveActive(", "return Object.freeze({ save, saveActive })", "!session.getProject()", "const entry = await save("]
+  [
+    "async function saveActive(",
+    "return Object.freeze({ save, saveActive })",
+    "!session.getProject()",
+    "const entry = await save("
+  ]
 ]) {
   const body = functionBody(segmentTmSaveControllerJs, start, end).replace(/\s+/g, " ");
-  const guarded = "if ( !segment || " + project + " || !segment.source.trim() || !segment.target.trim() || linguistics.isPreservedXliffLayout(segment) ) return null";
+  const guarded =
+    "if ( !segment || " +
+    project +
+    ' || !segment.source.trim() || !segment.target.trim() || !linguistics.tmReviewAllowsContribution(segment) || !linguistics.tmProtectedTagsValid(segment) || (segment.assignmentProvenance && segment.status !== "confirmed") || linguistics.isPreservedXliffLayout(segment) ) return null';
   assert(
     body.includes(guarded) && body.indexOf(guarded) < body.indexOf(firstEffect),
-    "Direct and active TM saves must reject missing data, blank text, and preserved structural XLIFF rows before any save effects."
+    "Direct and active TM saves must reject missing data, blank text, unreviewed returns, invalid protected tags, unconfirmed assignment work, and preserved structural XLIFF rows before any save effects."
   );
 }
 assert(
@@ -12977,7 +13029,8 @@ for (const boundary of [
   "getProject: editorSessionStore.getProject",
   "getActiveSegment: applicationActiveSegmentService.get",
   "getNames: projectResourceContextService.termBaseNames",
-  "await findTerms(query)", "await exchange.terms(query)",
+  "await findTerms(query)",
+  "await exchange.terms(query)",
   "localization: uiLocalizationService",
   "text: { escapeHtml: applicationTextSafetyService.escapeHtml }",
   "safeHtml: { replace: replaceSafeHtml }",
@@ -13622,7 +13675,7 @@ assert(
     (appJs.match(/\bfileImportService\.readText\b/g) || []).length === 2 &&
     (appJs.match(/\bfileImportService\.progressDetail\b/g) || []).length === 2 &&
     (appJs.match(/\bfileImportService\.errorReport\b/g) || []).length === 2 &&
-    (appJs.match(/\bfileImportService\.parseJson\b/g) || []).length === 1 &&
+    (appJs.match(/\bfileImportService\.parseJson\b/g) || []).length === 3 &&
     (appJs.match(/\bfileImportService\.runTask\b/g) || []).length === 4 &&
     (appWorkflowDriverJs.match(/\bfileImportService\.readText\b/g) || []).length === 2 &&
     (appWorkflowDriverJs.match(/\bfileImportService\.errorReport\b/g) || []).length === 4 &&
@@ -14093,16 +14146,35 @@ for (const removedHelper of [
   );
 }
 assert(
-  (appJs.match(/\bprojectImportRestoreController\.importProjectPackageData\b/g) || []).length === 1 &&
-    (appJs.match(/\bprojectImportRestoreController\.importProjectPackage\b/g) || []).length === 1 &&
+  (appJs.match(/\bprojectImportRestoreController\.importProjectPackageData\b/g) || []).length === 2 &&
+    (appJs.match(/\bprojectImportRestoreController\.importProjectPackage\b/g) || []).length === 0 &&
     (appJs.match(/\bprojectImportRestoreController\.restoreBackupData\b/g) || []).length === 1 &&
     (appJs.match(/\bprojectImportRestoreController\.restoreBackupFile\b/g) || []).length === 1 &&
     (appWorkflowDriverJs.match(/\bprojectImportRestoreController\.importProjectPackageData\b/g) || []).length === 5 &&
     (appWorkflowDriverJs.match(/\bprojectImportRestoreController\.importProjectPackage\b/g) || []).length === 2 &&
     (appWorkflowDriverJs.match(/\bprojectImportRestoreController\.restoreBackupData\b/g) || []).length === 3 &&
     (appWorkflowDriverJs.match(/\bprojectImportRestoreController\.restoreBackupFile\b/g) || []).length === 2,
-  "ImportExportController, workspace sync, and all workflow package-import/backup-restore consumers must call ProjectImportRestoreController directly."
+  "ordinary project packages and backup restores must retain their direct ProjectImportRestoreController consumers after assignment-package routing."
 );
+const packageImportRouting = functionBody(
+  applicationCompositionJs,
+  "importProjectPackage: async (file) => {",
+  "restoreBackup: async (file) => {"
+).replace(/\s+/g, " ");
+for (const snippet of [
+  "await autosaveService.flush();",
+  'readExchangePackage(file, (value) => fileImportService.parseJson(value, "Project package"))',
+  '["translation-package", "return-package"].includes(pkg?.type)',
+  '["loopcat-translation-package", "loopcat-return-package"].includes(pkg?.format)',
+  "return assignmentController.importData(pkg)",
+  "return projectImportRestoreController.importProjectPackageData(pkg, { sourceName: file.name })"
+]) {
+  assertIncludes(
+    packageImportRouting,
+    snippet,
+    `project package import must retain flush, legacy and shared assignment routing, and ordinary-project delegation: ${snippet}.`
+  );
+}
 for (const testName of [
   "ProjectImportRestoreController rejects invalid packages with exact alert and suppression behavior",
   "ProjectImportRestoreController preserves replace and copy confirmation cancellation",
@@ -14966,7 +15038,7 @@ for (const snippet of [
   'card.className = "concordance-card"',
   "highlight(entry.source, keyword)",
   "highlight(entry.target, keyword)",
-  'new Set([entry.tmName, entry.projectName].filter(Boolean))',
+  "new Set([entry.tmName, entry.projectName].filter(Boolean))",
   "text.escapeHtml(provenance)",
   "version !== searchVersion || session.getProject()?.id !== project.id",
   'insertButton.textContent = localization.source("Insert target")',
@@ -21164,7 +21236,11 @@ assertIncludes(
   "const sourceWordCounts = new WeakMap",
   "SegmentProgressService must cache per-segment source word counts outside persisted project data."
 );
-const projectProgressBody = functionBody(segmentProgressServiceJs, "function projectProgress(segments)", "function activeSummary()");
+const projectProgressBody = functionBody(
+  segmentProgressServiceJs,
+  "function projectProgress(segments)",
+  "function activeSummary()"
+);
 const activeSummaryBody = functionBody(segmentProgressServiceJs, "function activeSummary()", "function refresh(");
 assert(
   (projectProgressBody.match(/for\s*\(const segment of segments\)/g) || []).length === 1 &&
@@ -21647,7 +21723,7 @@ for (const workflowConsumer of [
   );
 }
 assert(
-  (appJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 9 &&
+  (appJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 12 &&
     (appWorkflowDriverJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 3,
   "all application and workflow browser-download consumers must call ApplicationDownloadController directly or through the exact argument-order adapter."
 );
@@ -22294,7 +22370,9 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/\bapplicationActiveSegmentService\.get\b/g) || []).length === 36 &&
-    /refreshInfo:\s*\(\)\s*=>\s*renderSegmentInfo\(\{\s*project:\s*editorSessionStore\.getProject\(\),\s*segment:\s*applicationActiveSegmentService\.get\(\),\s*evidence:\s*qualityWorkbenchController\.evidence\(\)/.test(appJs),
+    /refreshInfo:\s*\(\)\s*=>\s*renderSegmentInfo\(\{\s*project:\s*editorSessionStore\.getProject\(\),\s*segment:\s*applicationActiveSegmentService\.get\(\),\s*evidence:\s*qualityWorkbenchController\.evidence\(\)/.test(
+      appJs
+    ),
   "the original 35 active-segment consumers and the Info tab refresh must read the current segment directly."
 );
 assert(
@@ -23445,7 +23523,11 @@ assert(
     startupTail.includes("applicationStartupController.start()"),
   "top-level startup sequencing must remain owned only by ApplicationStartupController."
 );
-const resourceStartupBridge = functionBody(appJs, "function startApplicationWithResources() {", "if (window.LoopCATDesktop?.consumeRecoveryRequest)");
+const resourceStartupBridge = functionBody(
+  appJs,
+  "function startApplicationWithResources() {",
+  "if (window.LoopCATDesktop?.consumeRecoveryRequest)"
+);
 assert(
   resourceStartupBridge.includes("const started = applicationStartupController.start();") &&
     resourceStartupBridge.includes("await refreshSharedResources();") &&
@@ -25467,7 +25549,12 @@ assertIncludes(
   "the application must bundle the shared language catalog for offline dropdown use."
 );
 const sharedLanguageCatalogJs = readText("src/i18n/language-catalog.js");
-for (const entry of ['["ace-ID", "Acehnese"]', '["cav-ES", "Catalan (Valencia)"]', '["es-419", "Spanish (Latin America)"]', '["ur-Latn-PK", "Urdu (Latin script)"]']) {
+for (const entry of [
+  '["ace-ID", "Acehnese"]',
+  '["cav-ES", "Catalan (Valencia)"]',
+  '["es-419", "Spanish (Latin America)"]',
+  '["ur-Latn-PK", "Urdu (Latin script)"]'
+]) {
   assertIncludes(sharedLanguageCatalogJs, entry, `the shared offline language catalog must retain ${entry}.`);
 }
 assertIncludes(
@@ -26419,7 +26506,8 @@ assertIncludes(
   "The direct-OpenAI controller must ask for action-time confirmation that names optional local context before sending source text."
 );
 assert(
-  openAiSuggestionFunction.indexOf("!(await consent.externalShare({") < openAiSuggestionFunction.indexOf("keys.save(apiKey"),
+  openAiSuggestionFunction.indexOf("!(await consent.externalShare({") <
+    openAiSuggestionFunction.indexOf("keys.save(apiKey"),
   "The direct-OpenAI controller must not save keys before action-time source-sharing confirmation."
 );
 assertIncludes(

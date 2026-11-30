@@ -1816,7 +1816,7 @@ function createWindow(resourceHash = "", resourceType = "", initialHash = "") {
       })
     );
 
-  if (DESKTOP_SMOKE_MODE && !resourceHash) {
+  if (DESKTOP_SMOKE_MODE && !resourceHash && process.env.LOOPCAT_DESKTOP_SMOKE_EXTERNAL !== "1") {
     if (DESKTOP_RESOURCE_SMOKE_MODE) {
       if (!resourceSmokeStarted) {
         resourceSmokeStarted = true;

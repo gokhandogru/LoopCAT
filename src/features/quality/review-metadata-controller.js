@@ -1,3 +1,5 @@
+import { recordAssignmentOwnerReview } from "../editor/assignment-review-state.js";
+
 /**
  * Owns full review-metadata normalization, optional comment creation,
  * persistence, activity logging, presentation updates, and failure recovery.
@@ -5,12 +7,12 @@
  * behind injected boundaries.
  *
  * @param {{
- *   editorSessionStore: { getSegments: () => any[] },
+ *   editorSessionStore: { getSegments: () => any[], getProject?: () => any },
  *   selection: { getActiveIndex: () => number },
  *   mutation: { touch: (segment: any) => unknown, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown },
- *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any) => Promise<unknown> },
+ *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any) => Promise<unknown>, saveReviewAtomic?: (segment: any, previous: any) => Promise<unknown> },
  *   activity: { log: (segment: any) => Promise<unknown> | unknown },
- *   presentation: { renderReview: (options?: { force?: boolean }) => void, updateRow: (index: number) => void, renderHistory: () => void, showError?: (segmentId: string, failed: boolean) => void },
+ *   presentation: { renderReview: (options?: { force?: boolean }) => void, updateRow: (index: number) => void, renderHistory: () => void, renderProgress?: () => void, showError?: (segmentId: string, failed: boolean) => void },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   ids?: { comment?: () => string },
@@ -92,13 +94,17 @@ export function createReviewMetadataController(options) {
     const segment = currentSegment();
     if (!segment) return undefined;
     const snapshot = structuredClone(segment);
+    let savingRevision = 0;
     try {
       presentation.showError?.(segment.id, false);
       applyValues(segment, values);
+      recordAssignmentOwnerReview(segment, editorSessionStore.getProject?.(), now);
       mutation.touch(segment);
+      savingRevision = Number(segment.revision || 0);
       persistence.clearPending(segment);
       beforeSave(segment);
-      await persistence.save(segment);
+      if (persistence.saveReviewAtomic) await persistence.saveReviewAtomic(segment, snapshot);
+      else await persistence.save(segment);
       try {
         await activity.log(segment);
       } catch (error) {
@@ -106,15 +112,17 @@ export function createReviewMetadataController(options) {
       }
       presentation.renderReview({ force: true });
       presentation.updateRow(selection.getActiveIndex());
+      presentation.renderProgress?.();
       workspace.markDirty();
       status.set("Review saved", "saved");
     } catch (error) {
-      mutation.restore(segment, snapshot);
+      if (!savingRevision || Number(segment.revision || 0) <= savingRevision) mutation.restore(segment, snapshot);
       mutation.prepareHistory(segment);
       presentation.renderReview({ force: false });
       presentation.showError?.(segment.id, true);
       presentation.updateRow(selection.getActiveIndex());
       presentation.renderHistory();
+      presentation.renderProgress?.();
       status.set(error?.message || "Review save failed", "dirty");
     }
     return undefined;

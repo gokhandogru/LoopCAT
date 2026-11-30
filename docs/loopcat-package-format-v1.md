@@ -17,7 +17,7 @@ Required fields:
 - `app`: Must be `"LoopCAT"` for new exports. Older `"CatHan"` packages may be imported as legacy packages.
 - `type`: Must be `"project-package"`.
 - `version`: Package contract version. Current value: `1`.
-- `schemaVersion`: Project-package schema version. Current version: `8`. Current accepted range for package import: `3` through `8`; packages from newer schemas must be opened with a newer LoopCAT build. This contract is validated independently from the workspace-manifest version and from any future local-only storage schema.
+- `schemaVersion`: Project-package schema version. Current version: `9`. Current accepted range for package import: `3` through `9`; packages from newer schemas must be opened with a newer LoopCAT build. This contract is validated independently from the workspace-manifest version and from any future local-only storage schema.
 - `exportedAt`: ISO timestamp for package creation.
 - `packageMetadata`: Metadata about the package and storage mode.
 - `project`: Project metadata and settings.
@@ -30,6 +30,7 @@ Optional fields:
 - `sourceAssets`: Source document availability and structure preservation summaries.
 - `activityEvents`: Import, export, QA, AI, and editing activity records.
 - `validationReports`: Validation output captured at export time.
+- `assignmentRecords`: Assignment baselines, recipient bindings, returned-file decisions, term proposals, and merge/term receipts. Schema 9 includes this collection; older packages remain supported.
 
 ## Package Metadata
 
@@ -195,7 +196,7 @@ Derived local indexes, such as the persistent TM token index used for faster mat
 Local Trash and Undo/Redo have different portability rules:
 
 - A single-project `.loopcat.json` package contains the active project state and does not include local Trash entries or the in-memory Undo/Redo command stack.
-- The full browser-backup schema is now version `9` and includes shared resource collections and sanitized `trashEntries` so local deleted items can survive a full-profile backup/restore. The local IndexedDB schema is version `9`.
+- The full browser-backup schema is now version `10` and includes shared resource collections and sanitized `trashEntries` so local deleted items can survive a full-profile backup/restore. The local IndexedDB schema is version `11`.
 - The bounded Undo/Redo command stack is runtime-only and starts empty after an application restart or restore; durable segment history and Trash records remain available through their own data models.
 
 Before packages and backups are written, LoopCAT defensively removes secret-shaped fields such as API keys, tokens, authorization headers, passwords, AI provider trace fields such as `prompt`, `promptTemplate`, `responseId`, `requestId`, `providerRequestId`, `providerResponseId`, and `customEndpoint`, plus browser-only handle fields such as `fileHandle`, `directoryHandle`, and `workspaceHandle` from exported project, segment, resource, and activity records. Original JSON source reconstruction data under `localizationStructures/<documentId>/sourceJson` is path-aware and preserves source-file keys with those names, including common software-localization keys such as `password`, `accessToken`, and `fileHandle`, because they are real file structure rather than LoopCAT metadata. A `sourceJson` object anywhere else is not treated as reconstruction data and must not bypass privacy stripping or validation. Delimited CSV/TSV reconstruction stores those words as row cell values and preserves them for the same reason. `apiKeyMode` is preserved because it records workflow preference, not a credential.
@@ -210,11 +211,11 @@ LoopCAT v1 accepts:
 - Legacy packages with `app: "CatHan"` for import only.
 - Packages whose `schemaVersion` is within the supported range documented above. Workspace-folder recovery and sync listing skip packages from newer unsupported schemas instead of adding them to the manifest.
 
-New exports must always use:
+New whole-project exports use:
 
 - `app: "LoopCAT"`
 - `format: "loopcat-project-package"`
-- `.loopcat.json`
+- `.loopcat.zip` by default, or `.loopcat.json` for the compatibility export.
 
 ## Validation Levels
 
@@ -235,3 +236,11 @@ Schema 7 preserves document versions, archived source/target segments, file Tras
 ### Exchange requirements (project schema 8; backup schema 9)
 
 A project's optional `exchangeRequirements` lists the exact pack ID, version, SHA-256 digest, kind, required flag and optional non-negative priority. It carries no installation, credential or activation. The device binding is stripped on handoff and restore. Installed resources are independent of native linked termbases. The core IndexedDB schema stays at 9. See [LoopCAT Exchange](loopcat-exchange.md).
+
+### November 2026 assignment extension (project schema 9; backup schema 10; database schema 11)
+
+Dedicated `.loopcat-translation.zip` and `.loopcat-return.zip` archives use their own version-1 envelopes. They are dispatched and merged through the assignment workflow, never through whole-project replacement. See [Translation assignments and returns](translation-assignment-packages.md).
+
+Whole-project packages and full replacement backups preserve `assignmentRecords` so a project moved to another device retains its immutable dispatch baselines and return deduplication. Importing a separate project copy or restoring a backup as copies drops those records and strips assignment bindings and segment approval provenance. Copied assignment resources become independent local resources; the original snapshots remain unchanged.
+
+An owner assignment record's original translation package may contain genuine source JSON at `assignmentRecords/<record>/package/project/localizationStructures/<document>/sourceJson`. The same source-content exception used for the main project applies at this specific location and when that record is preserved inside project Trash. Credentials and handle-shaped metadata elsewhere are still stripped or rejected. Baseline and returned-file hashes must remain valid after backup sanitization.

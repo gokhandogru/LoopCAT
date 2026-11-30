@@ -2,6 +2,7 @@ dist
 dist-web
 .cache
 node_modules
+src/vendor
 test-artifacts
 app.js
 ai.js

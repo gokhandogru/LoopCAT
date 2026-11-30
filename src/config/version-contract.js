@@ -1,7 +1,7 @@
 export const VERSION_CONTRACT = Object.freeze({
-  localDatabaseSchema: 10,
-  defaultBackupSchema: 9,
-  projectPackageSchema: 8,
+  localDatabaseSchema: 11,
+  defaultBackupSchema: 10,
+  projectPackageSchema: 9,
   minimumProjectPackageSchema: 3,
   workspaceManifestVersion: 1
 });

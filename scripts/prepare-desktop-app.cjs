@@ -81,6 +81,10 @@ for (const directory of ["desktop", "docs", "icons"]) copyDirectory(directory);
 for (const file of ["README.md", "LICENSE", "NOTICE"]) copyFile(file);
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+for (const name of ["THIRD_PARTY_NOTICES.txt", "PROVENANCE.json", "PROVENANCE.md"]) copyFile("src/vendor/package-exchange-" + name);
+
+for (const name of ["THIRD_PARTY_NOTICES.txt", "PROVENANCE.json", "PROVENANCE.md"]) copyFile("src/vendor/package-exchange-" + name);
+
 const stagedPackage = {
   name: packageJson.name,
   version: packageJson.version,

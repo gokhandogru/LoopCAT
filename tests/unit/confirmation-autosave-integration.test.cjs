@@ -74,6 +74,10 @@ async function harness(t) {
     get: async (store, id) => {
       if (store === "resources" && hooks.beforeResourceRead) await hooks.beforeResourceRead();
       return storage.get(store, id);
+    },
+    commitMutation: async (...args) => {
+      if (hooks.beforeCommit) await hooks.beforeCommit(args[2]);
+      return storage.commitMutation(...args);
     }
   };
   for (const file of ["linguistic-core.js", "tm.js", "project.js"])
@@ -339,4 +343,172 @@ test("genuine conflicts identify the affected records and later commits identify
     1,
     "resolving the UI error must not delete the recovery copy"
   );
+});
+
+test("returned work enters TM only after owner review of the corrected current target, with a durable receipt", async (t) => {
+  const h = await harness(t);
+  const segment = h.segments[0];
+  Object.assign(segment, {
+    target: "Returned",
+    status: "confirmed",
+    reviewState: "needs-review",
+    revision: 1,
+    assignmentProvenance: {
+      assignmentId: "a",
+      dispatchId: "d",
+      returnId: "r",
+      reviewPolicy: "needs-review",
+      acceptedAt: "now",
+      acceptedTarget: "Returned"
+    }
+  });
+  Object.assign(segment, await h.storage.put("segments", segment));
+  await assert.rejects(h.tm.confirmSegmentWithMainTm(h.project, segment), /not eligible/);
+  await assert.rejects(h.tm.updateConfirmedSegmentWithMainTm(h.project, segment), /eligible confirmed/);
+  assert.equal((await h.storage.getAll("tmEntries")).length, 0);
+  segment.target = "Owner correction";
+  const { createSegmentConfirmationStateService } = await load(
+    "src/features/editor/segment-confirmation-state-service.js"
+  );
+  const state = createSegmentConfirmationStateService({
+    targetState: { recordHistory() {}, touch: (row) => row.revision++ },
+    now: () => "2026-11-28T18:00:00Z"
+  });
+  state.confirm(segment, { project: h.project });
+  await h.tm.confirmSegmentWithMainTm(h.project, segment);
+  assert.equal((await h.storage.getAll("tmEntries"))[0].target, "Owner correction");
+  assert.equal(segment.reviewState, "reviewed");
+  assert.equal(segment.assignmentProvenance.ownerReviewedTarget, "Owner correction");
+  const receipts = await h.storage.getAll("assignmentRecords");
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].kind, "tm-review");
+  await h.tm.confirmSegmentWithMainTm(h.project, segment);
+  assert.equal((await h.storage.getAll("tmEntries")).length, 1);
+  assert.equal((await h.storage.getAll("tmContributions")).length, 1);
+  assert.equal((await h.storage.getAll("assignmentRecords")).length, 1);
+});
+
+test("trusted batch preparation coalesces identical TM pairs and atomically preserves separate contributions", async (t) => {
+  const h = await harness(t);
+  for (const segment of h.segments) {
+    Object.assign(segment, {
+      source: "Shared source",
+      target: "Shared target",
+      status: "confirmed",
+      revision: 1,
+      assignmentProvenance: {
+        assignmentId: "a",
+        dispatchId: segment.id,
+        returnId: "r",
+        reviewPolicy: "trusted",
+        acceptedAt: "now",
+        acceptedTarget: "Shared target"
+      }
+    });
+  }
+  const plan = await h.tm.prepareSegmentsTmMutation(h.project, h.segments);
+  assert.equal(plan.entries.length, 1);
+  await h.storage.commitMutation(null, null, plan);
+  assert.equal((await h.storage.getAll("tmEntries")).length, 1);
+  assert.equal((await h.storage.getAll("tmContributions")).length, 2);
+  assert.equal((await h.storage.getAll("assignmentRecords")).length, 2);
+  const restored = await h.storage.get("segments", h.segments[0].id);
+  restored.reviewState = "needs-review";
+  restored.revision++;
+  await h.tm.restoreSegmentWithMainTm(h.project, restored);
+  assert.equal((await h.storage.getAll("tmEntries")).length, 1, "other contribution retains shared entry");
+  assert.equal((await h.storage.getAll("tmContributions")).length, 1);
+});
+
+test("a TM destination change invalidates the entire prepared return contribution", async (t) => {
+  const h = await harness(t);
+  const segment = h.segments[0];
+  Object.assign(segment, { target: "Reviewed target", status: "confirmed", revision: 1 });
+  const plan = await h.tm.prepareSegmentsTmMutation(h.project, [segment]);
+  const current = await h.storage.get("projects", h.project.id);
+  await h.storage.put("projects", { ...current, resourceLinks: [], revision: 1 });
+  await assert.rejects(h.storage.commitMutation(null, null, plan), /changed/);
+  assert.equal((await h.storage.get("segments", segment.id)).target, "");
+  assert.equal((await h.storage.getAll("tmEntries")).length, 0);
+  assert.equal((await h.storage.getAll("tmContributions")).length, 0);
+});
+
+test("withdrawing review preserves a later manual edit to the contributed TM entry", async (t) => {
+  const h = await harness(t);
+  const segment = h.segments[0];
+  Object.assign(segment, {
+    target: "Accepted",
+    status: "confirmed",
+    revision: 1,
+    assignmentProvenance: { assignmentId: "a", reviewPolicy: "trusted", acceptedAt: "now", acceptedTarget: "Accepted" }
+  });
+  await h.tm.confirmSegmentWithMainTm(h.project, segment);
+  const entry = (await h.storage.getAll("tmEntries"))[0];
+  await h.storage.put("tmEntries", { ...entry, target: "Later TM correction", updatedAt: "later" });
+  segment.reviewState = "needs-review";
+  segment.revision++;
+  await h.tm.reviewSegmentWithMainTm(h.project, segment);
+  assert.equal((await h.storage.getAll("tmContributions")).length, 0);
+  assert.equal((await h.storage.getAll("tmEntries"))[0].target, "Later TM correction");
+});
+
+test("a TM edit between review-withdrawal planning and commit preserves the entry and rolls back withdrawal", async (t) => {
+  const h = await harness(t);
+  const segment = h.segments[0];
+  Object.assign(segment, { target: "Accepted", status: "confirmed", revision: 1 });
+  await h.tm.confirmSegmentWithMainTm(h.project, segment);
+  const original = await h.storage.get("segments", segment.id);
+  const entry = (await h.storage.getAll("tmEntries"))[0];
+  const indexes = await h.storage.getAllByIndex("tmTokenIndex", "tmEntryId", entry.id);
+  let edited = false;
+  h.hooks.beforeCommit = async (mutation) => {
+    if (!mutation.changes.some((change) => change.store === "tmEntries" && change.delete)) return;
+    edited = true;
+    await h.storage.put("tmEntries", {
+      ...(await h.storage.get("tmEntries", entry.id)),
+      target: "Concurrent manual correction"
+    });
+  };
+  Object.assign(segment, { status: "draft", reviewState: "needs-review", revision: 2 });
+  await assert.rejects(h.tm.restoreSegmentWithMainTm(h.project, segment), /changed after review/);
+  assert.equal(edited, true);
+  assert.equal((await h.storage.get("tmEntries", entry.id)).target, "Concurrent manual correction");
+  assert.equal((await h.storage.getAll("tmContributions")).length, 1);
+  assert.deepEqual(await h.storage.get("segments", segment.id), original);
+  assert.deepEqual(await h.storage.getAllByIndex("tmTokenIndex", "tmEntryId", entry.id), indexes);
+});
+
+test("a TM edit between reconfirmation planning and commit preserves the previous source entry", async (t) => {
+  const h = await harness(t);
+  const segment = h.segments[0];
+  Object.assign(segment, { target: "First translation", status: "confirmed", revision: 1 });
+  await h.tm.confirmSegmentWithMainTm(h.project, segment);
+  const original = await h.storage.get("segments", segment.id);
+  const previousEntry = (await h.storage.getAll("tmEntries"))[0];
+  let edited = false;
+  h.hooks.beforeCommit = async (mutation) => {
+    if (
+      !mutation.changes.some(
+        (change) => change.store === "tmEntries" && change.delete && change.value.id === previousEntry.id
+      )
+    )
+      return;
+    edited = true;
+    await h.storage.put("tmEntries", {
+      ...(await h.storage.get("tmEntries", previousEntry.id)),
+      target: "Concurrent correction to old source"
+    });
+  };
+  Object.assign(segment, {
+    source: "A different source outside the candidate query",
+    target: "Second translation",
+    revision: 2
+  });
+  await assert.rejects(h.tm.confirmSegmentWithMainTm(h.project, segment), /changed after review/);
+  assert.equal(edited, true);
+  const entries = await h.storage.getAll("tmEntries");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].target, "Concurrent correction to old source");
+  assert.equal((await h.storage.getAll("tmContributions"))[0].tmEntryId, previousEntry.id);
+  assert.deepEqual(await h.storage.get("segments", segment.id), original);
 });
