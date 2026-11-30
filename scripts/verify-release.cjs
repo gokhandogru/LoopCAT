@@ -12813,10 +12813,10 @@ for (const [start, end, project, firstEffect] of [
   const guarded =
     "if ( !segment || " +
     project +
-    ' || !segment.source.trim() || !segment.target.trim() || !linguistics.tmReviewAllowsContribution(segment) || !linguistics.tmProtectedTagsValid(segment) || (segment.assignmentProvenance && segment.status !== "confirmed") || linguistics.isPreservedXliffLayout(segment) ) return null';
+    " || !segment.source.trim() || !segment.target.trim() || (segment.assignmentProvenance && !linguistics.eligibleForTmUpdate(segment)) || linguistics.isPreservedXliffLayout(segment) ) return null";
   assert(
     body.includes(guarded) && body.indexOf(guarded) < body.indexOf(firstEffect),
-    "Direct and active TM saves must reject missing data, blank text, unreviewed returns, invalid protected tags, unconfirmed assignment work, and preserved structural XLIFF rows before any save effects."
+    "Direct and active TM saves must reject missing data, blank text, ineligible assignment returns, and preserved structural XLIFF rows before effects while preserving ordinary explicit manual saves."
   );
 }
 assert(
@@ -12857,6 +12857,8 @@ for (const testName of [
   "SegmentTmSaveController returns null before effects for missing or blank segment inputs",
   "SegmentTmSaveController preserves the exact TM payload, repository result, default project, and dirtiness",
   "SegmentTmSaveController saves the active segment, refreshes matches, and reports success by default",
+  "SegmentTmSaveController preserves explicit manual saves and errors for ordinary segments needing review",
+  "SegmentTmSaveController requires eligible returned assignment work for both manual entry points",
   "SegmentTmSaveController preserves active eligibility and status suppression",
   "SegmentTmSaveController reports primary and post-save refresh failures without throwing",
   "SegmentTmSaveController propagates silent failures and runs the pre-save hook before the repository",
