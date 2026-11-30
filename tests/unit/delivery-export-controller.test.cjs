@@ -253,6 +253,30 @@ function createHarness(createDeliveryExportController, overrides = {}) {
 const names = (calls) => calls.map(([name]) => name);
 const firstCall = (calls, name) => calls.find(([callName]) => callName === name);
 
+test("confirmed needs-review targets export with a warning without changing review or provenance", async () => {
+  const { createDeliveryExportController } = await moduleAt("src/features/import-export/delivery-export-controller.js");
+  for (const method of ["exportTargetText", "exportTargetDocx", "exportXliff12", "exportXliff22"]) {
+    const h = createHarness(createDeliveryExportController);
+    Object.assign(h.segments[0], {
+      status: "confirmed",
+      reviewState: "needs-review",
+      assignmentProvenance: { assignmentId: "a" }
+    });
+    const before = structuredClone(h.segments);
+    await h.controller[method]();
+    assert.match(firstCall(h.calls, "confirm")[1], /still need review/);
+    assert.equal(h.calls.filter(([name]) => name === "download").length, 1);
+    assert.deepEqual(h.segments, before);
+  }
+  const blocked = createHarness(createDeliveryExportController, { validationReport: { ok: true, canExport: false } });
+  blocked.segments[0].reviewState = "needs-review";
+  await blocked.controller.exportTargetDocx();
+  assert.equal(
+    blocked.calls.some(([name]) => name === "download" || name === "confirm"),
+    false
+  );
+});
+
 test("DeliveryExportController preserves scoped Target TXT planning, confirmation, filename, activity, and warning status", async () => {
   const { createDeliveryExportController } = await moduleAt("src/features/import-export/delivery-export-controller.js");
   const harness = createHarness(createDeliveryExportController, {

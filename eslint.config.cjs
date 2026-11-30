@@ -25,7 +25,7 @@ const safetyRules = {
 
 module.exports = [
   {
-    ignores: ["dist/**", "dist-web/**", ".cache/**", "node_modules/**", "test-artifacts/**"]
+    ignores: ["dist/**", "dist-web/**", ".cache/**", "node_modules/**", "test-artifacts/**", "src/vendor/**"]
   },
   {
     files: ["src/**/*.js", "config/**/*.js", "storage.js", "workspace-storage.js", "worker-client.js", "regex-worker.js", "ai.js", "docx.js", "localization.js", "project.js"],

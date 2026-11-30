@@ -226,6 +226,18 @@ jobs:
         if: matrix.signingPlatform == 'win'
         run: pnpm run verify:tm-bulk-update
 
+      - name: Verify translation packages, returned work and resource lookup recovery
+        if: matrix.signingPlatform == 'win'
+        run: pnpm run verify:assignments
+
+      - name: Preserve translation package verification evidence
+        if: always() && matrix.signingPlatform == 'win'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Translation-packages-evidence
+          path: output/assignment-verification/
+          if-no-files-found: ignore
+
       - name: Verify desktop wrapper
         run: pnpm run verify:desktop-wrapper
 

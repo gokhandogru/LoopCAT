@@ -1021,3 +1021,352 @@
     margin-block-start: var(--space-2);
   }
 }
+#assignmentDialog {
+  --assignment-gutter: clamp(0.75rem, 2vw, 1.5rem);
+  inline-size: min(59rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  padding: 0;
+  color: var(--color-text);
+  border-radius: var(--radius-lg);
+}
+
+#assignmentDialog[data-assignment-view="Review returned files"] {
+  inline-size: min(70rem, calc(100% - 1.5rem));
+}
+
+#assignmentDialog :is(h2, h3, h4, p, dl, dd, pre) {
+  margin: 0;
+}
+
+#assignmentDialog .statistics-heading,
+#assignmentDialog .statistics-controls {
+  position: static;
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--assignment-gutter);
+  background: var(--color-surface);
+  gap: var(--space-2);
+}
+
+#assignmentDialog .statistics-heading {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  border-block-end: 1px solid var(--color-line);
+}
+
+#assignmentCloseBtn {
+  flex: none;
+}
+
+#assignmentDialog h2 {
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-tight);
+}
+
+#assignmentDialog h3 {
+  font-size: var(--font-size-lg);
+}
+
+#assignmentDialog .statistics-controls {
+  justify-content: flex-end;
+}
+
+#assignmentDialog .statistics-controls:empty,
+#assignmentDialog .assignment-status:empty,
+#assignmentDialog [hidden] {
+  display: none;
+}
+
+#assignmentDialog .assignment-status:not(:empty),
+.assignment-error {
+  padding: var(--space-2) var(--assignment-gutter);
+  background: var(--color-selected-surface);
+  border-inline-start: 3px solid var(--color-accent);
+  overflow-wrap: anywhere;
+}
+
+#assignmentDialog .assignment-status[role="alert"]:not(:empty),
+.assignment-error {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.assignment-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.assignment-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: stretch;
+  gap: var(--space-3);
+  overflow: auto;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  padding: var(--space-4) var(--assignment-gutter);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+#assignmentDialog :is(button, fieldset, label, input, select, textarea, legend, .assignment-versions > *) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+#assignmentDialog button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.assignment-content > button {
+  justify-self: start;
+}
+
+#assignmentDialog fieldset {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+#assignmentDialog summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: var(--space-2);
+}
+
+.assignment-context,
+.assignment-meta,
+.assignment-help,
+.assignment-card-meta,
+.assignment-selection-summary {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.assignment-content
+  :is(
+    .assignment-overview,
+    .assignment-section,
+    .assignment-card,
+    .assignment-review-list,
+    .assignment-file-review,
+    .assignment-target-comparison
+  ) {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.assignment-toolbar,
+.assignment-card-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.assignment-summary,
+.assignment-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-2);
+}
+
+.assignment-summary > div,
+.assignment-versions > div {
+  padding: var(--space-3);
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.assignment-summary dd {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  direction: inherit;
+  text-align: start;
+}
+
+.assignment-versions > div > strong {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+#assignmentDialog .assignment-versions pre {
+  margin-block: var(--space-2);
+}
+
+.assignment-table-wrap {
+  min-inline-size: 0;
+  overflow: auto;
+}
+
+#assignmentDialog :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.assignment-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-3);
+}
+
+#assignmentDialog .assignment-setup,
+#assignmentDialog .assignment-empty-state {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.assignment-file-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+}
+
+.assignment-file-option + .assignment-file-option {
+  border-block-start: 1px solid var(--color-line);
+}
+
+.assignment-filename,
+.assignment-empty-state {
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.assignment-filename strong {
+  margin-inline-end: var(--space-2);
+}
+
+#assignmentDialog .assignment-table {
+  table-layout: fixed;
+  border-collapse: collapse;
+  inline-size: 100%;
+}
+
+#assignmentDialog .assignment-table :is(th, td) {
+  padding: var(--space-2);
+  border-block-end: 1px solid var(--color-line);
+}
+
+#assignmentDialog .assignment-table th:first-child {
+  inline-size: 50%;
+}
+
+.assignment-source {
+  font-weight: 600;
+}
+
+.assignment-conflict .assignment-field {
+  margin-block-start: var(--space-2);
+}
+
+.assignment-selection-summary {
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.assignment-summary dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.assignment-summary dd {
+  font-size: var(--font-size-lg);
+}
+
+#assignmentDialog .assignment-field {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  margin: 0;
+  font-weight: 600;
+}
+
+.assignment-field :is(input, select, textarea) {
+  inline-size: 100%;
+  font-weight: 400;
+}
+
+.assignment-field textarea {
+  min-block-size: 5rem;
+  inline-size: 100%;
+}
+
+#assignmentDialog .assignment-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  margin: 0;
+}
+
+.assignment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+#assignmentDialog .assignment-checkbox input {
+  flex: 0 0 auto;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.assignment-checkbox span {
+  min-inline-size: 0;
+}
+
+.assignment-file-review,
+.assignment-target-comparison,
+.assignment-card {
+  border-block-start: 1px solid var(--color-line);
+  padding-block: var(--space-3);
+}
+
+.assignment-content pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+
+.assignment-dialog[aria-busy="true"] button {
+  cursor: progress;
+}
+
+#assignmentDialog[data-working] .statistics-heading {
+  box-shadow: inset 0 -3px var(--color-accent);
+  cursor: progress;
+}
+
+@media (width <= 640px) {
+  #assignmentDialog,
+  #assignmentDialog[data-assignment-view="Review returned files"] {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    max-block-size: 100dvh;
+    border-radius: 0;
+  }
+
+  #assignmentDialog {
+    --assignment-gutter: var(--space-3);
+  }
+
+  #assignmentDialog .assignment-versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #assignmentDialog .statistics-controls button {
+    flex: 1 1 auto;
+  }
+}

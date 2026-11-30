@@ -85,6 +85,7 @@ function createHarness(createConcordanceController, overrides = {}) {
     },
     navigation: { getView: () => overrides.view || "editor" },
     tm: {
+      ...(overrides.tmLinks ? { getLinks: () => overrides.tmLinks } : {}),
       listEntries() {
         calls.push(["listEntries"]);
         return overrides.listError ? Promise.reject(overrides.listError) : Promise.resolve(entries);
@@ -340,4 +341,116 @@ test("ConcordanceController validates collaborators and exposes an immutable API
   assert.throws(() => createConcordanceController({}), /requires overlay elements/);
   const { controller } = createHarness(createConcordanceController);
   assert.equal(Object.isFrozen(controller), true);
+});
+
+test("editable project copies of supplied assignment resources cannot leak into original concordance", async () => {
+  const { createProjectPackagePortabilityService } = await moduleAt(
+    "src/features/import-export/project-package-portability-service.js"
+  );
+  const { createConcordanceController } = await moduleAt("src/features/editor/concordance-controller.js");
+  let nextId = 0;
+  const portability = createProjectPackagePortabilityService({
+    validation: { validate: () => ({ ok: true }) },
+    storage: { getAll: () => Promise.resolve([]) },
+    records: { sanitize: structuredClone },
+    ids: { make: (prefix) => `${prefix}-${++nextId}` },
+    projects: { getAll: () => [] },
+    clock: { now: () => "2026-11-28T12:00:00.000Z" }
+  });
+  const pkg = {
+    project: {
+      id: "assignment-project",
+      name: "Assignment",
+      sourceLang: "en",
+      targetLang: "tr",
+      mainTmName: "Supplied TM",
+      tmName: "Supplied TM",
+      termBaseName: "Supplied TB",
+      resourceLinks: [
+        {
+          id: "tm-link",
+          type: "tm",
+          role: "main",
+          lookup: true,
+          resourceId: "supplied-tm",
+          name: "Supplied TM",
+          cachedName: "Supplied TM"
+        },
+        { id: "tb-link", type: "termbase", resourceId: "supplied-tb", name: "Supplied TB", cachedName: "Supplied TB" }
+      ],
+      documents: []
+    },
+    segments: [],
+    assignmentRecords: [],
+    resources: {
+      resources: [
+        {
+          id: "supplied-tm",
+          name: "Supplied TM",
+          type: "tm",
+          sourceLang: "en",
+          targetLang: "tr",
+          assignmentId: "assignment",
+          readOnly: true
+        },
+        {
+          id: "supplied-tb",
+          name: "Supplied TB",
+          type: "termbase",
+          languages: ["en", "tr"],
+          assignmentId: "assignment",
+          readOnly: true
+        }
+      ],
+      tmEntries: [
+        {
+          id: "entry",
+          resourceId: "supplied-tm",
+          tmName: "Supplied TM",
+          source: "Hello",
+          target: "Original snapshot",
+          sourceLang: "en",
+          targetLang: "tr"
+        }
+      ],
+      terms: [
+        {
+          id: "term",
+          resourceId: "supplied-tb",
+          termBaseName: "Supplied TB",
+          sourceTerm: "Hello",
+          targetTerm: "Merhaba"
+        }
+      ]
+    }
+  };
+  const copy = await portability.prepare(pkg, { importAsCopy: true });
+  const copyEntry = copy.resources.tmEntries[0];
+  copyEntry.target = "Modified independently";
+  assert.notEqual(copyEntry.tmName, pkg.resources.tmEntries[0].tmName);
+  assert.equal(copy.project.mainTmName, copyEntry.tmName);
+  assert.equal(copy.project.tmName, copyEntry.tmName);
+  assert.equal(copy.project.termBaseName, copy.resources.terms[0].termBaseName);
+  assert.notEqual(copy.project.termBaseName, pkg.project.termBaseName);
+  const entries = [pkg.resources.tmEntries[0], copyEntry];
+  const originalView = createHarness(createConcordanceController, {
+    project: pkg.project,
+    tmLinks: pkg.project.resourceLinks.filter((link) => link.type === "tm"),
+    entries,
+    selectionText: "Hello"
+  });
+  await originalView.controller.open();
+  const originalCards = originalView.results.children[0].children;
+  assert.equal(originalCards.length, 1);
+  assert.match(originalCards[0].html, /Original snapshot/);
+  assert.doesNotMatch(originalCards[0].html, /Modified independently/);
+  const copyView = createHarness(createConcordanceController, {
+    project: copy.project,
+    tmLinks: copy.project.resourceLinks.filter((link) => link.type === "tm"),
+    entries,
+    selectionText: "Hello"
+  });
+  await copyView.controller.open();
+  assert.equal(copyView.results.children[0].children.length, 1);
+  assert.match(copyView.results.children[0].children[0].html, /Modified independently/);
 });

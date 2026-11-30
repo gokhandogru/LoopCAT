@@ -97,7 +97,7 @@ export function createProjectImportRestoreController(options) {
       project: prepared.project,
       segments: prepared.segments || [],
       ...Object.fromEntries(
-        ["documentVersions", "versionSegments", "fileLifecycleReceipts", "trashEntries"]
+        ["documentVersions", "versionSegments", "fileLifecycleReceipts", "assignmentRecords", "trashEntries"]
           .filter((name) => Array.isArray(prepared[name]))
           .map((name) => [name, prepared[name]])
       ),

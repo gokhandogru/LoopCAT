@@ -19,6 +19,8 @@ import {
  *   documents: { list: () => any[], type: (documentInfo: any) => string },
  *   terms: { listForValidation: () => Promise<any[]> },
  *   exchange?: any,
+ *   exportPackageNative?: (projectId: string, documentId: string, segments: any[]) => Promise<any>,
+ *   savePackageNative?: (filename: string, result: any) => Promise<any>,
  *   delivery: {
  *     plan: (options: any) => any,
  *     validate: (options: any) => any,
@@ -137,7 +139,7 @@ export function createDeliveryExportController(options) {
   }
 
   function hasWarnings(plan) {
-    return Boolean(plan.emptyTargetCount || plan.draftTargetCount);
+    return Boolean(plan.emptyTargetCount || plan.draftTargetCount || plan.needsReviewCount);
   }
 
   function incompleteScopeLabel(documentInfo, fallbackLabel) {
@@ -148,12 +150,25 @@ export function createDeliveryExportController(options) {
     const run = await options.exchange?.qa(segments);
     if (run?.incomplete && !confirm(localization.source("Required Exchange checks: Not evaluated. Export anyway?")))
       return false;
-    if (!plan.requiresConfirmation) return true;
-    const lines = [
-      localization.source("The export scope {value1} contains incomplete translation work.", {
-        value1: incompleteScopeLabel(documentInfo, fallbackLabel)
-      })
-    ];
+    plan.needsReviewCount = segments.filter((segment) => segment.reviewState === "needs-review").length;
+    if (!plan.requiresConfirmation && !plan.needsReviewCount) return true;
+    const lines = plan.requiresConfirmation
+      ? [
+          localization.source("The export scope {value1} contains incomplete translation work.", {
+            value1: incompleteScopeLabel(documentInfo, fallbackLabel)
+          })
+        ]
+      : [];
+    if (plan.needsReviewCount) {
+      lines.push(
+        localization.source(
+          "{value1} segment(s) still need review. Exporting keeps their review status and does not update the main TM.",
+          {
+            value1: plan.needsReviewCount
+          }
+        )
+      );
+    }
     if (plan.sourceFallbackCount) {
       lines.push(
         localization.source("{value1} empty target segment(s) will export source text.", {
@@ -181,6 +196,7 @@ export function createDeliveryExportController(options) {
 
   function completedMessage(baseMessage, plan) {
     const notes = [];
+    if (plan.needsReviewCount) notes.push(`${plan.needsReviewCount} target(s) needing review`);
     if (plan.sourceFallbackCount) {
       notes.push(`${plan.sourceFallbackCount} source fallback${plan.sourceFallbackCount === 1 ? "" : "s"}`);
     }
@@ -244,10 +260,56 @@ export function createDeliveryExportController(options) {
     }
   }
 
+  async function exportAssignedNative(explicitDocumentId) {
+    const project = session.getProject();
+    if (!project || !options.exportPackageNative) return false;
+    const selectedId = explicitDocumentId || application.getDocumentId();
+    const documentInfo = documents.list().find((file) => file.id === selectedId);
+    if (!documentInfo) return false;
+    if (
+      project.assignmentContext?.exchangeVersion !== 2 &&
+      !project.localizationStructures?.[documentInfo.id]?.exchangeSource
+    )
+      return false;
+    const rows = session.getSegments().filter((segment) => segment.documentId === documentInfo.id);
+    const editable = rows.filter((row) => row.structure?.editable !== false);
+    const sourceFallbackCount = editable.filter((row) => !row.target?.trim()).length;
+    const draftTargetCount = editable.filter((row) => row.target?.trim() && row.status !== "confirmed").length;
+    const plan = {
+      requiresConfirmation: Boolean(sourceFallbackCount || draftTargetCount),
+      sourceFallbackCount,
+      draftTargetCount
+    };
+    if (!(await confirmIncomplete(plan, documentInfo, documentInfo.name, editable))) {
+      cancelIncomplete();
+      return true;
+    }
+    const result = await options.exportPackageNative(project.id, documentInfo.id, rows);
+    if (!result) throw new Error("The assignment reconstruction data is unavailable. Restore its continuation backup.");
+    const filename =
+      fileSafeName(documentInfo.name.replace(/\.[^.]+$/, "")) + "_" + project.targetLang + "." + result.extension;
+    const saved = await options.savePackageNative(filename, result);
+    presentation.renderValidationReport({
+      ok: true,
+      canExport: true,
+      errors: [],
+      warnings: result.warnings,
+      preserved: [],
+      simplified: [],
+      skipped: [],
+      risky: []
+    });
+    status.set(
+      saved?.verified ? "File saved and verified." : "File download requested. Check the downloaded file.",
+      "saved"
+    );
+    return true;
+  }
   async function exportTargetDocx(explicitDocumentId) {
     if (!session.getProject()) return;
     try {
       await autosave.flush();
+      if (await exportAssignedNative(explicitDocumentId)) return;
       const documentInfo = selectedDocumentForTypes(
         new Set(["docx"]),
         "The selected file is not a DOCX document.",
@@ -361,6 +423,7 @@ export function createDeliveryExportController(options) {
     try {
       if (!session.getProject()) return;
       await autosave.flush();
+      if (await exportAssignedNative(explicitDocumentId)) return;
       const documentInfo = selectedDocumentForTypes(
         formats.localizationTypes,
         "The selected file is not exportable from Other formats.",

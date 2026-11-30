@@ -1,0 +1,86 @@
+{
+  "source": "LoopCAT Pro/packages/translation-packages",
+  "localPatches": [
+    {
+      "date": "2026-11-30",
+      "description": "Restore native terminology concepts and designations during Loopcat conversion; retain multilingual designations within already scoped termbases while projecting portable entries to the assignment language pair.",
+      "regression": "tests/unit/package-exchange.test.cjs"
+    }
+  ],
+  "bundleSha256": "2336a3327e94076160b0753f819165b9666db8c2329ce038e22fa8b4bb651457",
+  "dependencies": [
+    {
+      "name": "@noble/hashes@2.4.0",
+      "license": "MIT"
+    },
+    {
+      "name": "@xmldom/xmldom@0.8.15",
+      "license": "MIT"
+    },
+    {
+      "name": "base64-js@1.5.1",
+      "license": "MIT"
+    },
+    {
+      "name": "buffer@6.0.3",
+      "license": "MIT"
+    },
+    {
+      "name": "entities@8.0.0",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "name": "fflate@0.8.3",
+      "license": "MIT"
+    },
+    {
+      "name": "iconv-lite@0.7.3",
+      "license": "MIT"
+    },
+    {
+      "name": "ieee754@1.2.1",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "parse5@8.0.1",
+      "license": "MIT"
+    },
+    {
+      "name": "re2js@2.8.7",
+      "license": "MIT"
+    },
+    {
+      "name": "safe-buffer@5.1.2",
+      "license": "MIT"
+    },
+    {
+      "name": "safer-buffer@2.1.2",
+      "license": "MIT"
+    },
+    {
+      "name": "saxes@6.0.0",
+      "license": "ISC"
+    },
+    {
+      "name": "string_decoder@1.1.1",
+      "license": "MIT"
+    },
+    {
+      "name": "w3c-xmlserializer@5.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "xml-name-validator@5.0.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "xmlchars@2.2.0",
+      "license": "MIT"
+    },
+    {
+      "name": "zod@4.6.6",
+      "license": "MIT"
+    }
+  ],
+  "build": "node scripts/build-package-engine.mjs"
+}

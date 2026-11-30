@@ -1,6 +1,6 @@
 {
   "name": "loopcat",
-  "version": "0.0.4-dev.20261127.1",
+  "version": "0.0.4-dev.20261130.1",
   "description": "The local-first translation workspace for professional editing, review, resources, and optional AI.",
   "homepage": "https://github.com/gokhandogru/LoopCAT",
   "private": true,
@@ -32,6 +32,7 @@
     "verify:office-formatting:native": "node scripts/verify-office-formatting.cjs --native",
     "verify:multilingual-excel": "node scripts/build-renderer.cjs && node scripts/verify-multilingual-excel-parser.cjs && node scripts/verify-multilingual-excel-workflow.cjs",
     "verify:tm-bulk-update": "node scripts/build-renderer.cjs && node scripts/verify-tm-bulk-update.cjs",
+    "verify:assignments": "node scripts/build-renderer.cjs && node scripts/verify-assignment-workflow.cjs",
     "verify:visual": "pnpm verify:baseline",
     "verify:renderer": "node scripts/build-renderer.cjs && node scripts/verify-renderer-build.cjs",
     "verify:release": "node scripts/verify-release.cjs",
@@ -172,7 +173,9 @@
       "docs/**",
       "!node_modules/**",
       "!docs/loopcat-modern-software-review-*.md",
-      "!docs/loopcat-modernization-plan-prompt-*.md"
+      "!docs/loopcat-modernization-plan-prompt-*.md",
+      "package-exchange-worker.js",
+      "src/vendor/package-exchange-*"
     ],
     "win": {
       "icon": "icons/loopcat-icon.ico",

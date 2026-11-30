@@ -4,8 +4,8 @@
   const PACKAGE_TYPE = "project-package";
   const PACKAGE_VERSION = 1;
   const MIN_SCHEMA_VERSION = 3;
-  const MAX_PACKAGE_SCHEMA_VERSION = 8;
-  const MAX_BACKUP_SCHEMA_VERSION = 9;
+  const MAX_PACKAGE_SCHEMA_VERSION = 9;
+  const MAX_BACKUP_SCHEMA_VERSION = 10;
   const PACKAGE_FORMAT = "loopcat-project-package";
   const CONTRACT_VERSION = "loopcat-package-v1";
   const STORAGE_MODES = new Set(["browser-cache", "workspace-folder"]);
@@ -731,6 +731,10 @@
       const prefix = segments.slice(0, index - 2);
       if (!prefix.length) return true;
       if (prefix.length === 1 && (prefix[0] === "project" || prefix[0] === "projects")) return true;
+      if (prefix[0] === "assignmentRecords" &&
+          ((prefix.length === 4 && /^\d+$/.test(prefix[1]) && prefix[2] === "package" && prefix[3] === "project") ||
+           (prefix.length === 3 && prefix[1] === "package" && prefix[2] === "project"))) return true;
+      if (prefix.length === 7 && prefix[0] === "trashEntries" && /^\d+$/.test(prefix[1]) && prefix[2] === "payload" && prefix[3] === "assignmentRecords" && /^\d+$/.test(prefix[4]) && prefix[5] === "package" && prefix[6] === "project") return true;
       return prefix.length === 2 && prefix[0] === "projects" && /^\d+$/.test(prefix[1]);
     });
   }
@@ -1006,6 +1010,22 @@
     });
   }
 
+  function validateAssignmentRecords(report, records, projects, required = false) {
+    if (records === undefined && !required) return;
+    if (!Array.isArray(records)) { add(report, "errors", "Assignment records must be an array."); return; }
+    validateUniqueRecordIds(report, records, "Assignment records");
+    const parents = new Map(projects.filter(isObject).map(project=>[project.id,project]));
+    const kinds = new Set(["owner", "recipient", "term-proposal", "merge-receipt", "term-receipt", "tm-review"]);
+    for (const record of records) {
+      if (!isObject(record) || !parents.has(record.projectId) || !kinds.has(record.kind)) { add(report, "errors", "Assignment records must have a supported kind and an existing project."); continue; }
+      if (record.package !== undefined && (record.kind !== "owner" || record.package?.app !== APP_NAME || record.package?.type !== "translation-package" || record.package?.version !== 1)) add(report, "errors", "Only an owner assignment may contain its original translation package.");
+      if (["owner", "recipient"].includes(record.kind) && (!record.assignment?.id || !Number.isSafeInteger(record.assignment.revision) || record.assignment.revision < 1 || !Array.isArray(record.files))) add(report, "errors", "Assignment identity, revision and files are required.");
+      if (record.kind === "owner" && (record.assignment?.projectId !== record.projectId || record.package?.project?.id !== record.projectId || record.package?.assignment?.id !== record.assignment?.id || !record.package?.id)) add(report, "errors", "Owner assignment baseline belongs to a different project.");
+      if (record.kind === "recipient" && (parents.get(record.projectId).assignmentContext?.role !== "translator" || parents.get(record.projectId).assignmentContext?.assignmentId !== record.assignment?.id || !record.packageId || !isObject(record.originMap?.documents) || !isObject(record.originMap?.segments))) add(report, "errors", "Recipient assignment binding is incomplete.");
+    }
+    for (const project of parents.values()) if (project.assignmentContext?.role === "translator" && !records.some(record=>record?.kind === "recipient" && record.projectId === project.id && record.assignment?.id === project.assignmentContext.assignmentId)) add(report, "errors", "Translator project is missing its assignment binding.");
+  }
+
   function validateProjectPackage(pkg) {
     const report = emptyReport();
     if (!isObject(pkg)) {
@@ -1221,6 +1241,7 @@
       });
     }
 
+    validateAssignmentRecords(report, pkg.assignmentRecords, [pkg.project], Number(pkg.schemaVersion) >= 9);
     return finalize(report);
   }
 
@@ -1372,6 +1393,10 @@
       }
     });
     addSecretFindings(report, data, "Backup file");
+    validateAssignmentRecords(report, Array.isArray(data.assignmentRecords) ? [...data.assignmentRecords, ...(Array.isArray(data.trashEntries) ? data.trashEntries.flatMap(entry=>Array.isArray(entry?.payload?.assignmentRecords) ? entry.payload.assignmentRecords : []) : [])] : data.assignmentRecords, [
+      ...(Array.isArray(data.projects) ? data.projects : []),
+      ...(Array.isArray(data.trashEntries) ? data.trashEntries.filter(entry=>entry?.entityType === "project").map(entry=>entry.payload?.project) : [])
+    ], Number(data.schemaVersion) >= 10);
     return finalize(report);
   }
 

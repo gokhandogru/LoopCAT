@@ -167,3 +167,19 @@ test("SegmentProgressService validates boundaries and exposes an immutable API",
   const { service } = createHarness(createSegmentProgressService);
   assert.equal(Object.isFrozen(service), true);
 });
+
+test("returned confirmation and owner review are separate counts, including review-only refreshes", async () => {
+  const { createSegmentProgressService } = await moduleAt("src/features/editor/segment-progress-service.js");
+  const segments = [
+    { source: "One", status: "confirmed", reviewState: "needs-review", assignmentProvenance: { assignmentId: "a" } },
+    { source: "Two", status: "confirmed", reviewState: "reviewed" }
+  ];
+  const h = createHarness(createSegmentProgressService, { segments });
+  assert.equal(h.service.refresh().confirmed, 2);
+  assert.equal(h.getCachedSummary().reviewed, 1);
+  assert.equal(h.getCachedSummary().needsReview, 1);
+  segments[0].reviewState = "reviewed";
+  const after = h.service.refresh({ previousStatus: "confirmed", nextStatus: "confirmed" });
+  assert.equal(after.reviewed, 2);
+  assert.equal(after.needsReview, 0);
+});

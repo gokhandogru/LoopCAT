@@ -53,25 +53,40 @@ export function createSegmentProgressService(options) {
     let confirmed = 0;
     let draft = 0;
     let words = 0;
+    let reviewed = 0;
+    let needsReview = 0;
+    let reviewTracked = false;
     let countingComplete = true;
     for (const segment of segments) {
       if (segment.status === "confirmed") confirmed += 1;
       if (segment.status === "draft") draft += 1;
+      if (segment.reviewState || segment.assignmentProvenance) reviewTracked = true;
+      if (segment.reviewState === "reviewed") reviewed += 1;
+      if (segment.reviewState === "needs-review") needsReview += 1;
       const metrics = sourceWordMetrics(segment);
       words += metrics.words;
       countingComplete &&= metrics.countingComplete;
     }
     const percent = total ? Math.round((confirmed / total) * 100) : 0;
-    return { total, confirmed, draft, words, percent, ...(countingComplete ? {} : { countingComplete: false }) };
+    return {
+      total,
+      confirmed,
+      draft,
+      words,
+      percent,
+      ...(reviewTracked ? { reviewed, needsReview } : {}),
+      ...(countingComplete ? {} : { countingComplete: false })
+    };
   }
 
   function activeSummary() {
-    const { total, confirmed, words, countingComplete } = projectProgress(getSegments());
+    const { total, confirmed, words, countingComplete, reviewed, needsReview } = projectProgress(getSegments());
     return {
       projectId: getProjectId() || "",
       total,
       confirmed,
       words,
+      ...(reviewed !== undefined ? { reviewed, needsReview } : {}),
       ...(countingComplete === false ? { countingComplete } : {})
     };
   }
@@ -84,6 +99,8 @@ export function createSegmentProgressService(options) {
       cached &&
       cached.projectId === (getProjectId() || "") &&
       cached.total === getSegments().length &&
+      cached.reviewed === undefined &&
+      !getSegments().some((segment) => segment.reviewState || segment.assignmentProvenance) &&
       previousStatus !== undefined &&
       nextStatus !== undefined;
     let summary;

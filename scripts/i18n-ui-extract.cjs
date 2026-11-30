@@ -20,6 +20,24 @@ function collectUiMessages(root) {
   for (const file of files) {
     const code = fs.readFileSync(file, "utf8");
     const relative = path.relative(root, file).replaceAll("\\", "/");
+    const assignmentModule = relative.startsWith("src/features/assignments/");
+    function assignmentUiArgument(node) {
+      if (!assignmentModule) return false;
+      const parent = node.parent;
+      if (parent?.type === "CallExpression") {
+        const name = parent.callee?.name;
+        const index = parent.arguments.indexOf(node);
+        if (["t", "button", "input", "select", "checkbox", "show"].includes(name)) return index === 0;
+        if (name === "node") return index === 1 && parent.arguments[3]?.value !== true;
+        return parent.callee?.type === "MemberExpression" && parent.callee.object?.name === "errors" && parent.callee.property?.name === "push";
+      }
+      if (parent?.type === "ArrayExpression" && parent.elements.indexOf(node) === 1) {
+        let ancestor = parent.parent;
+        while (ancestor?.type === "ArrayExpression") ancestor = ancestor.parent;
+        return ancestor?.type === "CallExpression" && ancestor.callee?.name === "select";
+      }
+      return false;
+    }
     function add(text, node) {
       const message = text.replace(/\s+/g, " ").trim();
       if (/^[a-z][\w{}.-]*(?:\.[\w{}.-]+)+$/.test(message)) return;
@@ -52,6 +70,7 @@ function collectUiMessages(root) {
           owner = owner.parent;
         const context = owner ? code.slice(owner.range[0], owner.range[1]) : "";
         const ui =
+          assignmentUiArgument(node) ||
           (typeof node.value === "string" &&
             /^(?:Best (?:for|only)|(?:Local|Hosted|Network|Ollama cloud model) AI? ?(?:mode)?)/.test(node.value)) ||
           /^labels\.push\(/.test(context) ||

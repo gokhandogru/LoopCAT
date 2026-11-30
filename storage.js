@@ -1,8 +1,8 @@
 (() => {
   const DB_NAME = "cathan-local-cat";
-  const DB_VERSION = 10;
-  const PROJECT_PACKAGE_SCHEMA_VERSION = 8;
-  const BACKUP_SCHEMA_VERSION = 9;
+  const DB_VERSION = 11;
+  const PROJECT_PACKAGE_SCHEMA_VERSION = 9;
+  const BACKUP_SCHEMA_VERSION = 10;
   const LOCAL_WORKSPACE_ID = "local-workspace";
   const LOCAL_USER_ID = "local-user";
   const APP_NAME = "LoopCAT";
@@ -200,7 +200,7 @@
     "termConcepts",
     "termDesignations",
     "activityEvents",
-    "trashEntries", "documentVersions", "versionSegments", "fileLifecycleReceipts"
+    "trashEntries", "documentVersions", "versionSegments", "fileLifecycleReceipts", "assignmentRecords"
   ];
   const writerId = makeId("writer");
   let resourceChannel = null;
@@ -716,7 +716,7 @@
         store.createIndex("updatedAt", "updatedAt");
       }
     }
-    for (const name of ["documentVersions", "versionSegments", "fileLifecycleReceipts"]) {
+    for (const name of ["documentVersions", "versionSegments", "fileLifecycleReceipts", "assignmentRecords"]) {
       if (!db.objectStoreNames.contains(name)) { const store = db.createObjectStore(name, {keyPath:"id"}); store.createIndex("projectId","projectId"); store.createIndex("documentId","documentId"); if(name === "versionSegments") store.createIndex("sourceVersionId","sourceVersionId"); }
     }
     if (!db.objectStoreNames.contains("projects")) {
@@ -1323,7 +1323,7 @@
       tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
     }
     if (oldVersion < 8) migrateToVersion8(db, tx);
-    if (oldVersion < 10) tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
+    if (oldVersion < 11) tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
   }
 
   function normalizedResourceText(value) {
@@ -1722,6 +1722,39 @@
   function sanitizePortableValue(value, key = "", path = [], context = null) {
     const activeContext = context || createPortableSanitizerContext();
     const currentPath = key ? [...path, key] : path;
+    // A validated v2 envelope is immutable document data. Applying configuration-field
+    // redaction to its native source keys or code tokens would corrupt its digest and mappings.
+    // Continue sanitizing the surrounding application record, including all credentials.
+    if (["owner", "recipient"].includes(value?.kind) && value.wirePackage?.format === "loopcat-translation-package" &&
+        value.wirePackage.schemaVersion === 2 && value.assignment?.id === value.wirePackage.assignment?.id &&
+        /^[a-f0-9]{64}$/.test(value.wirePackage.digest || "")) {
+      const { wirePackage, lastWireReturn, legacyPackage, ...record } = value;
+      const clean = sanitizePortableValue(record, key, path, activeContext);
+      clean.wirePackage = structuredClone(wirePackage);
+      if (lastWireReturn?.format === "loopcat-return-package" && lastWireReturn.dispatchDigest === wirePackage.digest)
+        clean.lastWireReturn = structuredClone(lastWireReturn);
+      if (legacyPackage?.type === "translation-package" && legacyPackage.assignment?.id === value.assignment.id)
+        clean.legacyPackage = sanitizePortableValue(legacyPackage, "", [], activeContext);
+      return clean;
+    }
+    if (key === "sourceDescriptor" && value?.version === 1 && Array.isArray(value.codes) &&
+        Object.keys(value).every(field => ["version", "codes"].includes(field)) && value.codes.every(code =>
+          code && ["open", "close", "opaque"].includes(code.kind) && typeof code.token === "string" &&
+          typeof code.identity === "string" && typeof code.known === "boolean" &&
+          Object.keys(code).every(field => ["token", "kind", "pair", "identity", "known"].includes(field))))
+      return structuredClone(value);
+    if (key === "exchangeSource" && value?.file?.engine && typeof value.file.sourceDigest === "string")
+      return structuredClone(value);
+    // An owner dispatch stores one real, immutable translation package. Its
+    // original JSON shell has the same content exception as a top-level project.
+    // Lift only that validated envelope's project into the existing project path;
+    // arbitrary nested sourceJson objects remain subject to normal stripping.
+    if (value?.kind === "owner" && value.package?.app === APP_NAME && value.package?.type === "translation-package" && value.package.project && value.assignment?.id === value.package.assignment?.id) {
+      const { project: dispatchProject, ...dispatchMetadata } = value.package;
+      const sanitized = sanitizePortableValue({ ...value, package: dispatchMetadata }, key, path, activeContext);
+      sanitized.package.project = sanitizePortableValue(dispatchProject, "project", [], activeContext);
+      return sanitized;
+    }
     if (key === "aiSettings") return defaultAiSettings(value);
     if (key === "qualityProfile") return defaultQualityProfile(value);
     if (key === "aiSuggestions")
@@ -2083,7 +2116,7 @@
   }
 
   async function commitMutationNow(expectedVersion, fencingToken, mutation) {
-    const changes = structuredClone(mutation.changes || []);
+    let changes = structuredClone(mutation.changes || []);
     const projectIds = [...new Set(changes.map((change) => change.projectId ||
       (change.store === "projects" ? change.value?.id || change.key : change.value?.projectId)).filter(Boolean))];
     for (const projectId of projectIds) {
@@ -2092,7 +2125,7 @@
       }
     }
     const db = await openDatabase();
-    const stores = [...new Set([...changes.map((change) => change.store), ...(mutation.snapshots || []).map((guard)=>guard.store), ...(mutation.resourceOperation || mutation.resourceOperationUndo ? ["resourceOperations"] : []), "versionSegments", "journal", "appMeta", "ownershipLeases"])];
+    const stores = [...new Set([...changes.map((change) => change.store), ...(mutation.snapshots || []).map((guard)=>guard.store), ...(mutation.resourceOperation || mutation.resourceOperationUndo ? ["resourceOperations"] : []), "projects", "resources", "assignmentRecords", "versionSegments", "journal", "appMeta", "ownershipLeases"])];
     const tx = strictTransaction(db, stores);
     const done = txDone(tx);
     const values = [];
@@ -2111,6 +2144,17 @@
       }
       const expanded = [];
       for (const guard of mutation.snapshots || []) {
+        if (guard.all === true) {
+          const records = await requestToPromise(tx.objectStore(guard.store).getAll());
+          const ordered = (rows) => rows.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+          if (stableJson(ordered(records)) !== stableJson(ordered(guard.records))) throw new Error("The records changed after review. Review the operation again.");
+          continue;
+        }
+        if (Object.hasOwn(guard, "key")) {
+          const record = await requestToPromise(tx.objectStore(guard.store).get(guard.key));
+          if (stableJson(record || null) !== stableJson(guard.record || null)) throw new Error("A record changed after review. Review the operation again.");
+          continue;
+        }
         const records = (await requestToPromise(tx.objectStore(guard.store).index(guard.index).getAll(guard.value))).filter((record)=>Object.entries(guard.where || {}).every(([key,value])=>record[key]===value));
         const ordered = (rows)=>rows.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
         if (stableJson(ordered(records)) !== stableJson(ordered(guard.records))) throw new Error("The file changed after review. Review the operation again.");
@@ -2131,7 +2175,10 @@
           expanded.push({ store: change.store, key: value.id, value, delete: true });
         }
       }
-      changes.splice(0, changes.length, ...expanded);
+      // Large derived-index rebuilds can delete hundreds of thousands of rows.
+      // Keep the expanded array directly instead of spreading it into a call,
+      // which exceeds the engine's argument limit before the transaction writes.
+      changes = expanded;
       const journal = [];
       const operationChanges = [];
       for (const change of changes) {
@@ -2144,6 +2191,41 @@
           continue;
         }
         const previous = await requestToPromise(store.get(key));
+        if (!mutation.assignmentOperation) {
+          const projectId = change.store === "projects" ? key : change.value?.projectId || previous?.projectId;
+          const project = projectId ? await requestToPromise(tx.objectStore("projects").get(projectId)) : null;
+          if (project?.assignmentContext?.role === "translator") {
+            if (change.store === "projects") {
+              const immutable = ["assignmentContext", "documents", "sourceLang", "targetLang", "resourceLinks", "docxStructures", "docxStructure", "localizationStructures"];
+              if (change.delete || immutable.some((field) => stableJson(previous?.[field]) !== stableJson(change.value?.[field])))
+                throw new Error("Assigned source files and supplied resource settings cannot be changed in a translator workspace.");
+            }
+            if (change.store === "segments") {
+              if (!previous || change.delete || ["source", "structure", "sourceDescriptor", "documentId", "projectId"].some((field) => stableJson(previous[field]) !== stableJson(change.value?.[field])))
+                throw new Error("Assigned source segments cannot be added, removed, split, or changed.");
+              if (previous.structure?.format === "exchange-view" && previous.structure.editable === false && ["target", "status", "reviewState", "tags", "comment", "comments", "reviewNote"].some(field => stableJson(previous[field]) !== stableJson(change.value?.[field])))
+                throw new Error("Protected assignment content cannot be translated or reviewed.");
+              const records = await requestToPromise(tx.objectStore("assignmentRecords").index("projectId").getAll(projectId));
+              const recipient = records.find((record) => record.kind === "recipient");
+              const origin = Object.entries(recipient?.originMap?.documents || {}).find(([, local]) => local === previous.documentId)?.[0];
+              const dispatch = recipient?.files?.find((file) => file.documentId === origin)?.dispatchId;
+              if (dispatch && recipient.submissions?.[dispatch]) throw new Error("This completed file was already returned. Corrections need a new assignment revision.");
+            }
+          }
+          const resourceId = change.store === "resources" ? key : change.value?.resourceId || previous?.resourceId;
+          const resource = resourceId ? await requestToPromise(tx.objectStore("resources").get(resourceId)) : null;
+          if ((previous?.readOnly && previous?.assignmentId) || (resource?.readOnly && resource?.assignmentId))
+            throw new Error("Supplied assignment resources are read-only. Add a new term proposal instead.");
+        }
+        if (change.store === "assignmentRecords" && !change.delete && change.value?.kind === "owner") {
+          const next = change.value;
+          const owners = await requestToPromise(store.index("projectId").getAll(next.projectId));
+          const active = (file) => ["prepared", "sent", "pending"].includes(file.status);
+          for (const owner of owners) if (owner.id !== key && owner.kind === "owner" && owner.assignment?.targetLang === next.assignment?.targetLang) {
+            if ((owner.files || []).some((file) => active(file) && next.files.some((other) => active(other) && other.documentId === file.documentId)))
+              throw new Error("A file already has an active translator for this target language. Supersede its assignment before reassigning it.");
+          }
+        }
         if(change.store === "segments" && !change.delete && await requestToPromise(tx.objectStore("versionSegments").get(key))) throw new Error("This segment belongs to a historical source version. Reopen the current file.");
         if (change.assertValue && stableJson(previous) !== stableJson(change.assertValue)) throw new Error("A record changed before this operation. Existing work was preserved.");
         if (change.identicalOrInsert && previous) {
@@ -2428,8 +2510,11 @@
   async function moveProjectToTrash(projectId, trashEntry) {
     const project = await get("projects", projectId);
     if (!project) throw new Error("Project no longer exists.");
-    await commitMutation(null, null, { rebaseLocal: true, changes: [
+    const assignments = await getAllByIndex("assignmentRecords", "projectId", projectId);
+    trashEntry.payload = { ...trashEntry.payload, assignmentRecords: assignments };
+    await commitMutation(null, null, { rebaseLocal: true, assignmentOperation: "trash-project", snapshots: [{store:"assignmentRecords",index:"projectId",value:projectId,records:assignments}], changes: [
       { store: "trashEntries", value: trashEntry },
+      { store: "assignmentRecords", projectId, where: { projectId } },
       { store: "segments", projectId, where: { projectId } },
       { store: "activityEvents", projectId, where: { projectId } },
       { store: "projects", value: project, delete: true }
@@ -2462,11 +2547,14 @@
       }
       if(project.storageVersion!==existing.storageVersion)throw new Error("The project changed while restoring the file. Retry from Trash.");
     }
-    await commitMutation(null, null, { changes: [
+    const assignments = entry?.entityType === "project" ? entry.payload?.assignmentRecords || [] : [];
+    if (entry?.entityType === "project") assertAssignmentGraph([project], assignments);
+    await commitMutation(null, null, { ...(entry?.entityType === "project" ? {assignmentOperation:"restore-project"} : {}), changes: [
       ...reordered,
       ...(project ? [{ store: "projects", value: { ...project, storageVersion: existing?.storageVersion || 0 }, insertOnly: !existing }] : []),
       ...segments.map((value) => ({ store: "segments", value: { ...value, storageVersion: 0 }, insertOnly: true })),
       ...activityEvents.map((value) => ({ store: "activityEvents", value: { ...value, storageVersion: 0 }, insertOnly: true })),
+      ...assignments.map((value) => ({ store: "assignmentRecords", value: { ...value, storageVersion: 0 }, insertOnly: true })),
       ...(entry ? [{ store: "trashEntries", value: entry, delete: true }] : [])
     ] });
     return { project, segments, activityEvents };
@@ -2559,6 +2647,70 @@
     }
     for(const version of versions.values()) if(version.segmentCount!==(counts.get(version.id)||0)) throw new Error("A historical file version is missing segments.");
     for(const receipt of history.fileLifecycleReceipts || []) if(!parents.has(receipt.projectId)) throw new Error("A file action receipt belongs to an unknown project.");
+    assertAssignmentGraph([...parents.values()], [...(history.assignmentRecords || []), ...trash.flatMap(entry=>entry.payload?.assignmentRecords || [])]);
+  }
+
+  let exchangeBackupValidator;
+
+  function setExchangeBackupValidator(validate) {
+    if (typeof validate !== "function") throw new TypeError("Exchange backup validation requires a function.");
+    exchangeBackupValidator = validate;
+  }
+
+  async function assertExchangeBackup(projects, segments, history) {
+    const trash = history.trashEntries || [];
+    const allProjects = [...projects, ...trash.filter(row => row.entityType === "project").map(row => row.payload?.project).filter(Boolean)];
+    const records = [...(history.assignmentRecords || []), ...trash.flatMap(row => row.payload?.assignmentRecords || [])];
+    if (!records.some(row => row.wirePackage) && !allProjects.some(project => project.assignmentContext?.exchangeVersion === 2 ||
+        Object.values(project.localizationStructures || {}).some(value => value?.exchangeSource))) return;
+    const validate = exchangeBackupValidator;
+    if (!validate) throw new Error("Update Loopcat to restore this translation-package backup.");
+    await validate({ projects: allProjects, segments: [...segments, ...trash.flatMap(row => row.payload?.segments || [])], records });
+  }
+
+  async function assertStagedExchangeBackup(id) {
+    // Read one project's exchange graph at a time. Ordinary backup rows remain streamed.
+    const candidates = new Set();
+    for await (const row of stagingRows(id)) {
+      if (row.store === "assignmentRecords" && row.value.wirePackage) candidates.add(row.value.projectId);
+      if (row.store === "projects" && (row.value.assignmentContext?.exchangeVersion === 2 ||
+          Object.values(row.value.localizationStructures || {}).some(value => value?.exchangeSource))) candidates.add(row.value.id);
+      if (row.store === "trashEntries") await assertExchangeBackup([], [], { trashEntries: [row.value] });
+    }
+    for (const projectId of candidates) {
+      const projects = [], segments = [], assignmentRecords = [];
+      for await (const row of stagingRows(id)) {
+        if (row.store === "projects" && row.value.id === projectId) projects.push(row.value);
+        if (row.value.projectId !== projectId) continue;
+        if (row.store === "segments") segments.push(row.value);
+        if (row.store === "assignmentRecords") assignmentRecords.push(row.value);
+      }
+      await assertExchangeBackup(projects, segments, { assignmentRecords });
+    }
+  }
+
+  function assignmentGraphRecord(record) {
+    return { id: record.id, kind: record.kind, projectId: record.projectId, assignment: record.assignment,
+      package: record.package ? { id: record.package.id, app: record.package.app, type: record.package.type, version: record.package.version, assignment: record.package.assignment, project: { id: record.package.project?.id } } : undefined,
+      packageId: record.packageId, originMap: record.originMap, files: record.files?.map(file=>({documentId:file.documentId,dispatchId:file.dispatchId})) };
+  }
+
+  function assertAssignmentGraph(projects, records) {
+    const parents = new Map(projects.map(project=>[project.id,project]));
+    const kinds = new Set(["owner", "recipient", "term-proposal", "merge-receipt", "term-receipt", "tm-review"]);
+    for (const row of records) {
+      if (!row || !row.id || !parents.has(row.projectId) || !kinds.has(row.kind)) throw new Error("Assignment records must belong to an existing project and have a supported kind.");
+      if (row.package !== undefined && (row.kind !== "owner" || row.package?.app !== APP_NAME || row.package?.type !== "translation-package" || row.package?.version !== 1)) throw new Error("Only an owner assignment may contain its original translation package.");
+      if (["owner", "recipient"].includes(row.kind) && (!row.assignment?.id || !Number.isSafeInteger(row.assignment.revision) || row.assignment.revision < 1 || !Array.isArray(row.files))) throw new Error("Assignment identity, revision and files are required.");
+      if (row.kind === "owner" && (row.assignment.projectId !== row.projectId || row.package?.project?.id !== row.projectId || row.package?.assignment?.id !== row.assignment.id || !row.package?.id)) throw new Error("Owner assignment baseline belongs to a different project.");
+      if (row.kind === "recipient") {
+        const project = parents.get(row.projectId);
+        if (project.assignmentContext?.role !== "translator" || project.assignmentContext.assignmentId !== row.assignment.id || !row.packageId || !row.originMap?.documents || !row.originMap?.segments) throw new Error("Recipient assignment binding is incomplete.");
+        const documentIds = new Set((project.documents || []).map(document=>document.id));
+        if (Object.values(row.originMap.documents).some(id=>!documentIds.has(id))) throw new Error("Recipient assignment refers to a missing local document.");
+      }
+    }
+    for (const project of projects) if (project.assignmentContext?.role === "translator" && !records.some(row=>row.kind === "recipient" && row.projectId === project.id && row.assignment?.id === project.assignmentContext.assignmentId)) throw new Error("Translator project is missing its assignment binding.");
   }
 
   async function importProjectPackageRecords({
@@ -2572,13 +2724,14 @@
     termDesignations = [],
     activityEvents = [],
     replaceProjectId = "",
-    documentVersions = [], versionSegments = [], fileLifecycleReceipts = [], trashEntries = []
+    documentVersions = [], versionSegments = [], fileLifecycleReceipts = [], trashEntries = [], assignmentRecords = []
   }) {
     const portableContext = createPortableSanitizerContext();
     const importedProject = sanitizePortableValue(project || {}, "", [], portableContext);
     const importedSegments = portableRecordArray(segments, "Project package segments", portableContext);
-    const historyRecords = Object.fromEntries(Object.entries({documentVersions,versionSegments,fileLifecycleReceipts,trashEntries}).map(([name,rows])=>[name,portableRecordArray(rows,name,portableContext)]));
+    const historyRecords = Object.fromEntries(Object.entries({documentVersions,versionSegments,fileLifecycleReceipts,trashEntries,assignmentRecords}).map(([name,rows])=>[name,portableRecordArray(rows,name,portableContext)]));
     assertFileHistoryGraph([importedProject],importedSegments,historyRecords);
+    await assertExchangeBackup([importedProject], importedSegments, historyRecords);
     const historyChanges=[];
     for(const [store,rows] of Object.entries(historyRecords)) { assertUniqueRecordIds(rows,store); if(rows.some(row=>row.projectId!==importedProject.id)) throw new Error("Historical records belong to another project."); const existing = await getAllByIndex(store,"projectId",importedProject.id); if(replaceProjectId) for(const row of existing) historyChanges.push({store,key:row.id,delete:true,expectedVersion:row.storageVersion||0,projectId:replaceProjectId}); for(const row of rows) historyChanges.push({store,value:{...row,storageVersion:0},insertOnly:true}); }
     const importedResources = portableRecordArray(resources, "Project package resources", portableContext);
@@ -2692,7 +2845,7 @@
         if (await acquireProject(replaceProjectId) === null) throw new Error("Project is read-only in this window.");
         await createCheckpoint("pre-restore");
       }
-      await commitMutationNow(null, null, { changes });
+      await commitMutationNow(null, null, { changes, assignmentOperation: "restore-project-package" });
     });
     await ensureResourceMigration(await openDatabase());
     return {
@@ -2770,9 +2923,13 @@
   async function deleteProjectRecords(projectId) {
     if (!projectId) throw new Error("Project ID is required for deletion.");
     const project = await get("projects", projectId);
-    await commitMutation(null, null, { rebaseLocal: true, changes: [
+    await commitMutation(null, null, { rebaseLocal: true, assignmentOperation: "delete-project", changes: [
       { store: "segments", projectId, where: { projectId } },
       { store: "activityEvents", projectId, where: { projectId } },
+      { store: "assignmentRecords", projectId, where: { projectId } },
+      { store: "documentVersions", projectId, where: { projectId } },
+      { store: "versionSegments", projectId, where: { projectId } },
+      { store: "fileLifecycleReceipts", projectId, where: { projectId } },
       ...(project ? [{ store: "projects", value: project, delete: true }] : [])
     ] });
   }
@@ -2821,6 +2978,69 @@
     return JSON.stringify([DB_NAME, LOCAL_WORKSPACE_ID, generation?.value || 0, epoch?.value || ""]);
   }
 
+  async function getAssignmentPreviewSnapshot(projectId) {
+    await mutationTail;
+    const db = await openDatabase();
+    const tx = db.transaction(["projects", "segments"], "readonly");
+    const done = txDone(tx);
+    const [project, segments] = await Promise.all([
+      requestToPromise(tx.objectStore("projects").get(projectId)),
+      requestToPromise(tx.objectStore("segments").index("projectId").getAll(projectId))
+    ]);
+    await done;
+    return { project, segments };
+  }
+
+  // Preparation needs the live source and resource records, but no backups,
+  // previous packages, history, search indexes, or other projects' libraries.
+  async function getAssignmentPackageSnapshot(projectId, resourceIds) {
+    await mutationTail;
+    const db = await openDatabase();
+    const stores = ["projects", "segments", "resources", "tmEntries", "terms", "termConcepts", "termDesignations"];
+    const tx = db.transaction(stores, "readonly");
+    const project = await requestToPromise(tx.objectStore("projects").get(projectId));
+    if (!project) throw new Error("Project no longer exists. Export canceled.");
+    const requested = Array.isArray(resourceIds) ? new Set(resourceIds) : null;
+    const links = (project.resourceLinks || []).filter((link) => {
+      if (link.type === "tm" && link.role === "main") return true;
+      if (requested) return requested.has(link.resourceId);
+      return link.lookup !== false || (link.type === "termbase" && (link.qa !== false || link.contribute));
+    });
+    // Old name-only project links retain the original export reconciliation path.
+    if (links.some((link) => !link.resourceId)) return exportProjectSnapshot(projectId);
+    const unique = (values) => [...new Set(values.filter(Boolean))];
+    const ids = unique(links.map((link) => link.resourceId));
+    const tmLinks = links.filter((link) => link.type === "tm");
+    const tbLinks = links.filter((link) => link.type === "termbase");
+    const tbIds = unique(tbLinks.map((link) => link.resourceId));
+    const byResource = async (name, resourceKeys) => {
+      const index = tx.objectStore(name).index("resourceId");
+      const groups = await Promise.all(resourceKeys.map((key) => requestToPromise(index.getAll(key))));
+      return groups.flat();
+    };
+    const bilingualRows = async (name, nameIndex, resourceLinks) => {
+      const store = tx.objectStore(name);
+      const names = unique(resourceLinks.map((link) => link.name || link.cachedName));
+      const [rows, nameKeys] = await Promise.all([
+        byResource(name, unique(resourceLinks.map((link) => link.resourceId))),
+        Promise.all(names.map((key) => requestToPromise(store.index(nameIndex).getAllKeys(key))))
+      ]);
+      const known = new Set(rows.map((row) => row.id));
+      const extra = unique(nameKeys.flat()).filter((key) => !known.has(key));
+      const legacy = await Promise.all(extra.map((key) => requestToPromise(store.get(key))));
+      return rows.concat(legacy.filter((row) => row && !row.resourceId));
+    };
+    const [segments, definitions, tmEntries, terms, termConcepts, termDesignations] = await Promise.all([
+      requestToPromise(tx.objectStore("segments").index("projectId").getAll(projectId)),
+      Promise.all(ids.map((id) => requestToPromise(tx.objectStore("resources").get(id)))),
+      bilingualRows("tmEntries", "tmName", tmLinks),
+      bilingualRows("terms", "termBaseName", tbLinks),
+      byResource("termConcepts", tbIds),
+      byResource("termDesignations", tbIds)
+    ]);
+    return { project, segments, resources: definitions.filter(Boolean), tmEntries, terms, termConcepts, termDesignations };
+  }
+
   async function exportProjectSnapshot(projectId) {
     await mutationTail;
     const db = await openDatabase();
@@ -2832,7 +3052,7 @@
     const linkedResourceIds = new Set(
       (Array.isArray(project.resourceLinks) ? project.resourceLinks : []).map((link) => link.resourceId).filter(Boolean)
     );
-    const [segments, allResources, allTmEntries, allTerms, allConcepts, allDesignations, contributions, activityEvents, generation, documentVersions, versionSegments, fileLifecycleReceipts, trashEntries] = await Promise.all([
+    const [segments, allResources, allTmEntries, allTerms, allConcepts, allDesignations, contributions, activityEvents, generation, documentVersions, versionSegments, fileLifecycleReceipts, trashEntries, assignmentRecords] = await Promise.all([
       requestToPromise(tx.objectStore("segments").index("projectId").getAll(projectId)),
       requestToPromise(tx.objectStore("resources").getAll()),
       requestToPromise(tx.objectStore("tmEntries").index("languagePair").getAll(pair)),
@@ -2842,7 +3062,7 @@
       requestToPromise(tx.objectStore("tmContributions").index("projectId").getAll(projectId)),
       requestToPromise(tx.objectStore("activityEvents").index("projectId").getAll(projectId)),
       requestToPromise(tx.objectStore("appMeta").get("committed-generation")),
-      ...["documentVersions","versionSegments","fileLifecycleReceipts","trashEntries"].map(name=>requestToPromise(tx.objectStore(name).index("projectId").getAll(projectId)))
+      ...["documentVersions","versionSegments","fileLifecycleReceipts","trashEntries","assignmentRecords"].map(name=>requestToPromise(tx.objectStore(name).index("projectId").getAll(projectId)))
     ]);
     await done;
     const legacyTmNames = new Set(
@@ -2873,7 +3093,7 @@
       termConcepts,
       termDesignations,
       activityEvents,
-      documentVersions, versionSegments, fileLifecycleReceipts, trashEntries,
+      documentVersions, versionSegments, fileLifecycleReceipts, trashEntries, assignmentRecords,
       generation: generation?.value || 0
     };
   }
@@ -2916,9 +3136,10 @@
     const termDesignations = portableRecordArray(data.termDesignations || [], "Term designations", portableContext);
     const activityEvents = portableRecordArray(data.activityEvents, "Activity events", portableContext);
     const trashEntries = portableRecordArray(data.trashEntries || [], "Trash entries", portableContext);
-    const historical = Object.fromEntries(["documentVersions","versionSegments","fileLifecycleReceipts"].map(name=>[name,portableRecordArray(data[name] || [],name,portableContext)]));
+    const historical = Object.fromEntries(["documentVersions","versionSegments","fileLifecycleReceipts","assignmentRecords"].map(name=>[name,portableRecordArray(data[name] || [],name,portableContext)]));
     for(const [name,rows] of Object.entries(historical)) assertUniqueRecordIds(rows,name);
     assertFileHistoryGraph(projects,segments,{...historical,trashEntries});
+    await assertExchangeBackup(projects, segments, {...historical, trashEntries});
     assertUniqueRecordIds(resources, "Resources");
     assertUniqueRecordIds(projects, "Projects");
     assertUniqueRecordIds(segments, "Segments");
@@ -3024,7 +3245,7 @@
     const context = createPortableSanitizerContext();
     const counts = Object.fromEntries(AUTHORITATIVE_STORES.map((store) => [store, 0]));
     const projects = [];
-    const historyGraph={documentVersions:[],versionSegments:[],fileLifecycleReceipts:[],trashEntries:[]};
+    const historyGraph={documentVersions:[],versionSegments:[],fileLifecycleReceipts:[],trashEntries:[],assignmentRecords:[]};
     const currentSegmentIds=[];
     let metadata;
     let totalBytes = 0;
@@ -3046,11 +3267,12 @@
       if(store==="documentVersions")historyGraph.documentVersions.push({id:record.id,projectId:record.projectId,documentId:record.documentId,version:record.version,documentInfo:{id:record.documentInfo?.id},segmentCount:record.segmentCount});
       if(store==="versionSegments")historyGraph.versionSegments.push({id:record.id,projectId:record.projectId,documentId:record.documentId,sourceVersionId:record.sourceVersionId});
       if(store==="fileLifecycleReceipts")historyGraph.fileLifecycleReceipts.push({projectId:record.projectId});
-      if(store==="trashEntries")historyGraph.trashEntries.push({entityType:record.entityType,payload:{project:record.payload?.project?{id:record.payload.project.id}:null,segments:(record.payload?.segments||[]).map(s=>({id:s.id}))}});
+      if(store==="assignmentRecords")historyGraph.assignmentRecords.push(assignmentGraphRecord(record));
+      if(store==="trashEntries")historyGraph.trashEntries.push({entityType:record.entityType,payload:{project:record.payload?.project?{id:record.payload.project.id,documents:record.payload.project.documents,assignmentContext:record.payload.project.assignmentContext}:null,segments:(record.payload?.segments||[]).map(s=>({id:s.id})),assignmentRecords:(record.payload?.assignmentRecords||[]).map(assignmentGraphRecord)}});
       if (store === "projects") {
         projectDocumentIdMap([record], "backup");
         assertProjectResourceLinks([record], "backup");
-        projects.push({ id: record.id, name: record.name, documents: (record.documents || []).map((document) => ({ id: document.id })) });
+        projects.push({ id: record.id, name: record.name, assignmentContext: record.assignmentContext, documents: (record.documents || []).map((document) => ({ id: document.id })) });
       }
       const blob = new Blob([JSON.stringify(record)]);
       totalBytes += blob.size;
@@ -3063,6 +3285,7 @@
     });
     if (!metadata) throw new Error("Backup metadata is missing.");
     assertFileHistoryGraph(projects,currentSegmentIds,historyGraph);
+    await assertStagedExchangeBackup(id);
     const projectMap = new Map(projects.map((project) => [project.id, project]));
     const hashes = [];
     for await (const row of stagingRows(id)) {
@@ -3200,6 +3423,17 @@
     for(const document of record.payload?.project?.documents || [])add(document.sourceVersionId);
   }
 
+  function stripAssignmentCopyState(value, key = "") {
+    if (["structure", "docxStructure", "localizationStructure", "docxStructures", "localizationStructures", "sourceDescriptor"].includes(key)) return value;
+    if (Array.isArray(value)) return value.map(item=>stripAssignmentCopyState(item));
+    if (!value || typeof value !== "object") return value;
+    const assigned = Boolean(value.assignmentId || value.assignmentWorking || value.originResourceId);
+    return Object.fromEntries(Object.entries(value).filter(([name])=>
+      !["assignmentContext", "assignmentProvenance", "assignmentRecords", "allowTermProposals"].includes(name) &&
+      !(assigned && ["assignmentId", "assignmentWorking", "originId", "originResourceId", "originName", "readOnly"].includes(name))
+    ).map(([name,item])=>[name,stripAssignmentCopyState(item,name)]));
+  }
+
   async function prepareStagedRestore(data, mode) {
     const original = await get("restoreStaging", data.archiveStagingId);
     if (!original?.verified || original.format !== 2) throw new Error("Restore staging is missing or unverified.");
@@ -3235,8 +3469,10 @@
     }
     const readyHashes = [];
     const projects = [];
+    const counts = { ...original.counts, ...(mode === "copy" ? { assignmentRecords: 0 } : {}) };
     for await (const row of stagingRows(original.id)) {
-      const value = mode === "copy" ? remap(row.value) : row.value;
+      if (mode === "copy" && row.store === "assignmentRecords") continue;
+      const value = mode === "copy" ? remap(stripAssignmentCopyState(row.value)) : row.value;
       if (row.store === "projects") {
         if (mode === "copy") value.name += " (restored copy)";
         projects.push({ id: value.id, name: value.name });
@@ -3244,7 +3480,7 @@
       await put("restoreStaging", { id: id + ":record:" + row.store + ":" + JSON.stringify(value.id), store: row.store, value });
       readyHashes.push(await digestBlob(new Blob([JSON.stringify([row.store, value])])));
     }
-    const header = { id, format: 2, mode, verified: true, projects, counts: original.counts,
+    const header = { id, format: 2, mode, verified: true, projects, counts,
       digest: await digestBlob(new Blob(readyHashes)), sourceStageId: original.id, createdAt: new Date().toISOString() };
     await put("restoreStaging", header);
     return { id, mode, projects, affectedProjects: (await getAll("projects")).map((project) => ({ id: project.id, name: project.name })) };
@@ -3322,6 +3558,8 @@
     if (!staged || await digestBlob(staged.blob) !== staged.digest) throw new Error("Restore staging is missing or damaged. Select the backup again.");
     let records = JSON.parse(await staged.blob.text());
     if (staged.mode === "copy") {
+      records.assignmentRecords = [];
+      for (const store of AUTHORITATIVE_STORES) records[store] = records[store].map(record=>stripAssignmentCopyState(record));
       const ids = new Map(AUTHORITATIVE_STORES.flatMap((store) => records[store].map((record) => [record.id, makeId(store)])));
       for(const store of AUTHORITATIVE_STORES)for(const record of records[store])addFileCopyIds(record,ids,()=>makeId("file-copy"));
       const suffix = " (restored " + makeId("copy").slice(-8) + ")";
@@ -3353,6 +3591,7 @@
 
   window.CatHan = window.CatHan || {};
   window.CatHan.storage = {
+    setExchangeBackupValidator,
     readCatalog,
     readCatalogPreview,
     rebuildCatalog,
@@ -3423,6 +3662,8 @@
     },
     exportAllData,
     exportProjectSnapshot,
+    getAssignmentPreviewSnapshot,
+    getAssignmentPackageSnapshot,
     importAllData
   };
 })();

@@ -19,10 +19,19 @@ export function createSegmentConfirmationStateService(options) {
     throw new TypeError("SegmentConfirmationStateService requires target-state and clock boundaries.");
   }
 
-  function confirm(segment) {
+  function confirm(segment, { project = null } = {}) {
+    if (segment.reviewState === "blocked" || segment.invalid === true)
+      throw new Error("Resolve the blocked translation before confirming it.");
     targetState.recordHistory(segment, segment.target, "confirmed", "confirm");
     segment.status = "confirmed";
-    if (segment.reviewState === "needs-review") segment.reviewState = "";
+    if (segment.assignmentProvenance && project?.assignmentContext?.role !== "translator") {
+      segment.reviewState = "reviewed";
+      segment.assignmentProvenance = {
+        ...segment.assignmentProvenance,
+        ownerReviewedAt: now(),
+        ownerReviewedTarget: segment.target
+      };
+    } else if (segment.reviewState === "needs-review") segment.reviewState = "";
     targetState.touch(segment);
   }
 

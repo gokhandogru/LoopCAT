@@ -6,32 +6,44 @@
 
 LoopCAT is a local-first computer-assisted translation (CAT) tool for translators, post-editors, reviewers, and academic translation projects. It runs as a static browser app or an Electron desktop app and keeps projects, segments, translation memories, termbases, review data, and settings on the user's machine by default.
 
-LoopCAT is designed for a complete single-user workflow: create a project, import source files, translate or post-edit, use TM and terminology, run QA, review changes, recover from packages or backups, and export target files without requiring an internet connection. Local or hosted AI can be added explicitly, but it is optional and does not replace the offline workflow.
+LoopCAT supports a complete local workflow: create a project, import source files, translate or post-edit, use TM and terminology, run QA, review changes, recover from packages or backups, and export target files without requiring an internet connection. Translation and return packages also let owners assign files to other translators and review their completed work through offline file exchange. Local or hosted AI can be added explicitly, but it is optional and does not replace the offline workflow.
 
-The current preview includes Resources 2.0 and a new saving and recovery system. Read [Saving and recovery](docs/saving-and-recovery.md) for local save status, verified archive backups, read-only windows, reversible restore, and emergency export. [Implementation status](docs/reliability-implementation-status.md) records validation and remaining release qualification; [release verification](downloads/verification.md) records release qualification and checks of the downloads.
+The current preview includes Resources 2.0, translation assignments and return packages, and the saving and recovery system. Read [Translation assignments and returns](docs/translation-assignment-packages.md) for file selection, supplied TM/TB snapshots, completed-file returns, conflict review, and index repair. Read [Saving and recovery](docs/saving-and-recovery.md) for local save status, verified archive backups, read-only windows, reversible restore, and emergency export. [Implementation status](docs/reliability-implementation-status.md) records validation and remaining release qualification; [release verification](downloads/verification.md) records release qualification and checks of the downloads.
 
 [Beginner Guide](docs/beginner-guide/index.html) ([Word](docs/beginner-guide/LoopCAT-Beginners-Guide.docx)) | [Install](#how-to-install) | [Current status](#current-project-status) | [What works today](#what-works-today) | [Keyboard shortcuts](docs/keyboard-shortcuts.md) | [AI providers](#local-ai-command-centre) | [Tests](#browser-tests) | [Documentation](docs/README.md) | [Roadmap](ROADMAP.md) | [Brand](docs/brand-guidelines.md) | [How to cite](#how-to-cite) | [License](#license)
 
-**Latest release: [0.0.4-dev.20261127.1](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1)** — project sorting by date or name and audiovisual translation with local video, live captions, waveform timing and subtitle split/merge. [Release notes](docs/releases/0.0.4-dev.20261127.1.md).
+**Latest release: [0.0.4-dev.20261130.1](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1)** — offline translation assignments and return packages, safer resource-index rebuilding for large imports, and a clearer owner/translator package workflow. [Release notes](docs/releases/0.0.4-dev.20261130.1.md).
 
 ## Current Project Status
 
-LoopCAT implements the core offline CAT workflow, recovery model, editor, reversible commands, and modular application architecture. Version `0.0.4-dev.20261127.1` is the current unsigned development preview, with [workspace redesign, XLIFF improvements and Statistics fixes](docs/releases/0.0.4-dev.20261127.1.md). The [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1) provides web, Windows, macOS, and Linux packages built from one repository revision. The [downloads directory](downloads/) links to the matching all-platform release and its checksums. This preview is not yet a signed or notarized production-qualified release.
+LoopCAT implements the core offline CAT workflow, recovery model, editor, reversible commands, and modular application architecture. Version `0.0.4-dev.20261130.1` is the current unsigned development preview, with [translation assignments, return review and resource-index recovery](docs/releases/0.0.4-dev.20261130.1.md). The [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1) provides web, Windows, macOS, and Linux packages built from one repository revision. The [downloads directory](downloads/) links to the matching all-platform release and its checksums. This preview is not yet a signed or notarized production-qualified release.
 
 | Area                      | Current state                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Core translation workflow | Implemented: multi-file projects, segmentation, CAT-grid editing, statuses, comments, revision history, QA, TM, terminology, analysis, and target export.                                                                                                                                                                                          |
 | Offline and recovery      | Implemented: IndexedDB autosave, portable project packages, full browser backups, visible workspace-folder packages where supported, and offline web/desktop shells.                                                                                                                                                                               |
-| Repository downloads      | Version `0.0.4-dev.20261127.1` provides web, Windows, universal macOS and Linux packages with SHA-256 checksums, linked from [`downloads/`](downloads/).                                                                                                                                                                             |
+| Repository downloads      | Version `0.0.4-dev.20261130.1` provides web, Windows, universal macOS and Linux packages with SHA-256 checksums, linked from [`downloads/`](downloads/).                                                                                                                                                                                           |
 | Cross-platform desktop    | Electron 43 packaging targets Windows, macOS, and Linux with the renderer sandbox and hardware acceleration enabled by default. The release workflow builds and verifies Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages; signing, notarization, and recorded clean-machine evidence remain release-qualification work. |
 | Format support            | Broad import/export coverage is implemented, including XLIFF 1.2 and XLIFF 2.0/2.1/2.2 Core, DOCX, localization formats, publishing formats, subtitles, resources, and terminology exchange. Perfect reconstruction of every complex Office, OpenDocument, and DTP structure is not claimed.                                                       |
 | Scale                     | Browser tests cover projects with thousands of segments and indexed TM lookup. True chunked document import, deeper persistent indexes, and long-duration autosave/memory profiling remain.                                                                                                                                                        |
 | AI                        | Optional and local-first. Ollama, LM Studio/OpenAI-compatible runtimes, and OPUS-CAT can run locally; hosted providers require explicit configuration and source-sharing confirmation.                                                                                                                                                             |
-| Collaboration             | Server sync, shared cloud workspaces, and real-time multi-user collaboration are not implemented.                                                                                                                                                                                                                                                  |
+| Collaboration             | Offline assignment and return packages are implemented, with file-level ownership, supplied TM/TB snapshots and guarded merge review. Server sync, shared cloud workspaces, and real-time collaboration are not implemented.                                                                                                                       |
 
 The detailed distinction between shipped behavior, release blockers, near-term priorities, and ongoing guardrails is maintained in [ROADMAP.md](ROADMAP.md).
 
-## New in the November 22 preview
+## New in the November 30 preview
+
+- **Translation and return packages:** assign selected files to one translator per target language, include the active TMs and TBs, and exchange archives through email or a shared folder. Translators work in isolated assignment workspaces and return completed files in batches.
+- **Review and merge:** inspect the dispatched, current and returned work together, resolve conflicts, and accept selected files in a guarded transaction. Default review delays main-TM updates until owner approval; trusted assignments can contribute eligible confirmed returns when accepted. Term proposals require separate approval.
+- **Recovery:** large existing resource indexes no longer cause the import-time **Maximum call stack size exceeded** error. Existing affected assignments can use **Translation packages → Maintenance → Repair resource indexes** in the same profile.
+- **Verification:** 1,844 unit tests passed on the completed repair. Production-renderer checks exercised real TM exact/fuzzy lookup, terminology and editor suggestions after isolated-profile and same-profile package imports, index repair, and restart. See the [release notes](docs/releases/0.0.4-dev.20261130.1.md) and [download verification](downloads/verification.md) for feature evidence and platform release checks.
+
+### Included from the November 27 preview
+
+- **Project sorting:** order projects by creation date or name alongside search and language filters.
+- **Audiovisual translation:** attach local video to subtitle documents, preview translated captions, adjust waveform timing, and split or merge target cues. See the [November 27 release notes](docs/releases/0.0.4-dev.20261127.1.md).
+
+### Included from the November 22 preview
 
 - **Consistent workspace:** refreshed teal navigation, all five inspector tabs, Resources, Exchange, Statistics and dialogs, with light, dark, responsive and Arabic layouts.
 - **XLIFF segmentation:** aligned hard lines can become separate editor rows while preserving bilingual structure. Existing imports offer a preview and version-history backup before splitting. Native boundaries remain available and are retained when alignment is uncertain or resegmentation is prohibited.
@@ -60,17 +72,17 @@ The detailed distinction between shipped behavior, release blockers, near-term p
 - **File management:** rename, update a source file, inspect and restore version history, export, or move files to Project Trash. Source replacement previews changes and preserves historical translations for recovery.
 - **Compact workspace:** coordinated editor rows keep search, Next unconfirmed and Confirm accessible; shared overlay menus, contextual selection, leading file checkboxes, aligned list columns, and wider file context work across supported themes and RTL layouts. Toolbar labels are available in English, Spanish, Turkish, Catalan and Arabic.
 
-See the [release notes](docs/releases/0.0.4-dev.20261127.1.md), [Statistics implementation](docs/statistics-implementation-2026-10-11.md), and [UI verification](docs/workspace-ui-verification-20261012.md).
+See the [release notes](docs/releases/0.0.4-dev.20261130.1.md), [Statistics implementation](docs/statistics-implementation-2026-10-11.md), and [UI verification](docs/workspace-ui-verification-20261012.md).
 
 ## How to Install
 
-Use the versioned application packages in the [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1), or browse [all releases](https://github.com/gokhandogru/LoopCAT/releases). Do not use GitHub's automatic **Source code** ZIP or TAR.GZ as an application package. The [`downloads/`](downloads/) directory provides release links and verification instructions.
+Use the versioned application packages in the [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1), or browse [all releases](https://github.com/gokhandogru/LoopCAT/releases). Do not use GitHub's automatic **Source code** ZIP or TAR.GZ as an application package. The [`downloads/`](downloads/) directory provides release links and verification instructions.
 
-- Web: download [LoopCAT Web 0.0.4-dev.20261127.1.zip](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.Web.0.0.4-dev.20261127.1.zip), extract it, and open `index.html`. For installable offline PWA behavior, serve the extracted folder from a local or hosted HTTP/HTTPS origin; direct `file://` opening still runs the app, but browsers do not allow service-worker installation from local files.
-- Windows installer: download the [installer ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.Windows.Setup.0.0.4-dev.20261127.1.zip), extract it, and run the included EXE.
-- Windows portable: download the [portable ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT.0.0.4-dev.20261127.1.Portable.zip), extract it, and run the included EXE without installation.
-- macOS (Apple Silicon and Intel): download the universal DMG or Mac ZIP from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1).
-- Linux (x64 / AMD64): download the [AppImage](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/LoopCAT-0.0.4-dev.20261127.1.AppImage) for a portable launch, or the [DEB package](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261127.1/loopcat_0.0.4-dev.20261127.1_amd64.deb) and install it with `sudo apt install ./<downloaded-file>.deb`.
+- Web: download [LoopCAT Web 0.0.4-dev.20261130.1.zip](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Web.0.0.4-dev.20261130.1.zip), extract it, and open `index.html`. For installable offline PWA behavior, serve the extracted folder from a local or hosted HTTP/HTTPS origin; direct `file://` opening still runs the app, but browsers do not allow service-worker installation from local files.
+- Windows installer: download the [installer ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Windows.Setup.0.0.4-dev.20261130.1.zip), extract it, and run the included EXE.
+- Windows portable: download the [portable ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.0.0.4-dev.20261130.1.Portable.zip), extract it, and run the included EXE without installation.
+- macOS (Apple Silicon and Intel): download the universal Mac ZIP from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1), extract it, and follow the [macOS installation guide](docs/macos-installation.md).
+- Linux (x64 / AMD64): download the [Linux ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261130.1/LoopCAT.Linux.x64.0.0.4-dev.20261130.1.zip) and extract it, or choose the native AppImage or DEB from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1). Run the AppImage as an executable for a portable launch, or install the DEB with `sudo apt install ./<downloaded-file>.deb`.
 - Checksums: download the release asset `SHA256SUMS.txt` and compare the full SHA-256 value for the exact filename you downloaded.
 
 Windows packages are unsigned; macOS packages are ad-hoc signed but not Developer ID-signed or notarized. Windows may display an unknown-publisher or SmartScreen warning, and macOS may require an explicit Open action in Privacy & Security. LoopCAT does not bypass operating-system warnings; verify the checksum from the same release and proceed only if you trust this repository.
@@ -79,7 +91,7 @@ Windows packages are unsigned; macOS packages are ad-hoc signed but not Develope
 
 ### Verify the download and build identity
 
-Download packages and `SHA256SUMS.txt` from the same [GitHub release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261127.1). On Windows, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-downloaded.zip'` and compare the full hash for that filename. On Linux use `sha256sum --ignore-missing -c SHA256SUMS.txt`; on macOS use `shasum -a 256 --ignore-missing -c SHA256SUMS.txt` with the downloaded assets in the current directory.
+Download packages and `SHA256SUMS.txt` from the same [GitHub release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261130.1). On Windows, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-downloaded.zip'` and compare the full hash for that filename. On Linux use `sha256sum --ignore-missing -c SHA256SUMS.txt`; on macOS use `shasum -a 256 --ignore-missing -c SHA256SUMS.txt` with the downloaded assets in the current directory.
 
 Extract ZIP packages before running them. Packaged `build-info.json` records the version, source revision and source fingerprint; the desktop application embeds it in `resources/app.asar`. SHA-256 detects mismatched or corrupted files; it does not replace publisher signing. The November 6 files retained in the repository are historical mirrors, not the latest application builds.
 
@@ -166,6 +178,17 @@ The following capabilities are implemented in the current codebase and covered b
 - Preview, edit, export, import, and delete TM/TB resources across language pairs.
 - Normalize direct TM and termbase saves/imports so malformed or incomplete resource rows are rejected before they can be stored, fail closed on incomplete direct resource lookups, and reject incomplete TMX/TBX exchange metadata before parsing or export.
 
+### Translation Assignments And Returns
+
+- Open **Translation packages** to assign selected project files, add translator instructions and a due date, and choose the review policy. Each file and target language has one active assignment; explicit reassignment supersedes only the selected files.
+- Include the main TM and active lookup/QA/contribution resources by default, with optional linked inactive resources. Supplied TM/TB snapshots are isolated and read-only; the translator has a separate working TM.
+- Exchange `.loopcat-translation.zip` and `.loopcat-return.zip` files through email or an existing shared folder. Return completed files in batches; finalized returns can be exported again, while corrections need a new assignment revision.
+- Review baseline, current and returned targets, tags, status and comments before acceptance. Source changes and stale previews block unsafe merges; duplicate or superseded returns cannot overwrite accepted work. Recorded changes have guarded Undo.
+- Apply owner review before automatic main-TM contribution by default, or explicitly trust eligible confirmed returns. Approve new term proposals separately in a compatible termbase; existing supplied terms are not edited by this workflow.
+- Preserve assignment state in whole-project handoffs and full replacement restores. Independent copies drop the original assignment authority. Repair local lookup indexes from **Maintenance** when a previous import saved work but reported an index warning.
+
+New assignments use the shared LoopCAT/LoopCAT Pro package format. Supported Pro assignments retain their original reconstruction engine for native target export and returns; older LoopCAT assignment archives remain readable. Trados `.sdlppx` and `.sdlrpx` compatibility is not implemented. See the [workflow and recovery guide](docs/translation-assignment-packages.md).
+
 ### Recovery, Reporting, And Optional AI
 
 - Export/import a project backup.
@@ -208,11 +231,11 @@ The following capabilities are implemented in the current codebase and covered b
 
 ## Current Limitations And Remaining Work
 
-The current implementation is usable for substantial single-user offline projects, but the following work remains before LoopCAT meets its full cross-platform production-ready goal.
+The current implementation supports substantial local projects and offline assignment exchange, but the following work remains before LoopCAT meets its full cross-platform production-ready goal.
 
 ### Release Qualification
 
-- Version `0.0.4-dev.20261127.1` provides web, Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages on the GitHub prerelease. A stable all-platform release still requires signing or notarization where applicable and the outstanding clean-machine qualification matrix.
+- Version `0.0.4-dev.20261130.1` provides web, Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages on the GitHub prerelease. A stable all-platform release still requires signing or notarization where applicable and the outstanding clean-machine qualification matrix.
 - A public cross-platform desktop release still requires signed Windows artifacts, signed and notarized macOS artifacts, checksum-verified Linux artifacts, and completed clean-machine evidence for every public download.
 - Disk-full and permission-denied workspace-save results must be recorded for release candidates. The automated gates and evidence template exist, but they do not replace real platform testing.
 
@@ -228,7 +251,7 @@ The current implementation is usable for substantial single-user offline project
 
 ### Product And Engineering Scope
 
-- Server sync, shared cloud storage, team ownership, and real-time collaboration are not implemented. Portable project packages, browser backups, and visible workspace-folder packages are the current handoff and recovery model.
+- Server sync, shared cloud storage, verified team accounts, and real-time collaboration are not implemented. Translation and return packages provide offline file assignments; portable project packages, browser backups, and visible workspace-folder packages provide handoff and recovery.
 - Revision history is stored per segment and counted in reports, but richer research-oriented revision-history export options remain.
 - Controlled reference-device startup, typing, long-task, and large-project scroll profiling remains to be recorded. The hosted initial JavaScript is below the old baseline but still exceeds the optional 750 KB minified stretch target; further reduction requires an explicit compatibility or behavior trade-off.
 

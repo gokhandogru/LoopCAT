@@ -21,12 +21,14 @@ Use this page to distinguish current product documentation from dated research a
 - [Resources follow-up verification](resources-verification-2026-11-15.md) — button alignment, current browser checks, and the still-unmet cold-load target.
 - [Desktop packaging](desktop-packaging.md) — build, artifact, security, signing, checksum, clean-machine, and repository-mirror procedures.
 - [Project package format v1](loopcat-package-format-v1.md) — portable `.loopcat.json` contract, reconstruction metadata, privacy, and compatibility.
+- [Translation assignments and returns](translation-assignment-packages.md) — owner and translator workflows, active TM/TB snapshots, completed-file batches, guarded merge and Undo, term proposals, portability, and index recovery.
 - [Brand guidelines](brand-guidelines.md) — Loopbird, naming, palette, voice, and product principles.
 - [AI provider integration research](ai-provider-integration-research.md) — current implementation map plus a clearly dated external-provider verification snapshot.
 
 ## Release Records And Evidence
 
-- [Current development preview: 0.0.4-dev.20261115.1](releases/0.0.4-dev.20261115.1.md) — changes, installation guidance, and verification limits.
+- [Current development preview: 0.0.4-dev.20261130.1](releases/0.0.4-dev.20261130.1.md) — translation assignments and returns, shared LoopCAT Pro package exchange, large-import index repair, TM/TB lookup verification, and release limits.
+- [November 27 preview](releases/0.0.4-dev.20261127.1.md) — project sorting and audiovisual translation.
 - [Historical LoopCAT 0.0.3 prerelease](releases/0.0.3-prerelease.md) — July tag and superseded August mirror history.
 - [Release smoke evidence template](release-smoke-evidence-template.md) — required automated, artifact, platform, storage, signing, upgrade, and release-decision evidence.
 - [`downloads/`](../downloads/) — latest all-platform release links and verification, with the historical November 6 Windows/web mirror clearly labelled.
@@ -55,7 +57,7 @@ Project cards/list rows, the editor, current Statistics file rows and the comman
 
 Source replacement reviews one same-format file, retains the logical file identity and order, and archives the complete previous source/translation state. Changed or ambiguously aligned sources keep empty targets with previous translations available as suggestions. Safely unchanged translations carry over; changed context removes confirmation. Incoming bilingual conflicts require explicit choices. Restoring a previous version creates a new head rather than deleting intermediate versions. Ordinary Trash supports Undo; source replacement is recovered through Version history. The review expires after 30 minutes and rejects intervening edits. Parsed reviews have a 150 MiB memory-size limit in addition to existing import limits.
 
-Database schema 9, project package schema 7 and backup schema 8 preserve history and Trash in project packages, backups, checkpoints and workspace-folder exchange. Historical segments are separate from live queries. Copy restoration remaps version/segment references; source reconstruction content remains unchanged. Permanent Trash removal prunes affected recovery records and Undo entries. Saved Statistics remain historical; archived report segments open read-only.
+The October 11 implementation used database schema 9, project package schema 7 and backup schema 8 to preserve history and Trash in project packages, backups, checkpoints and workspace-folder exchange. The current assignment-aware versions are database schema 11, project package schema 9 and backup schema 10; see [Translation assignments and returns](translation-assignment-packages.md) for their portability and recovery rules. Historical segments are separate from live queries. Copy restoration remaps version/segment references; source reconstruction content remains unchanged. Permanent Trash removal prunes affected recovery records and Undo entries. Saved Statistics remain historical; archived report segments open read-only.
 
 Verification: `tests/unit/file-lifecycle.test.cjs` covers stale edits, replay, conservative carryover, ordering, selective Undo invalidation, project-copy and normal/streamed backup recovery. `node scripts/verify-file-management-workflow.cjs` exercises the production UI, source review accessibility, rename/update/version recovery/Trash and backup metadata. `node scripts/verify-statistics-workflow.cjs` covers mixed batch import and Statistics regressions. New interface strings use the existing translation lookup with English fallback where catalog translations are unavailable. No vendor score parity or large-project latency certification is implied.
 

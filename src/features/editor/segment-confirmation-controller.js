@@ -23,8 +23,8 @@ function tmDocumentContextKey(segment, documentIndex = -1) {
  *   selection: { getActiveIndex: () => number, focusTarget: () => void, goToNextOpen: () => Promise<unknown> },
  *   validation: { missingTags: (segment: any) => any[], tagLabel: (tag: any) => string },
  *   filters: { matches: (segment: any) => boolean },
- *   mutation: { confirm: (segment: any) => void, restore: (segment: any, snapshot: any) => void, preparePersistedRollback: (segment: any, savedRevision: number, savedStorageVersion?: number) => void },
- *   persistence: { clearPending: (segment: any) => void, save: (segment: any) => Promise<unknown>, confirmAtomic?: (project: any, segment: any, context: object) => Promise<unknown>, saveToTm: (segment: any, project: any) => Promise<unknown>, logActivity: (segment: any, project: any) => Promise<unknown> },
+ *   mutation: { confirm: (segment: any, context?: { project: any }) => void, restore: (segment: any, snapshot: any) => void, preparePersistedRollback: (segment: any, savedRevision: number, savedStorageVersion?: number) => void },
+ *   persistence: { clearPending: (segment: any) => void, save: (segment: any) => Promise<unknown>, confirmAtomic?: (project: any, segment: any, context: object) => Promise<unknown>, restoreAtomic?: (project: any, segment: any) => Promise<unknown>, saveToTm: (segment: any, project: any) => Promise<unknown>, logActivity: (segment: any, project: any) => Promise<unknown> },
  *   restoration: { restoreCommand: (segmentId: string, snapshot: any, options: { navigateNext: boolean, resourceAware?: boolean }) => Promise<unknown> | unknown },
  *   view: { updateRow: (index: number) => void, renderSegments: (options?: object) => void, renderProgress: (options?: object) => void, scheduleHistory: () => void, renderHistory: () => void },
  *   workspace: { markDirty: (projectId?: string) => void },
@@ -185,7 +185,7 @@ export function createSegmentConfirmationController(options) {
             resourceAware: true
           }),
         applyFirst: async () => {
-          mutation.confirm(segment);
+          mutation.confirm(segment, { project });
           confirmingRevision = Number(segment.revision || 0);
           persistence.clearPending(segment);
           status.set("Saving...");
@@ -259,7 +259,8 @@ export function createSegmentConfirmationController(options) {
       if (savedConfirmedRevision) {
         mutation.preparePersistedRollback(segment, savedConfirmedRevision, savedConfirmedStorageVersion);
         try {
-          await persistence.save(segment);
+          if (persistence.restoreAtomic) await persistence.restoreAtomic(project, segment);
+          else await persistence.save(segment);
         } catch (rollbackError) {
           status.set(
             `${errorMessage(error, "Confirm segment failed")}; rollback save failed: ${errorMessage(rollbackError, "Rollback failed")}`,

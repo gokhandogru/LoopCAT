@@ -450,6 +450,10 @@ function extractScript(messagesByText, filePath, sourceName) {
     for (const match of line.matchAll(stringPattern)) {
       const raw = match[0];
       const quote = raw[0];
+      // The AST collector already visits every src module. Its template nodes
+      // preserve nested expression boundaries; the legacy brace regex can stop
+      // inside a quoted ICU placeholder and accidentally catalog JavaScript.
+      if (quote === "`" && sourceName.replaceAll("\\", "/").startsWith("src/")) continue;
       const value = quote === "`" ? templateMessage(raw) : decodeJsString(raw);
       if (quote === "`" && /<[^>]+>/.test(value)) extractHtmlTemplateText(messagesByText, value, location, sourceName);
       add(messagesByText, value, `Generated interface text from ${sourceName}.`, location);
@@ -756,4 +760,5 @@ function main() {
   console.log(`Wrote ${path.relative(root, sourcePath)} with ${Object.keys(sorted).length} source messages.`);
 }
 
-main();
+module.exports = { extractScript };
+if (require.main === module) main();

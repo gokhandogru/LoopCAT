@@ -4,6 +4,7 @@ import { isXliffFilename, xliffSegmentationSelect } from "../import-export/xliff
 export function createFileManagementController(options) {
   const { document: doc, session, service, translate: t } = options;
   const selection = new Set();
+  let assignmentWarning = "";
   let selectionProject = "",
     abort = null,
     busy = false;
@@ -77,6 +78,7 @@ export function createFileManagementController(options) {
     content.replaceChildren();
     footer.replaceChildren();
     status.textContent = "";
+    if (assignmentWarning) node("p", assignmentWarning, content).setAttribute("role", "note");
     if (!dialog.open) options.showDialog(dialog);
   }
   function assertProject(projectId) {
@@ -438,6 +440,14 @@ export function createFileManagementController(options) {
     assertProject(projectId);
     file = session.getProject().documents.find((document) => document.id === file.id);
     if (!file) throw Error(t("This file is no longer in the project."));
+    if (
+      session.getProject().assignmentContext?.role === "translator" &&
+      ["rename", "update", "resegment", "trash", "history"].includes(action)
+    )
+      throw Error(t("Assigned source files cannot be changed. Ask the owner for a new assignment revision."));
+    assignmentWarning = ["update", "resegment", "history", "trash"].includes(action)
+      ? (await options.assignmentWarning?.(projectId, file.id)) || ""
+      : "";
     if (["rename", "update", "resegment", "trash"].includes(action))
       globalThis.window?.CatHan?.ownership?.assertWritable(projectId);
     await options.flush();

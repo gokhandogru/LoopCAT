@@ -218,7 +218,7 @@ export function createTrashRepository(storageRepository) {
       const entry = await storageRepository.get("trashEntries", entryId);
       if (entry && storageRepository.commitMutation && ["project", "document"].includes(entry.entityType)) {
         const changes = [];
-        for (const store of ["documentVersions", "versionSegments", "fileLifecycleReceipts"]) {
+        for (const store of ["documentVersions", "versionSegments", "fileLifecycleReceipts", "assignmentRecords"]) {
           const records = await storageRepository.getAllByIndex(store, "projectId", entry.projectId);
           for (const record of records)
             if (

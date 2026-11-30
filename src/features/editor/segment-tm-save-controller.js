@@ -41,6 +41,9 @@ export function createSegmentTmSaveController(options) {
       !project ||
       !segment.source.trim() ||
       !segment.target.trim() ||
+      !linguistics.tmReviewAllowsContribution(segment) ||
+      !linguistics.tmProtectedTagsValid(segment) ||
+      (segment.assignmentProvenance && segment.status !== "confirmed") ||
       linguistics.isPreservedXliffLayout(segment)
     )
       return null;
@@ -68,6 +71,9 @@ export function createSegmentTmSaveController(options) {
       !session.getProject() ||
       !segment.source.trim() ||
       !segment.target.trim() ||
+      !linguistics.tmReviewAllowsContribution(segment) ||
+      !linguistics.tmProtectedTagsValid(segment) ||
+      (segment.assignmentProvenance && segment.status !== "confirmed") ||
       linguistics.isPreservedXliffLayout(segment)
     )
       return null;

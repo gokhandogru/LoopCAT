@@ -29,6 +29,7 @@ function normalizeOrder(segments) {
  * mutations and durable effects stay behind injected boundaries.
  *
  * @param {{
+ *   beforeSourceChange?: (projectId: string, documentId: string) => Promise<boolean>,
  *   elements: { splitButton: any, mergeButton: any },
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => unknown },
  *   commands: { bus: { execute: (command: any) => Promise<any> }, createSplit: (options: object) => any, createMerge: (options: object) => any, setProjectId: (projectId: string) => void, changed: () => void },
@@ -295,6 +296,11 @@ export function createStructuralSegmentController(options) {
     const editor = selection.findEditor(activeIndex);
     const project = editorSessionStore.getProject();
     if (!segment || !editor || !project?.id) return null;
+    if (project.assignmentContext?.role === "translator") {
+      status.set("Assigned source segments cannot be split or merged. Ask the owner for a new revision.", "dirty");
+      return null;
+    }
+    if (options.beforeSourceChange && !(await options.beforeSourceChange(project.id, segment.documentId))) return null;
     if (!canSplit(segment)) {
       status.set("Split is unavailable for structure-preserving localization files.", "dirty");
       return null;
@@ -399,6 +405,11 @@ export function createStructuralSegmentController(options) {
     const segment = currentSegment();
     const project = editorSessionStore.getProject();
     if (!segment || !project?.id) return null;
+    if (project.assignmentContext?.role === "translator") {
+      status.set("Assigned source segments cannot be split or merged. Ask the owner for a new revision.", "dirty");
+      return null;
+    }
+    if (options.beforeSourceChange && !(await options.beforeSourceChange(project.id, segment.documentId))) return null;
     const next = nextForMerge(segment);
     if (!next) return null;
     if (!canMerge(segment, next)) {

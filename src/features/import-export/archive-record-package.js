@@ -12,7 +12,8 @@ const STORES = [
   "trashEntries",
   "documentVersions",
   "versionSegments",
-  "fileLifecycleReceipts"
+  "fileLifecycleReceipts",
+  "assignmentRecords"
 ];
 const RECORD_STORES = new Set(["metadata", ...STORES]);
 const encoder = new TextEncoder();
@@ -31,13 +32,22 @@ async function* objectRecords(value) {
           "documentVersions",
           "versionSegments",
           "fileLifecycleReceipts",
+          "assignmentRecords",
           "trashEntries"
         ]
       : STORES
   );
   yield { store: "metadata", value: Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key))) };
   for (const store of value.project
-    ? ["segments", "activityEvents", "documentVersions", "versionSegments", "fileLifecycleReceipts", "trashEntries"]
+    ? [
+        "segments",
+        "activityEvents",
+        "documentVersions",
+        "versionSegments",
+        "fileLifecycleReceipts",
+        "assignmentRecords",
+        "trashEntries"
+      ]
     : STORES) {
     for (const record of value[store] || []) yield { store, value: record };
   }

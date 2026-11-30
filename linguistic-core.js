@@ -794,6 +794,7 @@
     return search;
   }
   function isPreservedXliffLayout(segment) {
+    if (segment?.structure?.format === "exchange-view" && segment.structure.editable === false) return true;
     const kind = segment?.structure?.xliffPart?.kind;
     return (
       (kind === "blank" || kind === "markup") &&
@@ -801,8 +802,54 @@
     );
   }
 
+  // Shared by the editor, bulk updates and the atomic TM repository. Imported
+  // review labels alone never authorize a returned translation to contribute.
+  function tmReviewAllowsContribution(segment) {
+    if (!segment || ["needs-review", "blocked"].includes(segment.reviewState) || segment.invalid === true)
+      return false;
+    const provenance = segment.assignmentProvenance;
+    if (!provenance) return true;
+    if (provenance.reviewPolicy === "trusted" && provenance.acceptedAt && provenance.acceptedTarget === segment.target)
+      return true;
+    return Boolean(
+      segment.reviewState === "reviewed" &&
+      provenance.ownerReviewedAt &&
+      provenance.ownerReviewedTarget === segment.target
+    );
+  }
+
+  function eligibleForTmUpdate(segment) {
+    return Boolean(
+      segment?.status === "confirmed" &&
+      String(segment.source || "").trim() &&
+      String(segment.target || "").trim() &&
+      tmReviewAllowsContribution(segment) &&
+      tmProtectedTagsValid(segment) &&
+      !isPreservedXliffLayout(segment)
+    );
+  }
+
+  function tmProtectedTagsValid(segment) {
+    const detect = (globalThis.CatHan || globalThis.window?.CatHan)?.protectedTags?.detectProtectedTags;
+    const stored = Array.isArray(segment?.tags) ? segment.tags : [];
+    const detected = detect ? detect(segment?.source || "", segment?.structure) : [];
+    const required = new Map();
+    for (const group of [segment?.structure?.format === "po" && detect ? [] : stored, detected]) {
+      const counts = new Map();
+      for (const tag of group) {
+        const text = String(tag?.text || "");
+        if (text) counts.set(text, (counts.get(text) || 0) + 1);
+      }
+      for (const [text, count] of counts) required.set(text, Math.max(required.get(text) || 0, count));
+    }
+    return [...required].every(([text, count]) => String(segment?.target || "").split(text).length - 1 >= count);
+  }
+
   globalThis.LoopCATLinguistics = Object.freeze({
     isPreservedXliffLayout,
+    tmReviewAllowsContribution,
+    eligibleForTmUpdate,
+    tmProtectedTagsValid,
     COUNTING_VERSION,
     MATCHING_VERSION,
     projectSource,

@@ -173,6 +173,14 @@ async function main() {
     splitting: false,
     minify: true
   });
+  const packageWorkerMeta = await buildVariant({
+    entry: "src/features/assignments/package-exchange-worker.js",
+    outdir: productionDir,
+    entryNames: "package-exchange-worker",
+    format: "iife",
+    splitting: false,
+    minify: true
+  });
   const exchangeWorkerMeta = await buildVariant({
     entry: "src/features/exchange/qa-worker.js",
     outdir: productionDir,
@@ -198,6 +206,7 @@ async function main() {
     minify: true
   });
   const fileWorkerSources = {
+    "./package-exchange-worker.js": fs.readFileSync(path.join(productionDir, "package-exchange-worker.js"), "utf8"),
     "./subtitle-media-worker.js": fs.readFileSync(path.join(productionDir, "subtitle-media-worker.js"), "utf8"),
     "./resource-query-worker.js": fs.readFileSync(path.join(productionDir, "resource-query-worker.js"), "utf8"),
     "./exchange-worker.js": fs.readFileSync(path.join(productionDir, "exchange-worker.js"), "utf8"),
@@ -262,6 +271,7 @@ async function main() {
         ...(fileProductionMeta.outputs || {}),
         ...(bootstrapMeta.outputs || {}),
         ...(archiveWorkerMeta.outputs || {}),
+        ...(packageWorkerMeta.outputs || {}),
         ...(exchangeWorkerMeta.outputs || {}),
         ...(resourceQueryWorkerMeta.outputs || {}),
         ...(subtitleWorkerMeta.outputs || {})

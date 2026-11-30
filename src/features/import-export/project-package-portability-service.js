@@ -139,7 +139,56 @@ export function createProjectPackagePortabilityService(options) {
             .then((values) => values.filter(Boolean))
         : storage.getAll(storeName);
     pkg = { ...pkg };
-    const historyNames = ["documentVersions", "versionSegments", "fileLifecycleReceipts", "trashEntries"];
+    const copiedAssignmentResources = new Set(
+      (pkg.resources?.resources || [])
+        .filter((resource) => resource.assignmentId || resource.assignmentWorking)
+        .map((resource) => resource.id)
+    );
+    const stripAssignmentCopyState = (value, key = "") => {
+      if (
+        [
+          "structure",
+          "docxStructure",
+          "localizationStructure",
+          "docxStructures",
+          "localizationStructures",
+          "sourceDescriptor"
+        ].includes(key)
+      )
+        return value;
+      if (Array.isArray(value)) return value.map((item) => stripAssignmentCopyState(item));
+      if (!value || typeof value !== "object") return value;
+      const assigned = Boolean(value.assignmentId || value.assignmentWorking || value.originResourceId);
+      return Object.fromEntries(
+        Object.entries(value)
+          .filter(
+            ([name]) =>
+              !["assignmentContext", "assignmentProvenance", "assignmentRecords", "allowTermProposals"].includes(
+                name
+              ) &&
+              !(
+                assigned &&
+                [
+                  "assignmentId",
+                  "assignmentWorking",
+                  "originId",
+                  "originResourceId",
+                  "originName",
+                  "readOnly"
+                ].includes(name)
+              )
+          )
+          .map(([name, item]) => [name, stripAssignmentCopyState(item, name)])
+      );
+    };
+    if (importAsCopy) pkg = { ...stripAssignmentCopyState(pkg), assignmentRecords: [] };
+    const historyNames = [
+      "documentVersions",
+      "versionSegments",
+      "fileLifecycleReceipts",
+      "assignmentRecords",
+      "trashEntries"
+    ];
     const historicalMap = new Map();
     if (importAsCopy) {
       for (const name of historyNames)
@@ -306,12 +355,17 @@ export function createProjectPackagePortabilityService(options) {
       projectId: project.id
     }));
     const existingResourceById = new Map((existingResources || []).map((resource) => [resource.id, resource]));
+    const copiedResourceNames = new Map();
     const stableResources = (packagedResources.resources || []).map((resource) => {
       const incoming = cloneRecord(resource);
       const oldId = String(incoming.id || "");
       const existing = existingResourceById.get(oldId);
       let next = incoming;
-      if (existing && sameResourceIdentity(existing, incoming)) next = cloneRecord(existing);
+      if (importAsCopy && copiedAssignmentResources.has(oldId)) {
+        const name = `${incoming.name} (copy ${project.id})`;
+        next = { ...incoming, id: ids.make("resource"), name, cachedName: name };
+        copiedResourceNames.set(oldId, name);
+      } else if (existing && sameResourceIdentity(existing, incoming)) next = cloneRecord(existing);
       else if (!oldId || existing || reservedResourceIds.has(oldId)) next = { ...incoming, id: ids.make("resource") };
       reservedResourceIds.add(next.id);
       if (oldId) resourceIdMap.set(oldId, next.id);
@@ -331,13 +385,30 @@ export function createProjectPackagePortabilityService(options) {
     if (project.activeTermBaseId) {
       project.activeTermBaseId = resourceIdMap.get(project.activeTermBaseId) || project.activeTermBaseId;
     }
+    if (copiedResourceNames.size) {
+      const main = project.resourceLinks.find((link) => link.type === "tm" && link.role === "main");
+      if (main) project.mainTmName = project.tmName = main.name;
+      const originalTb = (pkg.project.resourceLinks || []).find(
+        (link) => link.type === "termbase" && (link.name || link.cachedName) === pkg.project.termBaseName
+      );
+      const activeTb = project.resourceLinks.find(
+        (link) => link.type === "termbase" && link.resourceId === project.activeTermBaseId
+      );
+      if (activeTb) project.termBaseName = activeTb.name;
+      else if (originalTb && copiedResourceNames.has(originalTb.resourceId))
+        project.termBaseName = copiedResourceNames.get(originalTb.resourceId);
+    }
     const tmEntries = remapPackageRecords(
       packagedResources.tmEntries,
       "tm",
       existingTmEntries,
       reservedTmIds,
       tmEntryIdMap,
-      (entry) => ({ ...entry, resourceId: resourceIdMap.get(entry.resourceId) || entry.resourceId })
+      (entry) => ({
+        ...entry,
+        resourceId: resourceIdMap.get(entry.resourceId) || entry.resourceId,
+        ...(copiedResourceNames.has(entry.resourceId) ? { tmName: copiedResourceNames.get(entry.resourceId) } : {})
+      })
     );
     const termConcepts = remapPackageRecords(
       packagedResources.termConcepts,
@@ -356,6 +427,7 @@ export function createProjectPackagePortabilityService(options) {
       (term) => ({
         ...term,
         resourceId: resourceIdMap.get(term.resourceId) || term.resourceId,
+        ...(copiedResourceNames.has(term.resourceId) ? { termBaseName: copiedResourceNames.get(term.resourceId) } : {}),
         conceptId: conceptIdMap.get(term.conceptId) || term.conceptId
       })
     );
@@ -385,6 +457,14 @@ export function createProjectPackagePortabilityService(options) {
         resourceId: resourceIdMap.get(contribution.resourceId) || contribution.resourceId
       })
     );
+    if (
+      !importAsCopy &&
+      pkg.assignmentRecords?.length &&
+      [...segmentIdMap, ...resourceIdMap].some(([before, after]) => before !== after)
+    )
+      throw new Error(
+        "Assignment identities collide with local records. Import this project as a separate copy to remove assignment ownership safely."
+      );
     assignHistoryProject(project.id);
     return {
       ...pkg,

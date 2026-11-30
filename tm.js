@@ -414,8 +414,8 @@ async function confirmSegmentWithMainTm(project, segment, context = {}) {
 async function updateConfirmedSegmentWithMainTm(project, segment, context = {}) {
   const snapshot = structuredClone(segment);
   const result = await serializeConfirmation(async () => {
-    if (snapshot.status !== "confirmed" || snapshot.projectId !== project?.id) {
-      throw new Error("Only confirmed segments from this project can update the TM.");
+    if (!globalThis.LoopCATLinguistics.eligibleForTmUpdate(snapshot) || snapshot.projectId !== project?.id) {
+      throw new Error("Only eligible confirmed segments from this project can update the TM. Complete required review first.");
     }
     const link = (project.resourceLinks || []).find((item) => item.type === "tm" && item.role === "main");
     const resource = link?.resourceId ? await get("resources", link.resourceId) : null;
@@ -437,26 +437,59 @@ function serializeConfirmation(action) {
   return operation;
 }
 
-async function commitSegmentWithMainTm(project, segment, context) {
+function sameContributedEntry(entry, contribution) {
+  if (!contribution?.entrySnapshot) return false;
+  const plain = (record) => JSON.stringify(Object.fromEntries(Object.entries(record || {})
+    .filter(([key]) => !["storageVersion", "storageWriter", "storageGeneration"].includes(key))
+    .sort(([left], [right]) => left.localeCompare(right))));
+  return plain(entry) === plain(contribution.entrySnapshot);
+}
+
+async function prepareSegmentTmMutation(project, segment, context = {}) {
   if (!project?.id || !segment?.id || !cleanText(segment.source) || !cleanText(segment.target)) {
     throw new Error("A project and a translated segment are required for TM confirmation.");
   }
+  if (!globalThis.LoopCATLinguistics.eligibleForTmUpdate(segment)) {
+    throw new Error("This translation is not eligible for the TM. Complete required review and resolve blockers first.");
+  }
+  if (segment.projectId !== project.id) throw new Error("The segment does not belong to this project.");
+  const language = (value) => String(value || "").trim().toLowerCase().replace(/_/g, "-");
+  if (["sourceLang", "targetLang"].some((field) => segment.structure?.[field] && language(segment.structure[field]) !== language(project[field])))
+    throw new Error("The segment languages do not match this project.");
+  const currentProject = await get("projects", project.id);
+  if (!currentProject) throw new Error("The project is no longer available.");
+  if (currentProject.sourceLang !== project.sourceLang || currentProject.targetLang !== project.targetLang)
+    throw new Error("The project languages changed. Review the operation again.");
+  project = currentProject;
   const mainLink = (project.resourceLinks || []).find((link) => link.type === "tm" && link.role === "main");
   if (!mainLink) throw new Error("This project has no main translation memory. Review Optional Resource Settings.");
   const resourceId = cleanText(mainLink.resourceId);
   if (!resourceId) throw new Error("The main translation memory has no stable resource identity. Review project resources.");
   const now = new Date().toISOString();
   const mainResource = await get("resources", resourceId);
+  if (!mainResource || mainResource.type !== "tm" || mainResource.archived || mainResource.readOnly)
+    throw new Error("The main translation memory is missing, archived, or read-only.");
+  const resourcePair = languagePairOf(mainResource);
+  if (resourcePair && resourcePair !== languagePairFromFields(project.sourceLang, project.targetLang))
+    throw new Error("The main translation memory languages do not match this project.");
+  const stage = context.staging || { entries: new Map(), changes: new Map(), snapshots: new Map() };
+  const snapshots = [
+    { store: "projects", key: project.id, record: project },
+    { store: "resources", key: mainResource.id, record: mainResource }
+  ];
   const normalizedSource = normalizeText(segment.source);
-  const normalizedTarget = normalizeText(segment.target);
   let candidates = [];
+  let candidateIndex = "resourceSource", candidateKey = [resourceId, normalizedSource];
   try {
     candidates = await getAllByIndex("tmEntries", "resourceSource", [resourceId, normalizedSource]);
   } catch (error) {
     if (error?.name !== "NotFoundError") throw error;
+    candidateIndex = "resourceId"; candidateKey = resourceId;
     candidates = await getAllByIndex("tmEntries", "resourceId", resourceId);
   }
-  const existingEntry = candidates.find((entry) => normalizeText(entry.source) === normalizedSource && normalizeText(entry.target) === normalizedTarget);
+  snapshots.push({ store: "tmEntries", index: candidateIndex, value: candidateKey, records: candidates });
+  const existingEntry = [...candidates, ...stage.entries.values()].find((entry) => entry.resourceId === resourceId &&
+    cleanText(entry.source) === cleanText(segment.source) && cleanText(entry.target) === cleanText(segment.target));
   const entry = tmEntryRecord({
     source: segment.source,
     sourceDescriptor: globalThis.LoopCATLinguistics.descriptorFor(segment),
@@ -475,6 +508,7 @@ async function commitSegmentWithMainTm(project, segment, context) {
     updatedAt: now
   }, { existing: existingEntry });
   const previousContributions = await getAllByIndex("tmContributions", "projectSegment", [project.id, segment.id]);
+  snapshots.push({ store: "tmContributions", index: "projectSegment", value: [project.id, segment.id], records: previousContributions });
   const existingContribution = previousContributions.find((item) => item.resourceId === resourceId) || previousContributions[0];
   const contribution = {
     ...(existingContribution || {}),
@@ -485,6 +519,7 @@ async function commitSegmentWithMainTm(project, segment, context) {
     documentId: segment.documentId || "",
     segmentId: segment.id,
     segmentRevision: Number(segment.revision) || 0,
+    entrySnapshot: structuredClone(entry),
     documentKey: segmentDocumentKey(segment, context),
     previousSource: cleanText(context.previousSource),
     nextSource: cleanText(context.nextSource),
@@ -492,6 +527,7 @@ async function commitSegmentWithMainTm(project, segment, context) {
     updatedAt: now,
     createdAt: existingContribution?.createdAt || now
   };
+  if (segment.assignmentProvenance) contribution.assignmentProvenance = structuredClone(segment.assignmentProvenance);
   const segmentRecord = context.bulkUpdate ? { ...segment } : { ...segment, updatedAt: now };
   const indexRecords = existingEntry ? [] : indexRecordsForEntry(entry);
   const changes = [
@@ -507,21 +543,61 @@ async function commitSegmentWithMainTm(project, segment, context) {
       getAllByIndex("tmContributions", "tmEntryId", existingContribution.tmEntryId)
     ]);
     const stillReferenced = previousEntryContributions.some((item) => item.id !== existingContribution.id);
-    if (previousEntry && previousEntry.isSeeded === false && !stillReferenced) {
+    snapshots.push({ store: "tmEntries", key: existingContribution.tmEntryId, record: previousEntry || null });
+    snapshots.push({ store: "tmContributions", index: "tmEntryId", value: existingContribution.tmEntryId, records: previousEntryContributions });
+    if (!context.staging && previousEntry && previousEntry.isSeeded === false && !stillReferenced && sameContributedEntry(previousEntry, existingContribution)) {
       changes.push(
         { store: "tmEntries", value: previousEntry, delete: true },
         { store: "tmTokenIndex", where: { tmEntryId: previousEntry.id } }
       );
     }
   }
-  const committed = await commitMutation(null, null, { changes, rebaseLocal: !context.bulkUpdate });
-  const savedSegment = committed.values[0] || segmentRecord;
-  return { segment: savedSegment, entry: committed.values[1] || entry, contribution: committed.values[2] || contribution, created: !existingEntry };
+  if (segment.assignmentProvenance && context.recordReviewReceipt !== false) {
+    const receiptId = `tm-review:${project.id}:${segment.id}:${Number(segment.revision) || 0}`;
+    const previousReceipt = await get("assignmentRecords", receiptId);
+    if (!previousReceipt) {
+      changes.push({ store: "assignmentRecords", insertOnly: true, value: {
+        id: receiptId, kind: "tm-review", projectId: project.id, documentId: segment.documentId,
+        assignmentId: segment.assignmentProvenance.assignmentId, dispatchId: segment.assignmentProvenance.dispatchId,
+        segmentId: segment.id, segmentRevision: Number(segment.revision) || 0,
+        target: segment.target, resourceId, tmEntryId: entry.id, contributionId: contribution.id,
+        createdAt: now
+      }});
+    }
+  }
+  stage.entries.set(entry.id, entry);
+  for (const change of changes) {
+    const key = `${change.store}:${change.value?.id || JSON.stringify(change.where)}`;
+    stage.changes.set(key, change);
+  }
+  for (const snapshot of snapshots) {
+    const key = `${snapshot.store}:${snapshot.key || snapshot.index + ":" + JSON.stringify(snapshot.value)}`;
+    if (!stage.snapshots.has(key)) stage.snapshots.set(key, snapshot);
+  }
+  return { changes: [...stage.changes.values()], snapshots: [...stage.snapshots.values()], segment: segmentRecord, entry, contribution, created: !existingEntry };
+}
+
+async function prepareSegmentsTmMutation(project, segments, context = {}) {
+  const staging = { entries: new Map(), changes: new Map(), snapshots: new Map() };
+  const contributions = [];
+  for (const segment of segments) {
+    const prepared = await prepareSegmentTmMutation(project, segment, { ...context, staging });
+    contributions.push(prepared.contribution);
+  }
+  return { changes: [...staging.changes.values()], snapshots: [...staging.snapshots.values()], entries: [...staging.entries.values()], contributions };
+}
+
+async function commitSegmentWithMainTm(project, segment, context) {
+  const prepared = await prepareSegmentTmMutation(project, segment, context);
+  const { changes, snapshots, entry, contribution, created } = prepared;
+  const committed = await commitMutation(null, null, { changes, snapshots, rebaseLocal: !context.bulkUpdate });
+  const savedSegment = committed.values[0] || prepared.segment;
+  return { segment: savedSegment, entry: committed.values[1] || entry, contribution: committed.values[2] || contribution, created };
 }
 
 async function restoreSegmentWithMainTm(project, segment, context = {}) {
   if (!project?.id || !segment?.id) throw new Error("A project and segment are required for TM-aware restoration.");
-  if (segment.status === "confirmed" && cleanText(segment.target)) {
+  if (globalThis.LoopCATLinguistics.eligibleForTmUpdate(segment)) {
     return confirmSegmentWithMainTm(project, segment, context);
   }
   const snapshot = structuredClone(segment);
@@ -530,9 +606,17 @@ async function restoreSegmentWithMainTm(project, segment, context = {}) {
   return result;
 }
 
+async function reviewSegmentWithMainTm(project, segment) {
+  if (globalThis.LoopCATLinguistics.eligibleForTmUpdate(segment))
+    return confirmSegmentWithMainTm(project, segment);
+  // Removing review approval withdraws only this segment's contribution.
+  return restoreSegmentWithMainTm(project, segment);
+}
+
 async function commitRestoredSegmentWithMainTm(project, segment) {
   const contributions = await getAllByIndex("tmContributions", "projectSegment", [project.id, segment.id]);
   const changes = [{ store: "segments", value: segment }];
+  const snapshots = [{ store: "tmContributions", index: "projectSegment", value: [project.id, segment.id], records: contributions }];
   const now = new Date().toISOString();
   const resources = await Promise.all(
     Array.from(new Set(contributions.map((item) => item.resourceId).filter(Boolean)), (resourceId) =>
@@ -549,14 +633,17 @@ async function commitRestoredSegmentWithMainTm(project, segment) {
       get("tmEntries", tmEntryId),
       getAllByIndex("tmContributions", "tmEntryId", tmEntryId)
     ]);
-    if (entry?.isSeeded === false && !linked.some((item) => !contributionIds.has(item.id))) {
+    snapshots.push({ store: "tmContributions", index: "tmEntryId", value: tmEntryId, records: linked });
+    snapshots.push({ store: "tmEntries", key: tmEntryId, record: entry || null });
+    if (entry?.isSeeded === false && !linked.some((item) => !contributionIds.has(item.id)) &&
+        contributions.some((contribution) => contribution.tmEntryId === tmEntryId && sameContributedEntry(entry, contribution))) {
       changes.push(
         { store: "tmEntries", value: entry, delete: true },
         { store: "tmTokenIndex", where: { tmEntryId } }
       );
     }
   }
-  const committed = await commitMutation(null, null, { changes, rebaseLocal: true });
+  const committed = await commitMutation(null, null, { changes, snapshots, rebaseLocal: true });
   const savedSegment = committed.values[0] || segment;
   return { segment: savedSegment, removedContributions: contributions.length };
 }
@@ -850,6 +937,9 @@ async function listTmEntries(options = {}) {
   rebuildAllTmIndexes,
   saveTmEntry,
   updateConfirmedSegmentWithMainTm,
+  prepareSegmentTmMutation,
+  prepareSegmentsTmMutation,
+  reviewSegmentWithMainTm,
     confirmSegmentWithMainTm,
     restoreSegmentWithMainTm,
   importTmEntries,

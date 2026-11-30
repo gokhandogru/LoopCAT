@@ -1,11 +1,7 @@
 import { linguistics } from "../linguistics/core.js";
 
 export function eligibleForTmUpdate(segment) {
-  return (
-    segment.status === "confirmed" &&
-    Boolean(segment.source?.trim() && segment.target?.trim()) &&
-    !linguistics.isPreservedXliffLayout(segment)
-  );
+  return linguistics.eligibleForTmUpdate(segment);
 }
 
 export function tmUpdateLanguageMatches(segment, project) {

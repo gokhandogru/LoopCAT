@@ -11,6 +11,17 @@
     "[tabindex]:not([tabindex='-1'])"
   ].join(",");
 
+  function isExposedByDetails(element) {
+    for (
+      let parent = element.parentElement?.closest("details:not([open])");
+      parent;
+      parent = parent.parentElement?.closest("details:not([open])")
+    ) {
+      if (!parent.querySelector(":scope > summary:first-of-type")?.contains(element)) return false;
+    }
+    return true;
+  }
+
   function visibleFocusableElements(container) {
     if (!container?.querySelectorAll) return [];
     return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
@@ -18,6 +29,8 @@
         element.tabIndex >= 0 &&
         !element.hidden &&
         element.getAttribute("aria-hidden") !== "true" &&
+        !element.closest?.("[inert]") &&
+        isExposedByDetails(element) &&
         element.getClientRects().length > 0
     );
   }
