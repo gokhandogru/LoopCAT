@@ -420,7 +420,10 @@ app
     await click(recipient, "#runQaBtn");
     await wait(recipient, () => document.body.textContent.includes("approved Turkish form"), null, "project QA");
     const saved = await run(recipient, () => window.CatHan.storage.exportAllData());
-    assert.equal(saved.schemaVersion, 9);
+    assert.equal(
+      saved.schemaVersion,
+      await run(recipient, () => window.CatHan.storage.constants.BACKUP_SCHEMA_VERSION)
+    );
     assert.equal(saved.projects[0].exchangeRequirements.length, 2);
     assert(!JSON.stringify(saved).includes("exchangeLocalBinding"));
     assert(!saved.terms.some((t) => t.termBaseName === "Pilot glossary"));
