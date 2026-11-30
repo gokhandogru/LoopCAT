@@ -25073,7 +25073,7 @@ assertIncludes(
 );
 assertIncludes(
   appJs,
-  "schema 10 preserves shared resources, resource drafts, and file history while portable schemas remain versioned independently",
+  "declared schema preserves assignments, shared resources, resource drafts, and file history while portable schemas remain versioned independently",
   "app workflow test must verify the split storage/package schema contract."
 );
 assertIncludes(
