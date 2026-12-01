@@ -2,474 +2,221 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const test = require("node:test");
-
-const root = path.resolve(__dirname, "../..");
-
-function loadFactory() {
-  return import(pathToFileURL(path.join(root, "src/features/projects/project-open-controller.js")).href);
+const load = (name) => import(pathToFileURL(path.join(__dirname, "../../src", name)).href);
+function deferred() {
+  let resolve;
+  const promise = new Promise((yes) => {
+    resolve = yes;
+  });
+  return { promise, resolve };
 }
-
-function createHarness(createProjectOpenController, overrides = {}) {
-  const calls = [];
-  let currentProject = overrides.initialProject ?? null;
-  let currentReadIndex = 0;
-  let currentSegments = overrides.initialSegments ?? [];
-  let currentActivity = overrides.initialActivity ?? [];
-  let commandProjectId;
-  const fail = (name) => {
-    if (overrides[`${name}Error`]) throw overrides[`${name}Error`];
-  };
+const tick = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+async function harness(overrides = {}) {
+  const { createProjectOpenController } = await load("features/projects/project-open-controller.js");
+  const { createEditorSessionStore } = await load("features/editor/editor-session-store.js");
+  const session = createEditorSessionStore({ project: { id: "old" }, segments: [{ id: "old-row", projectId: "old" }] });
+  const publications = [],
+    ownership = [],
+    filters = [],
+    navigations = [],
+    remembered = [];
+  let command;
+  session.subscribe((state) => publications.push(state));
   const options = {
-    autosave: {
-      flush() {
-        calls.push(["autosave.flush"]);
-        fail("autosave");
-        return overrides.autosaveResult;
-      }
+    session,
+    autosave: { flush: overrides.flush || (() => Promise.resolve()) },
+    repository: {
+      getProject: overrides.getProject || ((id) => Promise.resolve({ id })),
+      listSegments: overrides.listSegments || ((id) => Promise.resolve([{ id: `${id}-row`, projectId: id }])),
+      listActivity: overrides.listActivity || ((id) => Promise.resolve([{ id: `${id}-event`, projectId: id }]))
     },
-    session: {
-      getProject() {
-        calls.push(["session.getProject"]);
-        fail("current");
-        if (Array.isArray(overrides.currentReads)) {
-          const index = Math.min(currentReadIndex, overrides.currentReads.length - 1);
-          currentReadIndex += 1;
-          return overrides.currentReads[index];
-        }
-        return currentProject;
-      },
-      getProjects() {
-        calls.push(["session.getProjects"]);
-        fail("projects");
-        return overrides.projects === undefined ? [] : overrides.projects;
-      },
-      getSegments() {
-        calls.push(["session.getSegments"]);
-        fail("segments");
-        return currentSegments;
-      },
-      replaceProject(project) {
-        calls.push(["session.replaceProject", project]);
-        fail("replaceProject");
-        currentProject = project;
-        return overrides.replaceProjectResult;
-      },
-      replaceSegments(segments) {
-        calls.push(["session.replaceSegments", segments]);
-        fail("replaceSegments");
-        currentSegments = segments;
-        return overrides.replaceSegmentsResult;
-      },
-      replaceActivityEvents(events) {
-        calls.push(["session.replaceActivityEvents", events]);
-        fail("replaceActivity");
-        currentActivity = events;
-        return overrides.replaceActivityResult;
-      }
+    ownership: {
+      open:
+        overrides.ownership ||
+        ((id, guard) => {
+          if (guard.isCurrent()) ownership.push(id);
+          return Promise.resolve();
+        })
     },
     command: {
-      setProjectId(projectId) {
-        calls.push(["command.setProjectId", projectId]);
-        fail("command");
-        commandProjectId = projectId;
-        return overrides.commandResult;
+      setProjectId: (id) => {
+        command = id;
       }
     },
-    repository: {
-      listSegments(projectId) {
-        calls.push(["repository.listSegments", projectId]);
-        fail("listSegments");
-        return overrides.segmentResult === undefined ? [] : overrides.segmentResult;
-      },
-      listActivity(projectId) {
-        calls.push(["repository.listActivity", projectId]);
-        fail("listActivity");
-        return overrides.activityResult === undefined ? [] : overrides.activityResult;
-      }
-    },
-    histories: {
-      prepare(segments) {
-        calls.push(["histories.prepare", segments]);
-        fail("histories");
-        return typeof overrides.prepare === "function" ? overrides.prepare(segments) : segments;
-      }
-    },
+    histories: { prepare: (rows) => rows },
     terms: {
-      refresh() {
-        calls.push(["terms.refresh"]);
-        fail("terms");
-        return overrides.termsResult;
-      }
+      load: overrides.terms || ((project) => Promise.resolve(project ? [{ projectId: project.id }] : [])),
+      refresh: () => Promise.resolve()
     },
     filters: {
-      ready() {
-        calls.push(["filters.ready"]);
-        fail("filterReady");
-        return overrides.readyResult;
-      },
-      restore(projectId) {
-        calls.push(["filters.restore", projectId]);
-        fail("filterRestore");
-        return overrides.restoreResult;
+      ready: () => Promise.resolve(),
+      restore: (id, guard) => {
+        if (guard.isCurrent()) filters.push(id);
+        return Promise.resolve();
       }
     },
-    navigation: {
-      open(projectId, activeIndex) {
-        calls.push(["navigation.open", projectId, activeIndex]);
-        fail("navigation");
-        return overrides.navigationResult;
-      }
-    },
-    presentation: {
-      renderAll() {
-        calls.push(["presentation.renderAll"]);
-        fail("presentation");
-        return overrides.presentationResult;
-      }
-    },
-    context: {
-      getView() {
-        calls.push(["context.getView"]);
-        fail("view");
-        return overrides.view ?? "projects";
-      },
-      refreshEditor() {
-        calls.push(["context.refreshEditor"]);
-        fail("context");
-        return overrides.contextResult;
-      }
-    }
+    navigation: { open: (...args) => navigations.push(args) },
+    presentation: { renderAll() {} },
+    context: { getView: () => "projects", refreshEditor: () => Promise.resolve() },
+    ...(overrides.preload ? { preload: { take: overrides.preload, remember: (id) => remembered.push(id) } } : {})
   };
-
   return {
-    calls,
+    controller: createProjectOpenController(options),
     options,
-    getProject: () => currentProject,
-    getSegments: () => currentSegments,
-    getActivity: () => currentActivity,
-    getCommandProjectId: () => commandProjectId,
-    controller: createProjectOpenController(options)
+    session,
+    publications,
+    ownership,
+    filters,
+    navigations,
+    remembered,
+    getCommand: () => command
   };
 }
-
-test("ProjectOpenController preserves the complete selected-project sequence and identities", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const first = { id: "project", version: 1 };
-  const duplicate = { id: "project", version: 2 };
-  const segments = [{ id: "segment" }];
-  const prepared = [{ id: "prepared" }];
-  const activity = [{ id: "activity" }];
-  const harness = createHarness(createProjectOpenController, {
-    projects: [{ id: "other" }, first, duplicate],
-    segmentResult: Promise.resolve(segments),
-    activityResult: Promise.resolve(activity),
-    prepare: (value) => {
-      assert.equal(value, segments);
-      return prepared;
-    },
-    termsResult: Promise.resolve("terms"),
-    readyResult: Promise.resolve("ready"),
-    restoreResult: Promise.resolve("restored"),
-    view: "editor",
-    contextResult: Promise.resolve("context")
-  });
-
-  assert.equal(await harness.controller.open("project"), undefined);
-  assert.equal(harness.getProject(), first);
-  assert.equal(harness.getSegments(), prepared);
-  assert.equal(harness.getActivity(), activity);
-  assert.equal(harness.getCommandProjectId(), "project");
-  assert.deepEqual(harness.calls, [
-    ["autosave.flush"],
-    ["session.getProjects"],
-    ["session.replaceProject", first],
-    ["session.getProject"],
-    ["command.setProjectId", "project"],
-    ["session.getProject"],
-    ["repository.listSegments", "project"],
-    ["histories.prepare", segments],
-    ["session.replaceSegments", prepared],
-    ["session.getProject"],
-    ["repository.listActivity", "project"],
-    ["session.replaceActivityEvents", activity],
-    ["terms.refresh"],
-    ["session.getSegments"],
-    ["filters.ready"],
-    ["session.getProject"],
-    ["filters.restore", "project"],
-    ["session.getProject"],
-    ["navigation.open", "project", 0],
-    ["presentation.renderAll"],
-    ["context.getView"],
-    ["context.refreshEditor"]
-  ]);
+function assertConsistent(state, id) {
+  assert.equal(state.project?.id || null, id);
+  for (const field of ["segments", "activityEvents", "projectTerms"])
+    assert.ok(
+      state[field].every((record) => record.projectId === id),
+      `${field} belongs to ${id}`
+    );
+}
+test("project opening stages records and publishes one internally consistent session", async () => {
+  const activity = deferred();
+  const h = await harness({ listActivity: () => activity.promise });
+  const opening = h.controller.open("a");
+  await tick();
+  assert.equal(h.session.getProject().id, "old");
+  assert.equal(h.publications.length, 0);
+  assert.deepEqual(h.ownership, []);
+  activity.resolve([{ projectId: "a" }]);
+  await opening;
+  assert.equal(h.publications.length, 1);
+  assertConsistent(h.publications[0], "a");
+  assert.equal(h.getCommand(), "a");
+  assert.deepEqual(h.ownership, ["a"]);
+  assert.deepEqual(h.filters, ["a"]);
+  assert.deepEqual(h.navigations, [["a", 0]]);
 });
-
-test("ProjectOpenController preserves missing-project empty replacements and fallback IDs", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const harness = createHarness(createProjectOpenController, {
-    projects: [{ id: "other" }],
-    listSegmentsError: new Error("segments must not be read"),
-    listActivityError: new Error("activity must not be read"),
-    view: "project"
+test("delayed A cannot replace B or change ownership, filters and command context", async () => {
+  const delayed = deferred();
+  const h = await harness({
+    listSegments: (id) => (id === "a" ? delayed.promise : Promise.resolve([{ projectId: id }]))
   });
-
-  await harness.controller.open("missing");
-
-  assert.equal(harness.getProject(), null);
-  assert.deepEqual(harness.getSegments(), []);
-  assert.deepEqual(harness.getActivity(), []);
-  assert.equal(harness.getCommandProjectId(), "missing");
-  assert.deepEqual(
-    harness.calls.filter(([name]) => ["histories.prepare", "filters.restore", "navigation.open"].includes(name)),
-    [
-      ["histories.prepare", []],
-      ["filters.restore", "missing"],
-      ["navigation.open", "missing", -1]
-    ]
-  );
-  assert.equal(
-    harness.calls.some(([name]) => name === "context.refreshEditor"),
-    false
-  );
+  const a = h.controller.open("a");
+  await tick();
+  await h.controller.open("b");
+  delayed.resolve([{ projectId: "a" }]);
+  await a;
+  assertConsistent(h.session.getState(), "b");
+  assert.equal(h.publications.length, 1);
+  assert.deepEqual(h.ownership, ["b"]);
+  assert.deepEqual(h.filters, ["b"]);
+  assert.equal(h.getCommand(), "b");
 });
-
-test("ProjectOpenController preserves strict first-match lookup and direct malformed failures", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const stringId = { id: "7", version: 1 };
-  const secondStringId = { id: "7", version: 2 };
-  const strict = createHarness(createProjectOpenController, {
-    projects: [{ id: 7 }, stringId, secondStringId]
+test("A to B to A distinguishes navigation generations even when identity returns to A", async () => {
+  const a = deferred(),
+    b = deferred();
+  let aLoads = 0;
+  const h = await harness({
+    getProject: (id) =>
+      id === "a" && ++aLoads === 1 ? a.promise : id === "b" ? b.promise : Promise.resolve({ id, latest: true })
   });
-  await strict.controller.open("7");
-  assert.equal(strict.getProject(), stringId);
-
-  for (const projects of [null, [null]]) {
-    const malformed = createHarness(createProjectOpenController, { projects });
-    await assert.rejects(malformed.controller.open("missing"), TypeError);
-    assert.equal(malformed.calls.at(-1)[0], "session.getProjects");
+  const first = h.controller.open("a");
+  await tick();
+  const middle = h.controller.open("b");
+  await tick();
+  await h.controller.open("a");
+  a.resolve({ id: "a", latest: false });
+  b.resolve({ id: "b" });
+  await Promise.all([first, middle]);
+  assertConsistent(h.session.getState(), "a");
+  assert.equal(h.session.getProject().latest, true);
+  assert.equal(h.publications.length, 1);
+  assert.deepEqual(h.ownership, ["a"]);
+});
+test("navigation cancels old jobs before flush and waits for active writes to settle", async () => {
+  let flushes = 0;
+  const write = deferred();
+  const h = await harness({
+    flush: () => {
+      flushes++;
+      return Promise.resolve();
+    }
+  });
+  const operation = h.session.beginOperation();
+  const commit = operation.commit(() => write.promise);
+  await tick();
+  const opening = h.controller.open("b");
+  assert.equal(operation.signal.aborted, true);
+  await tick();
+  assert.equal(flushes, 0);
+  write.resolve("committed");
+  assert.equal(await commit, "committed");
+  await opening;
+  assert.equal(flushes, 2);
+  assertConsistent(h.session.getState(), "b");
+  operation.finish();
+});
+test("failed autosave, staged loads and ownership preserve the previous complete session", async () => {
+  for (const boundary of ["flush", "getProject", "listSegments", "listActivity", "terms", "ownership"]) {
+    const h = await harness({ [boundary]: () => Promise.reject(new Error(boundary)) });
+    await assert.rejects(h.controller.open("b"), new RegExp(boundary));
+    assert.equal(h.session.getProject().id, "old");
+    assert.equal(h.session.getSegments()[0].id, "old-row");
+    assert.equal(h.publications.length, 0);
+    assert.equal(h.navigations.length, 0);
   }
 });
-
-test("ProjectOpenController loads segments before activity and prepares before replacement", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  let resolveSegments;
-  let resolveActivity;
-  const segments = [{ id: "segment" }];
-  const activity = [{ id: "activity" }];
-  const segmentResult = new Promise((resolve) => {
-    resolveSegments = resolve;
+test("missing projects clear records; preload hit and miss preserve staged consistency", async () => {
+  const missing = await harness({
+    getProject: () => Promise.resolve(null),
+    listSegments: () => Promise.reject(new Error("Unexpected read"))
   });
-  const activityResult = new Promise((resolve) => {
-    resolveActivity = resolve;
-  });
-  const harness = createHarness(createProjectOpenController, {
-    projects: [{ id: "project" }],
-    segmentResult,
-    activityResult
-  });
-
-  const openPromise = harness.controller.open("project");
-  await Promise.resolve();
-  assert.equal(harness.calls.at(-1)[0], "repository.listSegments");
-  assert.equal(
-    harness.calls.some(([name]) => name === "repository.listActivity"),
-    false
-  );
-
-  resolveSegments(segments);
-  await Promise.resolve();
-  assert.equal(harness.calls.at(-1)[0], "repository.listActivity");
-  assert(
-    harness.calls.findIndex(([name]) => name === "histories.prepare") <
-      harness.calls.findIndex(([name]) => name === "session.replaceSegments")
-  );
-  assert(
-    harness.calls.findIndex(([name]) => name === "session.replaceSegments") <
-      harness.calls.findIndex(([name]) => name === "repository.listActivity")
-  );
-  assert.equal(
-    harness.calls.some(([name]) => name === "terms.refresh"),
-    false
-  );
-
-  resolveActivity(activity);
-  await openPromise;
-  assert.equal(harness.getActivity(), activity);
-});
-
-test("ProjectOpenController awaits readiness and restoration with live project-ID reads", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  let resolveReady;
-  let resolveRestore;
-  const readyResult = new Promise((resolve) => {
-    resolveReady = resolve;
-  });
-  const restoreResult = new Promise((resolve) => {
-    resolveRestore = resolve;
-  });
-  const selected = { id: "selected" };
-  const filterProject = { id: "filter-project" };
-  const navigationProject = { id: "navigation-project" };
-  const harness = createHarness(createProjectOpenController, {
-    projects: [selected],
-    currentReads: [selected, selected, selected, filterProject, navigationProject],
-    readyResult,
-    restoreResult
-  });
-
-  const openPromise = harness.controller.open("selected");
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(harness.calls.at(-1)[0], "filters.ready");
-  assert.equal(
-    harness.calls.some(([name]) => name === "filters.restore"),
-    false
-  );
-
-  resolveReady("ready");
-  await Promise.resolve();
-  assert.deepEqual(harness.calls.slice(-2), [["session.getProject"], ["filters.restore", "filter-project"]]);
-  assert.equal(
-    harness.calls.some(([name]) => name === "navigation.open"),
-    false
-  );
-
-  resolveRestore("restored");
-  await openPromise;
-  assert.deepEqual(
-    harness.calls.find(([name]) => name === "navigation.open"),
-    ["navigation.open", "navigation-project", -1]
-  );
-});
-
-test("ProjectOpenController does not await navigation and skips editor context outside the editor", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const neverSettles = new Promise(() => {});
-  const harness = createHarness(createProjectOpenController, {
-    projects: [{ id: "project" }],
-    segmentResult: [{ id: "segment" }],
-    navigationResult: neverSettles,
-    view: "projects",
-    contextError: new Error("context must not refresh")
-  });
-
-  assert.equal(await harness.controller.open("project"), undefined);
-  assert.deepEqual(harness.calls.slice(-3), [
-    ["navigation.open", "project", 0],
-    ["presentation.renderAll"],
-    ["context.getView"]
-  ]);
-});
-
-test("ProjectOpenController preserves falsy selected-ID precedence", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const project = { id: 0 };
-  const harness = createHarness(createProjectOpenController, { projects: [project] });
-
-  await harness.controller.open(0);
-
-  assert.equal(harness.getProject(), project);
-  assert.equal(harness.getCommandProjectId(), "");
-  assert.deepEqual(
-    harness.calls.find(([name]) => name === "filters.restore"),
-    ["filters.restore", 0]
-  );
-  assert.deepEqual(
-    harness.calls.find(([name]) => name === "navigation.open"),
-    ["navigation.open", 0, -1]
-  );
-});
-
-test("ProjectOpenController preserves every dependency and late presentation failure boundary", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const project = { id: "project" };
-  const stages = [
-    ["autosave", { autosaveError: new Error("autosave failed") }, "autosave.flush"],
-    ["projects", { projects: [project], projectsError: new Error("projects failed") }, "session.getProjects"],
-    [
-      "replaceProject",
-      { projects: [project], replaceProjectError: new Error("replace project failed") },
-      "session.replaceProject"
-    ],
-    ["current", { projects: [project], currentError: new Error("current failed") }, "session.getProject"],
-    ["command", { projects: [project], commandError: new Error("command failed") }, "command.setProjectId"],
-    [
-      "listSegments",
-      { projects: [project], listSegmentsError: new Error("segments failed") },
-      "repository.listSegments"
-    ],
-    ["histories", { projects: [project], historiesError: new Error("history failed") }, "histories.prepare"],
-    [
-      "replaceSegments",
-      { projects: [project], replaceSegmentsError: new Error("replace segments failed") },
-      "session.replaceSegments"
-    ],
-    [
-      "listActivity",
-      { projects: [project], listActivityError: new Error("activity failed") },
-      "repository.listActivity"
-    ],
-    [
-      "replaceActivity",
-      { projects: [project], replaceActivityError: new Error("replace activity failed") },
-      "session.replaceActivityEvents"
-    ],
-    ["terms", { projects: [project], termsError: new Error("terms failed") }, "terms.refresh"],
-    ["segments", { projects: [project], segmentsError: new Error("segment read failed") }, "session.getSegments"],
-    ["filterReady", { projects: [project], filterReadyError: new Error("ready failed") }, "filters.ready"],
-    ["filterRestore", { projects: [project], filterRestoreError: new Error("restore failed") }, "filters.restore"],
-    ["navigation", { projects: [project], navigationError: new Error("navigation failed") }, "navigation.open"],
-    [
-      "presentation",
-      { projects: [project], presentationError: new Error("presentation failed") },
-      "presentation.renderAll"
-    ],
-    ["view", { projects: [project], viewError: new Error("view failed") }, "context.getView"],
-    [
-      "context",
-      { projects: [project], view: "editor", contextError: new Error("context failed") },
-      "context.refreshEditor"
-    ]
-  ];
-
-  for (const [failureName, overrides, expectedLastCall] of stages) {
-    const harness = createHarness(createProjectOpenController, overrides);
-    await assert.rejects(harness.controller.open("project"), overrides[`${failureName}Error`]);
-    assert.equal(harness.calls.at(-1)[0], expectedLastCall);
+  await missing.controller.open("deleted");
+  assertConsistent(missing.session.getState(), null);
+  assert.deepEqual(missing.navigations, [["deleted", -1]]);
+  for (const hit of [true, false]) {
+    let reads = 0;
+    const h = await harness({
+      preload: (id) => Promise.resolve(hit ? { segments: [{ projectId: id }], activity: [{ projectId: id }] } : null),
+      listSegments: (id) => {
+        reads++;
+        return Promise.resolve([{ projectId: id }]);
+      }
+    });
+    await h.controller.open("a");
+    assertConsistent(h.session.getState(), "a");
+    assert.equal(reads, hit ? 0 : 1);
+    assert.deepEqual(h.remembered, ["a"]);
   }
 });
-
-test("ProjectOpenController validates every boundary and exposes an immutable API", async () => {
-  const { createProjectOpenController } = await loadFactory();
-  const valid = createHarness(createProjectOpenController);
-  assert.equal(Object.isFrozen(valid.controller), true);
-  assert.deepEqual(Object.keys(valid.controller), ["open"]);
-
-  for (const options of [
-    undefined,
-    {},
-    { ...valid.options, autosave: { flush: null } },
-    { ...valid.options, session: { ...valid.options.session, getProject: null } },
-    { ...valid.options, session: { ...valid.options.session, getProjects: null } },
-    { ...valid.options, session: { ...valid.options.session, getSegments: null } },
-    { ...valid.options, session: { ...valid.options.session, replaceProject: null } },
-    { ...valid.options, session: { ...valid.options.session, replaceSegments: null } },
-    { ...valid.options, session: { ...valid.options.session, replaceActivityEvents: null } },
-    { ...valid.options, command: { setProjectId: null } },
-    { ...valid.options, repository: { ...valid.options.repository, listSegments: null } },
-    { ...valid.options, repository: { ...valid.options.repository, listActivity: null } },
-    { ...valid.options, histories: { prepare: null } },
-    { ...valid.options, terms: { refresh: null } },
-    { ...valid.options, filters: { ...valid.options.filters, ready: null } },
-    { ...valid.options, filters: { ...valid.options.filters, restore: null } },
-    { ...valid.options, navigation: { open: null } },
-    { ...valid.options, presentation: { renderAll: null } },
-    { ...valid.options, context: { ...valid.options.context, getView: null } },
-    { ...valid.options, context: { ...valid.options.context, refreshEditor: null } }
-  ]) {
-    assert.throws(() => createProjectOpenController(options), /ProjectOpenController requires/);
-  }
+test("stale terms cannot reach ownership; required boundaries remain checked", async () => {
+  const delayed = deferred();
+  const h = await harness({
+    terms: (project) => (project.id === "a" ? delayed.promise : Promise.resolve([{ projectId: project.id }]))
+  });
+  const first = h.controller.open("a");
+  await tick();
+  await h.controller.open("b");
+  delayed.resolve([{ projectId: "a" }]);
+  await first;
+  assertConsistent(h.session.getState(), "b");
+  assert.deepEqual(h.ownership, ["b"]);
+  const { createProjectOpenController } = await load("features/projects/project-open-controller.js");
+  for (const key of [
+    "autosave",
+    "session",
+    "repository",
+    "command",
+    "histories",
+    "terms",
+    "filters",
+    "navigation",
+    "presentation",
+    "context"
+  ])
+    assert.throws(() => createProjectOpenController({ ...h.options, [key]: null }), /ProjectOpenController requires/);
 });

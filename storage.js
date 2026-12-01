@@ -252,6 +252,99 @@
     await done;
     return true;
   }
+
+  async function packageSnapshotInTransaction(tx, projectId) {
+    const meta = tx.objectStore("appMeta");
+    const project = await requestToPromise(tx.objectStore("projects").get(projectId));
+    const [content, legacy, observed, epoch, resources] = await Promise.all([
+      requestToPromise(meta.get(`project-content-generation:${projectId}`)),
+      requestToPromise(meta.get(`project-generation:${projectId}`)),
+      requestToPromise(meta.get(`project-content-observed-generation:${projectId}`)),
+      requestToPromise(meta.get("package-restore-epoch")),
+      projectResourceGeneration(project, meta)
+    ]);
+    return { version: 1, projectId, exists: Boolean(project),
+      projectGeneration: Number(observed?.value === legacy?.value ? (content?.value ?? legacy?.value) : legacy?.value) || 0,
+      resourceGeneration: resources, restoreEpoch: epoch?.value || "initial" };
+  }
+
+  async function getProjectPackageSnapshot(projectId) {
+    const db = await openDatabase();
+    return packageSnapshotInTransaction(db.transaction(["projects", "appMeta"], "readonly"), projectId);
+  }
+
+  function packageAcknowledgementKey(projectId, reference) {
+    return `project-package-ack:${JSON.stringify([projectId, reference.workspaceId])}`;
+  }
+
+  function verifiedPackageReference(reference) {
+    return Boolean(reference?.verified === true && typeof reference.workspaceId === "string" && reference.workspaceId &&
+      typeof reference.packagePath === "string" && reference.packagePath && typeof reference.digest === "string" && reference.digest);
+  }
+
+  function packageReferenceIdentity(reference) {
+    return { workspaceId: reference.workspaceId, packagePath: reference.packagePath, digest: reference.digest };
+  }
+
+  function packageReferenceEvidence(reference) {
+    if (!verifiedPackageReference(reference)) return null;
+    const ancestors = reference.lineageVerified === true && Array.isArray(reference.ancestors) && reference.ancestors.length <= 64
+      ? reference.ancestors.filter(ancestor => verifiedPackageReference({ ...ancestor, verified: true }) && ancestor.workspaceId === reference.workspaceId).map(packageReferenceIdentity)
+      : [];
+    return { ...packageReferenceIdentity(reference), verified: true, ancestors,
+      lineageVerified: reference.lineageVerified === true, historyDiverged: reference.historyDiverged === true };
+  }
+
+  async function acknowledgeProjectPackage(snapshot, reference) {
+    if (!snapshot?.exists || !verifiedPackageReference(reference)) return false;
+    const db = await openDatabase();
+    const tx = strictTransaction(db, ["projects", "appMeta"]);
+    const done = txDone(tx);
+    const current = await packageSnapshotInTransaction(tx, snapshot.projectId);
+    if (stableJson(current) !== stableJson(snapshot)) { await done; return false; }
+    tx.objectStore("appMeta").put({ key: packageAcknowledgementKey(snapshot.projectId, reference),
+      snapshot: current, reference: packageReferenceIdentity(reference) });
+    await done;
+    return true;
+  }
+
+  async function packageFreshnessInTransaction(tx, projectId, reference) {
+    const snapshot = await packageSnapshotInTransaction(tx, projectId);
+    const referenceKnown = verifiedPackageReference(reference);
+    const ack = referenceKnown ? await requestToPromise(tx.objectStore("appMeta").get(packageAcknowledgementKey(projectId, reference))) : null;
+    const evidence = packageReferenceEvidence(reference);
+    const samePackage = Boolean(ack && stableJson(ack.reference) === stableJson(packageReferenceIdentity(reference)));
+    const descendant = Boolean(ack && evidence?.lineageVerified && evidence.ancestors.some(ancestor => stableJson(ancestor) === stableJson(ack.reference)));
+    const localDirty = Boolean(snapshot.exists && (!ack || stableJson(ack.snapshot) !== stableJson(snapshot)));
+    const remoteChanged = Boolean(reference && (!samePackage || reference.historyDiverged));
+    const clean = snapshot.exists && ack && !localDirty && (samePackage || descendant);
+    // Missing projects with prior local mutations are deletions, not permission to resurrect an old package.
+    const allowed = !reference?.historyDiverged && Boolean(clean || (!snapshot.exists && snapshot.projectGeneration === 0));
+    const canSave = Boolean(snapshot.exists && !reference?.historyDiverged && (!reference || samePackage));
+    const reason = reference?.historyDiverged
+      ? "Folder histories diverged. Recover the desired package as a copy before saving or syncing."
+      : remoteChanged
+        ? "The folder package changed or has no verified common baseline. Sync a verified newer package, or review it through explicit import/recovery before saving. Local and folder copies were preserved."
+        : "Local work changed since its folder baseline. Save the project before syncing from the folder.";
+    return { allowed, canSave, localDirty, remoteChanged, snapshot, reference: evidence,
+      reason: allowed && canSave ? "" : reason };
+  }
+
+  async function checkProjectPackageFreshness(projectId, reference) {
+    const db = await openDatabase();
+    return packageFreshnessInTransaction(db.transaction(["projects", "appMeta"], "readonly"), projectId, reference);
+  }
+
+  async function listProjectPackageDirtyProjects(references = []) {
+    const db = await openDatabase();
+    const tx = db.transaction(["projects", "appMeta"], "readonly");
+    const projects = await requestToPromise(tx.objectStore("projects").getAll());
+    const refs = new Map(references.map(reference => [reference.id, reference]));
+    const states = await Promise.all(projects.map(project => packageFreshnessInTransaction(tx, project.id, refs.get(project.id))));
+    // A changed remote package is never an instruction to overwrite it with
+    // this device's older content. Save preflight independently rechecks this.
+    return states.filter(state => state.localDirty && state.canSave).map(state => state.snapshot.projectId);
+  }
   async function deleteResourceDraftIfUnchanged(draft) {
     const db = await openDatabase();
     const tx = strictTransaction(db, ["resourceDrafts"]);
@@ -276,6 +369,22 @@
     const operation = mutationTail.then(action);
     mutationTail = operation.catch(() => {});
     return operation;
+  }
+
+  function throwIfAborted(signal) {
+    if (!signal?.aborted) return;
+    const error = new Error("Operation canceled.");
+    error.name = "AbortError";
+    throw error;
+  }
+
+  function cancelTransaction(tx, signal) {
+    const abort = () => { try { tx.abort(); } catch { /* A completed commit wins cancellation. */ } };
+    const cleanup = () => signal?.removeEventListener("abort", abort);
+    signal?.addEventListener("abort", abort, { once: true });
+    tx.addEventListener("complete", cleanup, { once: true });
+    tx.addEventListener("abort", cleanup, { once: true });
+    if (signal?.aborted) abort();
   }
 
   function withWorkspaceBarrier(action) {
@@ -2006,7 +2115,10 @@
     return entry.languagePair || `${entry.sourceLang || ""}::${entry.targetLang || ""}`;
   }
 
-  function acquireProject(projectId) {
+  /** @param {string} projectId @param {{signal?: AbortSignal}} options */
+  function acquireProject(projectId, { signal } = {}) {
+    throwIfAborted(signal);
+    if (signal) return acquireProjectCancelable(projectId, signal);
     if (ownershipRequests.has(projectId)) return ownershipRequests.get(projectId);
     const pending = globalThis.navigator?.locks
       ? navigator.locks.request("loopcat-workspace-mutation", { mode: "shared" }, () => acquireProjectOnce(projectId))
@@ -2017,7 +2129,20 @@
     return pending;
   }
 
-  async function acquireProjectOnce(projectId) {
+  async function acquireProjectCancelable(projectId, signal) {
+    throwIfAborted(signal);
+    const pending = ownershipRequests.get(projectId);
+    if (pending) { await pending; throwIfAborted(signal); }
+    const run = () => { throwIfAborted(signal); return acquireProjectOnce(projectId, signal); };
+    const operation = globalThis.navigator?.locks
+      ? navigator.locks.request("loopcat-workspace-mutation", { mode: "shared", signal }, run) : run();
+    ownershipRequests.set(projectId, operation);
+    try { return await operation; }
+    finally { if (ownershipRequests.get(projectId) === operation) ownershipRequests.delete(projectId); }
+  }
+
+  async function acquireProjectOnce(projectId, signal) {
+    throwIfAborted(signal);
     if (!projectId) throw new Error("Project ownership requires an ID.");
     if (ownedProjects.has(projectId)) return ownedProjects.get(projectId).token;
     let releaseLock = null;
@@ -2032,8 +2157,10 @@
     }
     try {
       const db = await openDatabase();
+      throwIfAborted(signal);
       const tx = strictTransaction(db, ["ownershipLeases"]);
       const done = txDone(tx);
+      cancelTransaction(tx, signal);
       const store = tx.objectStore("ownershipLeases");
       const id = `project:${projectId}`;
       const barrier = await requestToPromise(store.get("workspace"));
@@ -2054,6 +2181,7 @@
       const heartbeat = setInterval(() => renewProject(projectId).catch(() => {}), LEASE_MS / 3);
       /** @type {any} */ (heartbeat).unref?.();
       ownedProjects.set(projectId, { token, releaseLock, heartbeat });
+      if (signal?.aborted) { await releaseProject(projectId, token); throwIfAborted(signal); }
       return token;
     } catch (error) { releaseLock?.(); throw error; }
   }
@@ -2074,14 +2202,14 @@
     await done;
     clearInterval(held.heartbeat);
     held.releaseLock?.();
-    ownedProjects.delete(projectId);
+    if (ownedProjects.get(projectId) === held) ownedProjects.delete(projectId);
     window.dispatchEvent?.(new CustomEvent("loopcat-ownership-lost", { detail: { projectId } }));
     return false;
   }
 
-  async function releaseProject(projectId) {
+  async function releaseProject(projectId, expectedToken) {
     const held = ownedProjects.get(projectId);
-    if (!held) return;
+    if (!held || (expectedToken !== undefined && held.token !== expectedToken)) return;
     const db = await openDatabase();
     const tx = strictTransaction(db, ["ownershipLeases"]);
     const done = txDone(tx);
@@ -2090,7 +2218,7 @@
     if (lease?.owner === writerId && lease.token === held.token) store.put({ ...lease, expiresAt: 0 });
     await done;
     clearInterval(held.heartbeat);
-    ownedProjects.delete(projectId);
+    if (ownedProjects.get(projectId) === held) ownedProjects.delete(projectId);
     held.releaseLock?.();
   }
 
@@ -2110,29 +2238,44 @@
   }
 
   // All record checks, edits, generations, and recovery entries share one commit.
-  function commitMutation(expectedVersion, fencingToken, mutation) {
+  /** @param {any} expectedVersion @param {any} fencingToken @param {any} mutation @param {{signal?: AbortSignal, assertCurrent?: () => void}} options */
+  function commitMutation(expectedVersion, fencingToken, mutation, { signal, assertCurrent } = {}) {
+    throwIfAborted(signal);
     const snapshot = structuredClone(mutation);
-    return serializeMutation(() => commitMutationNow(expectedVersion, fencingToken, snapshot));
+    return serializeMutation(() => commitMutationNow(expectedVersion, fencingToken, snapshot, { signal, assertCurrent }));
   }
 
-  async function commitMutationNow(expectedVersion, fencingToken, mutation) {
+  /** @param {any} expectedVersion @param {any} fencingToken @param {any} mutation @param {{signal?: AbortSignal, assertCurrent?: () => void}} options */
+  async function commitMutationNow(expectedVersion, fencingToken, mutation, { signal, assertCurrent } = {}) {
+    throwIfAborted(signal);
+    assertCurrent?.();
     let changes = structuredClone(mutation.changes || []);
     const projectIds = [...new Set(changes.map((change) => change.projectId ||
       (change.store === "projects" ? change.value?.id || change.key : change.value?.projectId)).filter(Boolean))];
     for (const projectId of projectIds) {
-      if (!ownedProjects.has(projectId) && await acquireProject(projectId) === null) {
+      throwIfAborted(signal);
+      if (!ownedProjects.has(projectId) && await acquireProject(projectId, { signal }) === null) {
         throw new Error("This project is read-only: another LoopCAT window owns it.");
       }
     }
     const db = await openDatabase();
+    throwIfAborted(signal);
+    assertCurrent?.();
     const stores = [...new Set([...changes.map((change) => change.store), ...(mutation.snapshots || []).map((guard)=>guard.store), ...(mutation.resourceOperation || mutation.resourceOperationUndo ? ["resourceOperations"] : []), "projects", "resources", "assignmentRecords", "versionSegments", "journal", "appMeta", "ownershipLeases"])];
     const tx = strictTransaction(db, stores);
     const done = txDone(tx);
+    cancelTransaction(tx, signal);
     const values = [];
     let generation = 0;
     let touchedResourceIds = [];
     try {
       await assertMutationOwnership(tx, projectIds, fencingToken);
+      if (mutation.workspaceImportGuard) {
+        const guard = mutation.workspaceImportGuard;
+        const current = await packageFreshnessInTransaction(tx, guard.snapshot.projectId, guard.reference);
+        if (!current.allowed || stableJson(current.snapshot) !== stableJson(guard.snapshot))
+          throw new Error("Local work changed while workspace sync was running. Existing work was preserved.");
+      }
       const meta = tx.objectStore("appMeta");
       const current = await requestToPromise(meta.get("committed-generation"));
       const catalog = await requestToPromise(meta.get(CATALOG_KEY));
@@ -2253,6 +2396,7 @@
         }
         journal.push({ store: change.store, key, before: previous || null, after: values.at(-1) });
       }
+      assertCurrent?.();
       touchedResourceIds = [...new Set(journal.filter((change) => ["resources", "tmEntries", "terms", "termConcepts", "termDesignations"].includes(change.store))
         .map((change) => change.store === "resources" ? change.key : (change.after || change.before)?.resourceId).filter(Boolean))];
       for (const resourceId of touchedResourceIds) meta.put({ key: `resource-generation:${resourceId}`, value: generation });
@@ -2268,7 +2412,31 @@
         operations.put({ ...operation, applied: Number(operation.applied || 0) + Number(descriptor.count || 1), updatedAt: new Date().toISOString() });
       }
       if (undoReceipt) tx.objectStore("resourceOperations").put({ ...undoReceipt, undone: true, undoGeneration: generation, updatedAt: new Date().toISOString() });
-      for (const projectId of projectIds) meta.put({ key: `project-generation:${projectId}`, value: generation });
+      for (const projectId of projectIds) {
+        const contentChanged = journal.some((change) => (change.store === "projects" ? change.key : (change.after || change.before)?.projectId) === projectId &&
+          !(change.store === "activityEvents" && (change.after || change.before)?.type === "workspace-save"));
+        if (contentChanged) meta.put({ key: `project-content-generation:${projectId}`, value: generation });
+        else {
+          const [content, previous, observed] = await Promise.all([
+            requestToPromise(meta.get(`project-content-generation:${projectId}`)),
+            requestToPromise(meta.get(`project-generation:${projectId}`)),
+            requestToPromise(meta.get(`project-content-observed-generation:${projectId}`))
+          ]);
+          // An older writer advances only the legacy generation. Preserve that
+          // change before excluding this save event from the content generation.
+          if (!content || observed?.value !== previous?.value)
+            meta.put({ key: `project-content-generation:${projectId}`, value: Number(previous?.value) || 0 });
+        }
+        meta.put({ key: `project-generation:${projectId}`, value: generation });
+        meta.put({ key: `project-content-observed-generation:${projectId}`, value: generation });
+      }
+      if (mutation.workspaceImportGuard?.reference) {
+        const guard = mutation.workspaceImportGuard;
+        const snapshot = await packageSnapshotInTransaction(tx, guard.snapshot.projectId);
+        meta.put({ key: packageAcknowledgementKey(snapshot.projectId, guard.reference), snapshot,
+          reference: packageReferenceIdentity(guard.reference) });
+      }
+      assertCurrent?.();
       meta.put({ key: "committed-generation", value: generation });
       tx.objectStore("journal").put({ id: makeId("journal"), generation, projectId: projectIds[0] || "", projectIds,
         createdAt: new Date().toISOString(), changes: journal });
@@ -2311,23 +2479,29 @@
     return { generation, values };
   }
 
-  async function put(storeName, value) {
+  async function put(storeName, value, options = {}) {
+    throwIfAborted(options.signal);
     if (AUTHORITATIVE_STORES.includes(storeName)) {
-      return (await commitMutation(null, null, { changes: [{ store: storeName, value }], rebaseLocal: true })).values[0];
+      return (await commitMutation(null, null, { changes: [{ store: storeName, value }], rebaseLocal: true }, options)).values[0];
     }
     const db = await openDatabase();
+    throwIfAborted(options.signal);
     const tx = db.transaction(storeName, "readwrite");
+    cancelTransaction(tx, options.signal);
     tx.objectStore(storeName).put(value);
     await txDone(tx);
     return value;
   }
 
-  async function putIfRevisionNotOlder(storeName, value, revisionField = "revision") {
+  async function putIfRevisionNotOlder(storeName, value, revisionField = "revision", options = {}) {
+    throwIfAborted(options.signal);
     if (AUTHORITATIVE_STORES.includes(storeName)) {
-      return { value: await put(storeName, value), stale: false };
+      return { value: await put(storeName, value, options), stale: false };
     }
     const db = await openDatabase();
+    throwIfAborted(options.signal);
     const tx = db.transaction(storeName, "readwrite");
+    cancelTransaction(tx, options.signal);
     const store = tx.objectStore(storeName);
     let saved = value;
     let stale = false;
@@ -2352,11 +2526,14 @@
     return { value: saved, stale };
   }
 
-  async function bulkPutIfRevisionNotOlder(storeName, values = [], revisionField = "revision") {
+  async function bulkPutIfRevisionNotOlder(storeName, values = [], revisionField = "revision", options = {}) {
+    throwIfAborted(options.signal);
     if (!values.length) return { values: [], staleIndexes: [] };
-    if (AUTHORITATIVE_STORES.includes(storeName)) return { values: await bulkPut(storeName, values), staleIndexes: [] };
+    if (AUTHORITATIVE_STORES.includes(storeName)) return { values: await bulkPut(storeName, values, options), staleIndexes: [] };
     const db = await openDatabase();
+    throwIfAborted(options.signal);
     const tx = db.transaction(storeName, "readwrite");
+    cancelTransaction(tx, options.signal);
     const store = tx.objectStore(storeName);
     const saved = new Array(values.length);
     const staleIndexes = [];
@@ -2392,12 +2569,15 @@
     return { values: saved, staleIndexes };
   }
 
-  async function bulkPut(storeName, values) {
+  async function bulkPut(storeName, values, options = {}) {
+    throwIfAborted(options.signal);
     if (AUTHORITATIVE_STORES.includes(storeName)) {
-      return (await commitMutation(null, null, { changes: values.map((value) => ({ store: storeName, value })), rebaseLocal: true })).values;
+      return (await commitMutation(null, null, { changes: values.map((value) => ({ store: storeName, value })), rebaseLocal: true }, options)).values;
     }
     const db = await openDatabase();
+    throwIfAborted(options.signal);
     const tx = db.transaction(storeName, "readwrite");
+    cancelTransaction(tx, options.signal);
     const store = tx.objectStore(storeName);
     values.forEach((value) => store.put(value));
     await txDone(tx);
@@ -2444,12 +2624,13 @@
     });
   }
 
-  async function writeStoresAtomically(recordsByStore) {
+  async function writeStoresAtomically(recordsByStore, options = {}) {
+    throwIfAborted(options.signal);
     const storeNames = Object.keys(recordsByStore).filter((storeName) => recordsByStore[storeName]);
     if (!storeNames.length) return recordsByStore;
     const changes = storeNames.flatMap((store) =>
       recordsByStore[store].map((value) => ({ store, key: value.id ?? value.key, value })));
-    const committed = await commitMutation(null, null, { changes, rebaseLocal: true });
+    const committed = await commitMutation(null, null, { changes, rebaseLocal: true }, options);
     let valueIndex = 0;
     return Object.fromEntries(storeNames.map((storeName) => [
       storeName,
@@ -2484,6 +2665,7 @@
         tx.objectStore("restoreStaging").put({ id: restoreStageId, journalPinned: true, format: 2 });
         invalidateCatalog(tx);
         meta.put({ key: "committed-generation", value: generation });
+        meta.put({ key: "package-restore-epoch", value: makeId("restore-epoch") });
         tx.objectStore("journal").put({ id: makeId("restore"), generation, createdAt: new Date().toISOString(),
           type: "restore", mode: "replace", restoreStageId, rollbackCheckpoint: rollback.id });
         await done;
@@ -2724,7 +2906,7 @@
     termDesignations = [],
     activityEvents = [],
     replaceProjectId = "",
-    documentVersions = [], versionSegments = [], fileLifecycleReceipts = [], trashEntries = [], assignmentRecords = []
+    documentVersions = [], versionSegments = [], fileLifecycleReceipts = [], trashEntries = [], assignmentRecords = [], workspaceImportGuard = null
   }) {
     const portableContext = createPortableSanitizerContext();
     const importedProject = sanitizePortableValue(project || {}, "", [], portableContext);
@@ -2845,7 +3027,7 @@
         if (await acquireProject(replaceProjectId) === null) throw new Error("Project is read-only in this window.");
         await createCheckpoint("pre-restore");
       }
-      await commitMutationNow(null, null, { changes, assignmentOperation: "restore-project-package" });
+      await commitMutationNow(null, null, { changes, assignmentOperation: "restore-project-package", workspaceImportGuard });
     });
     await ensureResourceMigration(await openDatabase());
     return {
@@ -2952,10 +3134,10 @@
     return { project: result.values[0], segments: result.values.slice(1) };
   }
 
-  async function recordActivityEvent(activity = {}) {
+  async function recordActivityEvent(activity = {}, options = {}) {
     if (!activity?.type) return null;
     const event = localActivityEventRecord(activity);
-    return await put("activityEvents", event);
+    return await put("activityEvents", event, options);
   }
 
   async function listActivityEvents(projectId) {
@@ -3525,6 +3707,8 @@
         });
         for (const project of staged.projects) meta.put({ key: "project-generation:" + project.id, value: generation });
         meta.put({ key: "committed-generation", value: generation });
+        if (staged.mode === "replace") meta.put({ key: "package-restore-epoch", value: makeId("restore-epoch") });
+        for (const project of staged.projects) meta.put({ key: `project-content-generation:${project.id}`, value: generation });
         tx.objectStore("journal").put({ id: makeId("restore"), generation, createdAt: new Date().toISOString(), type: "restore",
           mode: staged.mode, restoreStageId: staged.id, rollbackCheckpoint: rollback?.id || null });
         tx.objectStore("restoreStaging").put({ ...staged, journalPinned: true });
@@ -3600,6 +3784,10 @@
     getProjectResourceGeneration,
     listResourceDirtyProjects,
     acknowledgeProjectResourceGeneration,
+    getProjectPackageSnapshot,
+    acknowledgeProjectPackage,
+    checkProjectPackageFreshness,
+    listProjectPackageDirtyProjects,
     deleteResourceDraftIfUnchanged,
     openDatabase,
     commitMutation,

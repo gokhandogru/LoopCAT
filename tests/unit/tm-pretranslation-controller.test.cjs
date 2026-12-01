@@ -41,7 +41,7 @@ function deferred() {
 
 function createHarness(createTmPretranslationController, overrides = {}) {
   const project = { id: "p1", sourceLang: "en", targetLang: "tr" };
-  const segments = [
+  const segments = overrides.initialSegments || [
     { id: "s1", source: "Repeated", target: "", status: "empty", revision: 1, aiPretranslation: { model: "old" } },
     { id: "s2", source: "Repeated", target: "", status: "empty", revision: 2 },
     { id: "s3", source: "Unique", target: "", status: "empty", revision: 3 },
@@ -59,7 +59,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
 
   const controller = createTmPretranslationController({
     pretranslateButton: button,
-    editorSessionStore: {
+    editorSessionStore: overrides.session || {
       getProject: () => (overrides.noProject ? null : project),
       getSegments: () => segments
     },
@@ -82,6 +82,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
       },
       findMatchesBatch(matchOptions) {
         calls.push(["findMatchesBatch", structuredClone(matchOptions)]);
+        if (overrides.lookup) return overrides.lookup(matchOptions);
         if (overrides.lookupDeferred) return overrides.lookupDeferred.promise;
         if (overrides.lookupError) return Promise.reject(overrides.lookupError);
         return Promise.resolve(
@@ -101,7 +102,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
       }
     },
     commands: {
-      bus: {
+      bus: overrides.bus || {
         async execute(command) {
           calls.push(["execute"]);
           const result = await command.execute();
@@ -111,6 +112,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
       create(options) {
         calls.push(["create"]);
         createdOptions = options;
+        if (overrides.commandFactory) return overrides.commandFactory(options);
         return { execute: options.applyFirst };
       },
       changed: () => calls.push(["commandsChanged"])
@@ -120,8 +122,9 @@ function createHarness(createTmPretranslationController, overrides = {}) {
         calls.push(["flush", projectId]);
         return overrides.flushError ? Promise.reject(overrides.flushError) : Promise.resolve();
       },
-      save: (updated) => {
+      save: (updated, options) => {
         calls.push(["save", updated.map((segment) => segment.id)]);
+        if (overrides.save) return overrides.save(updated, options);
         return overrides.saveError ? Promise.reject(overrides.saveError) : Promise.resolve();
       }
     },
@@ -152,6 +155,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
     restoration: {
       restorePatches: (patches, context) => {
         calls.push(["restorePatches", patches, context]);
+        if (overrides.restorePatches) return overrides.restorePatches(patches, context);
         return Promise.resolve();
       }
     },
@@ -337,7 +341,7 @@ test("TM pretranslation validation and candidate safeguards stop before lookup o
   assert.deepEqual(projectless.calls, []);
 });
 
-test("primary TM pretranslation persistence failure restores exact snapshots and always releases busy presentation", async () => {
+test("failed TM persistence leaves live records untouched and releases busy presentation", async () => {
   const { createTmPretranslationController } = await loadFactory();
   const harness = createHarness(createTmPretranslationController, {
     saveError: new Error("TM batch storage unavailable")
@@ -348,20 +352,17 @@ test("primary TM pretranslation persistence failure restores exact snapshots and
 
   assert.deepEqual(harness.segments, before);
   assert.deepEqual(harness.statuses.at(-1), ["TM batch storage unavailable", "dirty"]);
-  for (const name of [
-    "restore",
-    "prepareHistory",
-    "renderSegments",
-    "renderProgress",
-    "renderHistory",
-    "focusTarget"
-  ]) {
+  for (const name of ["renderSegments", "renderProgress", "renderHistory", "focusTarget"]) {
     assert.ok(
       harness.calls.some(([callName]) => callName === name),
       `${name} should run`
     );
   }
   assert.equal(harness.button.disabled, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "restore" || name === "prepareHistory"),
+    false
+  );
   assert.equal(harness.button.getAttribute("aria-busy"), "false");
   assert.equal(
     harness.calls.some(([name]) => name === "commandsChanged"),
@@ -387,6 +388,227 @@ test("secondary activity and sidebar failures preserve the TM command, workspace
   assert.ok(harness.calls.some(([name]) => name === "markDirty"));
   assert.equal(
     harness.calls.some(([name]) => name === "restore"),
-    false
+    true
   );
+});
+
+test("TM lookup keeps three intervening edits and records Undo only for 97 eligible targets", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  const { createEditorSessionStore } = await import("../../src/features/editor/editor-session-store.js");
+  const { createCommandBus } = await import("../../src/commands/command-bus.js");
+  const { createUndoStore } = await import("../../src/commands/undo-store.js");
+  const { createTmPretranslationCommand } = await import("../../src/commands/segment-commands.js");
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    id: `row-${i}`,
+    projectId: "p1",
+    documentId: "d",
+    source: `Source ${i}`,
+    target: "",
+    status: "empty",
+    revision: 1
+  }));
+  const session = createEditorSessionStore({
+    project: { id: "p1", sourceLang: "en", targetLang: "tr" },
+    segments: rows
+  });
+  const bus = createCommandBus({ undoStore: createUndoStore() });
+  const lookup = deferred();
+  let queried;
+  const h = createHarness(createTmPretranslationController, {
+    initialSegments: rows,
+    session,
+    bus,
+    commandFactory: createTmPretranslationCommand,
+    batchSize: 100,
+    lookup: (options) => {
+      queried = options;
+      return lookup.promise;
+    },
+    save: (updated, options) => {
+      options.assertCurrent();
+      return Promise.resolve(updated);
+    },
+    restorePatches: (patches, context) => {
+      context.segmentIds.forEach((id, i) =>
+        Object.assign(
+          rows.find((row) => row.id === id),
+          patches[i]
+        )
+      );
+      return Promise.resolve();
+    }
+  });
+  const work = h.controller.pretranslate();
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  rows[0].target = "Human text";
+  rows[1].status = "confirmed";
+  rows[2].locked = true;
+  lookup.resolve(queried.map(({ source }) => [{ source, target: `TM ${source}`, score: 100 }]));
+  const execution = await work;
+  assert.equal(execution.result.affectedCount, 97);
+  assert.deepEqual(
+    execution.receipt.affectedIds,
+    rows.slice(3).map((row) => row.id)
+  );
+  assert.equal(rows[0].target, "Human text");
+  assert.equal(rows[1].target, "");
+  assert.equal(rows[2].target, "");
+  assert.match(h.statuses.at(-1)[0], /skipped 3/);
+  await bus.undo("p1");
+  assert.ok(rows.slice(3).every((row) => row.target === ""));
+  assert.equal(rows[0].target, "Human text");
+  await bus.redo("p1");
+  assert.ok(rows.slice(3).every((row) => row.target.startsWith("TM ")));
+  assert.equal(rows[0].target, "Human text");
+});
+
+test("TM retries an atomically rejected queued batch using only unchanged survivors", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  let attempts = 0,
+    h;
+  h = createHarness(createTmPretranslationController, {
+    save: (updated, options) => {
+      if (++attempts === 1) h.segments[0].target = "Typed while queued";
+      options.assertCurrent();
+      return Promise.resolve(updated);
+    }
+  });
+  const result = await h.controller.pretranslate();
+  assert.equal(attempts, 2);
+  assert.equal(result.result.affectedCount, 2);
+  assert.deepEqual(h.getCreatedOptions().segmentIds, ["s2", "s3"]);
+  assert.equal(h.segments[0].target, "Typed while queued");
+  assert.match(h.statuses.at(-1)[0], /skipped 1/);
+});
+
+test("TM skips all changed candidates and cancels lookup on navigation without provisional live edits", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  const { createEditorSessionStore } = await import("../../src/features/editor/editor-session-store.js");
+  for (const navigate of [false, true]) {
+    const rows = [{ id: "s", projectId: "p1", source: "Source", target: "", status: "empty", revision: 1 }];
+    const session = createEditorSessionStore({ project: { id: "p1" }, segments: rows });
+    const lookup = deferred();
+    const h = createHarness(createTmPretranslationController, {
+      initialSegments: rows,
+      session,
+      lookup: () => lookup.promise
+    });
+    const work = h.controller.pretranslate();
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    assert.equal(rows[0].target, "");
+    if (navigate) {
+      const transition = session.beginNavigation();
+      session.replace({ project: { id: "other" }, segments: [] });
+      transition.complete();
+    } else rows[0].target = "Human";
+    lookup.resolve([[{ target: "TM", score: 100 }]]);
+    await work;
+    assert.equal(
+      h.calls.some(([name]) => name === "save"),
+      false
+    );
+    assert.equal(rows[0].target, navigate ? "" : "Human");
+    assert.equal(h.button.disabled, false);
+  }
+});
+
+test("a committed TM batch retains its receipt when navigation wins subsequent presentation", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  const { createEditorSessionStore } = await import("../../src/features/editor/editor-session-store.js");
+  const rows = [{ id: "s", projectId: "p1", source: "Source", target: "", status: "empty", revision: 1 }];
+  const session = createEditorSessionStore({ project: { id: "p1" }, segments: rows });
+  let committed;
+  const h = createHarness(createTmPretranslationController, {
+    initialSegments: rows,
+    session,
+    save: (updated, options) => {
+      options.assertCurrent();
+      committed = structuredClone(updated);
+      const transition = session.beginNavigation();
+      session.replace({ project: { id: "other" }, segments: [] });
+      transition.complete();
+      return Promise.resolve(updated);
+    }
+  });
+  const execution = await h.controller.pretranslate();
+  assert.equal(committed.length, 1);
+  assert.ok(execution.receipt);
+  assert.equal(session.getProject().id, "other");
+  assert.deepEqual(session.getSegments(), []);
+  assert.equal(rows[0].target, "");
+});
+
+test("TM commit preserves queued human typing and its next autosave inherits the committed version", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  const { createEditorSessionStore } = await import("../../src/features/editor/editor-session-store.js");
+  const { createAutosaveService } = await import("../../src/features/editor/autosave-service.js");
+  const { createCommandPersistenceService } = await import("../../src/features/editor/command-persistence-service.js");
+  const { createCommandBus } = await import("../../src/commands/command-bus.js");
+  const { createUndoStore } = await import("../../src/commands/undo-store.js");
+  const { createTmPretranslationCommand } = await import("../../src/commands/segment-commands.js");
+  const original = {
+    id: "s",
+    projectId: "p1",
+    source: "Source",
+    target: "",
+    status: "empty",
+    revision: 1,
+    storageVersion: 1
+  };
+  const rows = [original];
+  const session = createEditorSessionStore({ project: { id: "p1" }, segments: rows });
+  const bus = createCommandBus({ undoStore: createUndoStore() });
+  const gate = deferred(),
+    entered = deferred();
+  let stored = structuredClone(original);
+  const repository = {
+    async saveMany(updated, options) {
+      options?.assertCurrent();
+      assert.equal(updated[0].storageVersion, stored.storageVersion);
+      stored = { ...structuredClone(updated[0]), storageVersion: stored.storageVersion + 1 };
+      if (options) {
+        entered.resolve();
+        await gate.promise;
+      }
+      updated[0].storageVersion = stored.storageVersion;
+      return [structuredClone(stored)];
+    },
+    save: (row) => repository.saveMany([row]).then(([saved]) => saved)
+  };
+  const autosave = createAutosaveService({
+    editorSessionStore: session,
+    repository,
+    editLifecycle: { finalize() {}, finalizeProject() {}, finalizeAll() {} },
+    status: { set() {} },
+    setTimer: () => ({}),
+    clearTimer() {}
+  });
+  const persistence = createCommandPersistenceService({ autosave, session, repository });
+  const h = createHarness(createTmPretranslationController, {
+    initialSegments: rows,
+    session,
+    bus,
+    commandFactory: createTmPretranslationCommand,
+    save: persistence.saveMany
+  });
+  const pending = h.controller.pretranslate();
+  await entered.promise;
+  Object.assign(original, { target: "Human draft", status: "draft", revision: 3 });
+  autosave.debounce(original);
+  const flush = autosave.flush("p1");
+  gate.resolve();
+  const execution = await pending;
+  await flush;
+  assert.equal(execution.receipt.commandId, "tm-pretranslate");
+  assert.equal(bus.canUndo("p1"), true);
+  assert.equal(original.target, "Human draft");
+  assert.equal(original.revision, 3);
+  assert.equal(original.storageVersion, 3);
+  assert.equal(stored.target, "Human draft");
+  assert.equal(stored.revision, 3);
+  assert.equal(autosave.size(), 0);
 });

@@ -217,6 +217,41 @@ test("ProjectExportBuildService keeps stable-ID terminology after its linked ter
   assert.deepEqual(pkg.resources.terms, [linked]);
 });
 
+test("ProjectExportBuildService exports one committed snapshot despite stale caller metadata and live rows", async () => {
+  const { createProjectExportBuildService } = await loadFactory();
+  const { options, currentProject, service, calls } = createHarness(createProjectExportBuildService);
+  const persistedProject = { ...currentProject, name: "Renamed by another window", resourceLinks: [] };
+  const persistedSegments = [{ id: "committed-segment", target: "Committed human edit" }];
+  let flushed = false;
+  options.autosave.flush = () => {
+    flushed = true;
+    return Promise.resolve();
+  };
+  options.storage.exportProjectSnapshot = (projectId) => {
+    assert.equal(flushed, true);
+    assert.equal(projectId, currentProject.id);
+    return Promise.resolve({
+      project: persistedProject,
+      segments: persistedSegments,
+      tmEntries: [],
+      terms: [],
+      activityEvents: [{ id: "committed-event" }]
+    });
+  };
+  options.resources.getLinks = (project) => project.resourceLinks;
+  const result = await service.buildProjectPackage(currentProject, [{ id: "stale-live-row" }]);
+  assert.equal(result.project.name, persistedProject.name);
+  assert.deepEqual(result.project.resourceLinks, []);
+  assert.deepEqual(result.segments, persistedSegments);
+  assert.deepEqual(result.activityEvents, [{ id: "committed-event" }]);
+  assert.equal(
+    calls.some(([name]) =>
+      ["getSegments", "getProjectSegments", "getAllByIndex", "listTerms", "listActivityEvents"].includes(name)
+    ),
+    false
+  );
+});
+
 test("ProjectExportBuildService builds the current project with exact store queries, scoping, and metadata", async () => {
   const { createProjectExportBuildService } = await loadFactory();
   const project = {

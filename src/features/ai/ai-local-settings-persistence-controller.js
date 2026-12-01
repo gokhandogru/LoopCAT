@@ -1,3 +1,5 @@
+import { runProjectOperation } from "../editor/project-operation.js";
+
 /**
  * Owns command-time local AI settings persistence. Form composition, endpoint
  * policy, store/repository implementations, session records, provider/runtime
@@ -9,7 +11,7 @@
  *   settings: { normalize: (settings: any) => any, projectUpdateFields: (localSettings: any, project: any) => object },
  *   endpoint: { assertAllowed: (settings: any) => void },
  *   localStore: { save: (settings: any) => void },
- *   persistence: { updateProject: (project: any) => Promise<any> },
+ *   persistence: { updateProject: (project: any, options?: any) => Promise<any> },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode: string) => void }
  * }} options
@@ -46,7 +48,8 @@ export function createAiLocalSettingsPersistenceController(options) {
     );
   }
 
-  async function persist(persistOptions = {}) {
+  async function persistCurrent(operation, persistOptions = {}) {
+    operation.assertCurrent();
     const project = store.getProject();
     const localSettings = form.readSettings();
     if (!project) return localSettings;
@@ -61,16 +64,31 @@ export function createAiLocalSettingsPersistenceController(options) {
       ...project.aiSettings,
       ...settingsBoundary.projectUpdateFields(localSettings, project)
     });
-    store.replaceProject(await persistence.updateProject({ ...project, aiSettings }));
-    const savedProject = store.getProject();
+    const projectSnapshot = JSON.stringify(project);
+    const assertCurrent = () => {
+      operation.assertCurrent();
+      if (JSON.stringify(store.getProject()) !== projectSnapshot) {
+        throw new Error("Project settings changed before AI settings were saved. Retry with the current settings.");
+      }
+    };
+    const savedProject = await operation.commit((options) =>
+      persistence.updateProject({ ...project, aiSettings }, { ...options, assertCurrent })
+    );
+    if (!operation.isCurrent()) return localSettings;
+    store.replaceProject(savedProject);
     store.replaceProjects(store.getProjects().map((item) => (item.id === savedProject.id ? savedProject : item)));
     workspace.markDirty();
     if (!persistOptions.silent) status.set("Local AI settings saved", "saved");
     return localSettings;
   }
 
-  function persistSilently() {
-    return persist({ silent: true });
+  function persist(options = {}, operation = null) {
+    if (operation) return persistCurrent(operation, options);
+    return runProjectOperation(store, (job) => persistCurrent(job, options));
+  }
+
+  function persistSilently(operation = null) {
+    return persist({ silent: true }, operation);
   }
 
   return Object.freeze({ persist, persistSilently });

@@ -289,7 +289,7 @@ test("active AI tag repair routes protected tokens and saves a non-overwriting r
   assert.equal(await harness.controller.repairActive(), true);
   assert.equal(harness.getSegments()[0].target, originalTarget);
   assert.deepEqual(harness.getRequestOptions().protectedTokens, ["<0>", "{name}", "</0>"]);
-  assert.equal(harness.getRequestOptions().signal, undefined);
+  assert.equal(harness.getRequestOptions().signal.aborted, false);
   const suggestion = harness.calls.find(([name]) => name === "append")[2];
   assert.equal(suggestion.id, "ai-suggestion-stable");
   assert.equal(suggestion.suggestedTarget, "Target <0>{name}</0>");
@@ -397,7 +397,7 @@ test("batch AI tag repair saves normalized suggestions, contains failures, skips
         ["logBatch", "load", "replaceSegments", "renderAll", "refreshSidebar", "markDirty"].includes(name)
       )
       .map(([name]) => name),
-    ["logBatch", "load", "replaceSegments", "renderAll", "refreshSidebar", "markDirty"]
+    ["logBatch", "renderAll", "refreshSidebar", "markDirty"]
   );
   assert.equal(
     harness.calls
@@ -412,7 +412,7 @@ test("batch AI tag repair saves normalized suggestions, contains failures, skips
   ]);
 });
 
-test("mid-batch AI tag repair cancellation preserves completed suggestions and saves the partial result", async () => {
+test("mid-batch AI tag repair cancellation discards proposals that have not committed", async () => {
   const { createAiTagRepairController } = await loadFactory();
   const harness = createHarness(createAiTagRepairController, {
     repairImplementation(options) {
@@ -433,16 +433,17 @@ test("mid-batch AI tag repair cancellation preserves completed suggestions and s
   await waitForTurn();
   await waitForTurn();
   assert.equal(harness.controller.cancel(), true);
-  const summary = await pending;
-  assert.equal(summary.canceled, true);
-  assert.equal(summary.suggested, 1);
-  assert.deepEqual(harness.calls.find(([name]) => name === "saveMany")[1], ["s1"]);
-  assert.equal(harness.getSegments()[0].aiSuggestions.length, 1);
+  assert.equal(await pending, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "saveMany"),
+    false
+  );
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
   assert.equal(harness.getSegments()[1].aiSuggestions.length, 0);
   assert.equal(harness.controller.cancel(), false);
 });
 
-test("primary batch AI tag repair persistence failure restores every candidate and always cleans lifecycle state", async () => {
+test("primary batch AI tag repair persistence failure leaves live candidates untouched and cleans lifecycle state", async () => {
   const { createAiTagRepairController } = await loadFactory();
   const harness = createHarness(createAiTagRepairController, {
     saveError: new Error("Atomic tag suggestion save failed")
@@ -453,14 +454,7 @@ test("primary batch AI tag repair persistence failure restores every candidate a
   assert.deepEqual(harness.getSegments().slice(0, 3), before);
   assert.deepEqual(
     harness.calls.filter(([name]) => ["restore", "prepareHistory"].includes(name)).map(([name, id]) => [name, id]),
-    [
-      ["restore", "s1"],
-      ["prepareHistory", "s1"],
-      ["restore", "unchanged"],
-      ["prepareHistory", "unchanged"],
-      ["restore", "failed"],
-      ["prepareHistory", "failed"]
-    ]
+    []
   );
   assert.deepEqual(harness.statuses.at(-1), ["Atomic tag suggestion save failed", "dirty"]);
   assert.equal(harness.lifecycleStates.at(-1).running, false);
@@ -477,4 +471,77 @@ test("secondary batch AI tag repair activity failure keeps saved suggestions dur
   assert.equal(harness.calls.filter(([name]) => name === "markDirty").length, 2);
   assert.equal(harness.statuses.at(-1)[0].includes("activity log failed"), true);
   assert.equal(harness.statuses.at(-1)[1], "dirty");
+});
+
+test("tag repair navigation cancels active and batch output without touching the departing or arriving session", async () => {
+  const { createAiTagRepairController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/project-operation.js")).href
+  );
+  for (const method of ["repairActive", "repairBatch"]) {
+    let registry;
+    let release;
+    let reached;
+    const ready = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const harness = createHarness((options) => {
+      registry = createProjectOperationRegistry(options.editorSessionStore.getProject);
+      options.editorSessionStore.beginOperation = registry.begin;
+      options.domain.repairSegmentTags = (request) => {
+        assert.ok(request.signal);
+        reached();
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      };
+      return createAiTagRepairController(options);
+    });
+    const before = structuredClone(harness.getSegments());
+    const pending = harness.controller[method]();
+    await ready;
+    const callsBefore = harness.calls.length;
+    const statusesBefore = harness.statuses.length;
+    const lifecycleBefore = harness.lifecycleStates.length;
+    registry.beginNavigation();
+    release({ suggestedTarget: "Late suggestion" });
+    await pending;
+    assert.deepEqual(harness.getSegments(), before);
+    assert.equal(harness.calls.length, callsBefore);
+    assert.equal(harness.statuses.length, statusesBefore);
+    assert.equal(harness.lifecycleStates.length, lifecycleBefore);
+  }
+});
+
+test("tag repair rejects an intervening human edit at the queued save boundary", async () => {
+  const { createAiTagRepairController } = await loadFactory();
+  let release;
+  let reached;
+  const ready = new Promise((resolve) => {
+    reached = resolve;
+  });
+  const harness = createHarness((options) => {
+    options.persistence.saveMany = (_proposals, writeOptions) =>
+      new Promise((resolve, reject) => {
+        reached();
+        release = () => {
+          try {
+            writeOptions.assertCurrent();
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        };
+      });
+    return createAiTagRepairController(options);
+  });
+  const pending = harness.controller.repairBatch();
+  await ready;
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
+  harness.getSegments()[0].target = "Human edit";
+  harness.getSegments()[0].revision++;
+  release();
+  assert.equal(await pending, false);
+  assert.equal(harness.getSegments()[0].target, "Human edit");
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
 });

@@ -1,0 +1,3 @@
+remember: OS-encrypted credential verified; renderer persisted only an opaque reference
+restart: reference survived process restart and unchanged save; direct suggestion succeeded; IPC body cancellation aborted and cleaned up
+PASS: real Electron OS credential storage, restart, direct suggestion and body cancellation.

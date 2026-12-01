@@ -594,3 +594,79 @@ test("ProjectDeletionController validates every owner and exposes an immutable A
   assert.equal(Object.isFrozen(controller), true);
   assert.deepEqual(Object.keys(controller), ["deleteProject", "deleteDocument"]);
 });
+
+test("project and document deletion invalidate AI immediately and drain registered writes before deletion", async () => {
+  const { createProjectDeletionController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/project-operation.js")).href
+  );
+  for (const method of ["deleteProject", "deleteDocument"]) {
+    let registry;
+    const harness = createHarness((options) => {
+      registry = createProjectOperationRegistry(options.session.getProject);
+      options.session.beginNavigation = registry.beginNavigation;
+      return createProjectDeletionController(options);
+    });
+    const operation = registry.begin();
+    let release;
+    const write = operation.commit(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    await new Promise(setImmediate);
+    const pending =
+      method === "deleteProject"
+        ? harness.controller.deleteProject("project-1")
+        : harness.controller.deleteDocument({ id: "doc-1", name: "Document" });
+    try {
+      assert.equal(operation.signal.aborted, true, method);
+      assert.equal(
+        harness.calls.some(([name]) => name === "autosave.flush"),
+        false,
+        method
+      );
+    } finally {
+      release();
+      await write;
+      await pending;
+    }
+    assert.equal(
+      harness.calls.some(([name]) => name === "commands.execute"),
+      true
+    );
+    assert.equal(registry.begin().isCurrent(), true, "editing resumes after the transition");
+  }
+});
+
+test("a superseded project deletion does not delete or publish into a later session", async () => {
+  const { createProjectDeletionController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/project-operation.js")).href
+  );
+  let registry;
+  let release;
+  const harness = createHarness((options) => {
+    registry = createProjectOperationRegistry(options.session.getProject);
+    options.session.beginNavigation = registry.beginNavigation;
+    options.autosave.flush = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    return createProjectDeletionController(options);
+  });
+  const pending = harness.controller.deleteProject("project-1");
+  await new Promise(setImmediate);
+  registry.beginNavigation().complete();
+  release();
+  assert.equal(await pending, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "commands.execute"),
+    false
+  );
+  assert.equal(
+    harness.calls.some(([name]) => name === "session.replaceProject"),
+    false
+  );
+});

@@ -938,29 +938,48 @@ function ensureDirectChildAfter(xml, parent, name, afterElement = null) {
   return element;
 }
 
-function sameStructureIndex(segment, index, field = "unitIndex") {
-  return Number.isFinite(Number(segment?.structure?.[field])) && Number(segment.structure[field]) === index;
-}
-
-function findSegmentForTransUnit(segments, unit, index) {
-  const unitId = attr(unit, "id");
-  return segments.find((segment) => sameStructureIndex(segment, index, "unitIndex"))
-    || (unitId ? segments.find((segment) => segment.structure?.unitIndex == null && segment.structure?.unitId === unitId) : null)
-    || (segments.every((segment) => !segment.structure) ? segments[index] : null)
-    || null;
-}
-
-function findSegmentForXliff2(segments, file, unit, segmentElement, unitIndex, segmentIndex) {
-  const fileId = attr(file, "id");
-  const unitId = attr(unit, "id");
-  const segmentId = attr(segmentElement, "id");
-  return segments.find((segment) =>
-    sameStructureIndex(segment, unitIndex, "unitIndex") &&
-    sameStructureIndex(segment, segmentIndex, "segmentIndex") &&
-    (!segment.structure?.fileId || segment.structure.fileId === fileId)
-  ) || (unitId && segmentId
-    ? segments.find((segment) => segment.structure?.fileId === fileId && segment.structure?.unitId === unitId && segment.structure?.segmentId === segmentId)
-    : null) || null;
+function nativeSegmentLookup(segments) {
+  const byUnit = new Map(), markersByUnit = new Map(), legacyUnits = new Map();
+  const byPosition = new Map(), byIdentity = new Map();
+  const key = (...parts) => JSON.stringify(parts);
+  const positional = segments.every((segment) => !segment.structure);
+  const first = (map, identity, value) => { if (!map.has(identity)) map.set(identity, value); };
+  segments.forEach((segment, order) => {
+    const structure = segment.structure;
+    if (!structure) return;
+    const unitIndex = structure.unitIndex == null ? null : Number(structure.unitIndex);
+    const segmentIndex = structure.segmentIndex == null ? null : Number(structure.segmentIndex);
+    if (unitIndex !== null && Number.isFinite(unitIndex)) {
+      first(byUnit, unitIndex, segment);
+      if (structure.segmentMid) {
+        if (!markersByUnit.has(unitIndex)) markersByUnit.set(unitIndex, []);
+        markersByUnit.get(unitIndex).push(segment);
+      }
+      if (segmentIndex !== null && Number.isFinite(segmentIndex)) first(byPosition, key(unitIndex, segmentIndex, structure.fileId || ""), { segment, order });
+    } else if (structure.unitId) {
+      const file = structure.fileIndex != null ? ["index", Number(structure.fileIndex)] : structure.fileOriginal ? ["original", structure.fileOriginal] : ["unscoped", ""];
+      first(legacyUnits, key(...file, structure.unitId), segment);
+    }
+    if (structure.unitId && structure.segmentId) first(byIdentity, key(structure.fileId || "", structure.unitId, structure.segmentId), segment);
+  });
+  return {
+    markers: (index) => markersByUnit.get(index) || [],
+    unit(unit, index, fileIndex, uniqueId) {
+      const id = attr(unit, "id"), file = ancestorByName(unit, "file");
+      const indexed = byUnit.get(index) || legacyUnits.get(key("index", fileIndex, id)) || legacyUnits.get(key("original", attr(file, "original"), id));
+      if (indexed) return indexed;
+      const unscoped = legacyUnits.get(key("unscoped", "", id));
+      if (unscoped && !uniqueId) throw new Error("Legacy XLIFF unit identity is ambiguous across files. Reimport the original file.");
+      return unscoped || (positional ? segments[index] : null);
+    },
+    segment(file, unit, native, unitIndex, segmentIndex) {
+      const fileId = attr(file, "id");
+      const specific = byPosition.get(key(unitIndex, segmentIndex, fileId));
+      const generic = byPosition.get(key(unitIndex, segmentIndex, ""));
+      const position = specific && generic ? (specific.order < generic.order ? specific : generic) : specific || generic;
+      return position?.segment || byIdentity.get(key(fileId, attr(unit, "id"), attr(native, "id"))) || null;
+    }
+  };
 }
 
 function nativeRowKey(structure) {
@@ -1173,9 +1192,14 @@ function updateXliff12TargetElement(xml, targetElement, segment, sourceElement) 
 }
 
 function updateXliff12Targets(xml, segments) {
-  descendantsByName(xml, "trans-unit").forEach((unit, index) => {
+  const lookup = nativeSegmentLookup(segments);
+  const units = descendantsByName(xml, "trans-unit");
+  const fileIndexes = new Map(descendantsByName(xml, "file").map((file, index) => [file, index]));
+  const idCounts = new Map();
+  units.forEach((unit) => idCounts.set(attr(unit, "id"), (idCounts.get(attr(unit, "id")) || 0) + 1));
+  units.forEach((unit, index) => {
     if (effectiveAttribute(unit, "translate", "yes").toLowerCase() === "no") return;
-    const segmented = segments.filter((segment) => sameStructureIndex(segment, index) && segment.structure?.segmentMid);
+    const segmented = lookup.markers(index);
     if (segmented.length) {
       const segmentedSource = firstChildByName(unit, "seg-source");
       const sourceMarkers = descendantsByName(segmentedSource, "mrk").filter((node) => attr(node, "mtype") === "seg");
@@ -1189,11 +1213,13 @@ function updateXliff12Targets(xml, segments) {
         Array.from(segmentedSource.childNodes).forEach((child) => target.appendChild(xml.importNode(child, true)));
         descendantsByName(target, "mrk").filter((node) => attr(node, "mtype") === "seg").forEach(removeChildren);
       }
+      const sourceByMid = new Map(sourceMarkers.map((node) => [attr(node, "mid"), node]));
+      const targetByMid = new Map(descendantsByName(target, "mrk").filter((node) => attr(node, "mtype") === "seg").map((node) => [attr(node, "mid"), node]));
       let stateChanged = false;
       for (const segment of segmented) {
         const mid = segment.structure.segmentMid;
-        const source = sourceMarkers.find((node) => attr(node, "mid") === mid);
-        const marker = descendantsByName(target, "mrk").find((node) => attr(node, "mtype") === "seg" && attr(node, "mid") === mid);
+        const source = sourceByMid.get(mid);
+        const marker = targetByMid.get(mid);
         if (!marker && !segment.target) continue;
         if (!source || !marker) throw new Error(`XLIFF segment marker ${mid} is missing.`);
         const originalValue = xliff12NodeContent(marker);
@@ -1203,7 +1229,7 @@ function updateXliff12Targets(xml, segments) {
       if (stateChanged || !existing) target.setAttribute("state", segmented.every((segment) => segment.status === "confirmed") ? "translated" : "needs-review-translation");
       return;
     }
-    const segment = findSegmentForTransUnit(segments, unit, index);
+    const segment = lookup.unit(unit, index, fileIndexes.get(ancestorByName(unit, "file")), idCounts.get(attr(unit, "id")) === 1);
     if (!segment) return;
     const sourceElement = firstChildByName(unit, "source") || firstChildByName(firstChildByName(unit, "seg-source"), "mrk");
     const existing = firstChildByName(unit, "target");
@@ -1281,6 +1307,7 @@ function appendXliff2InlineContent(xml, targetElement, content, segmentElement) 
 }
 
 function updateXliff2Targets(xml, segments, project) {
+  const lookup = nativeSegmentLookup(segments);
   const root = xml.documentElement;
   const namespace = root.namespaceURI;
   const files = directChildrenByName(root, "file", namespace);
@@ -1288,7 +1315,7 @@ function updateXliff2Targets(xml, segments, project) {
   units.forEach((unit, unitIndex) => {
     const file = ancestorByName(unit, "file");
     directChildrenByName(unit, "segment", namespace).forEach((segmentElement, segmentIndex) => {
-      const segment = findSegmentForXliff2(segments, file, unit, segmentElement, unitIndex, segmentIndex);
+      const segment = lookup.segment(file, unit, segmentElement, unitIndex, segmentIndex);
       if (!segment) return;
       const sourceElement = firstChildByName(segmentElement, "source", namespace);
       const existing = firstChildByName(segmentElement, "target", namespace);
@@ -1392,7 +1419,27 @@ function originalTextExport(input, before, after) {
   return result.join("") + input.slice(cursor);
 }
 
-function buildTargetXliff(project, segments, structure = null) {
+function encodeNativeXliff(text, structure) {
+  const encoder = window.CatHan.encoding;
+  const requested = structure?.sourceEncoding?.canPreserve ? structure.sourceEncoding : { encoding: "utf-8" };
+  const encoded = encoder?.encodeText(text, requested, { allowFallback: true });
+  const actual = encoded?.encoding || "utf-8";
+  // Every byte-producing path must agree with the declaration, including an
+  // unchanged source and fallback when a legacy code page cannot encode a target.
+  const declaration = text.match(/^<\?xml\s[^?]*\?>/i)?.[0];
+  const label = actual.toUpperCase();
+  if (declaration) {
+    const fixed = /\bencoding\s*=/.test(declaration)
+      ? declaration.replace(/(\bencoding\s*=\s*)(["'])[^"']*\2/i, (_, prefix, quote) => `${prefix}${quote}${label}${quote}`)
+      : declaration.replace(/\?>$/, ` encoding="${label}"?>`);
+    text = fixed + text.slice(declaration.length);
+  } else text = `<?xml version="1.0" encoding="${label}"?>\n${text}`;
+  return encoder
+    ? encoder.encodeText(text, { encoding: actual, bom: Boolean(requested.bom) && encoded.preserved }).content
+    : new TextEncoder().encode(text);
+}
+
+function buildTargetXliff(project, segments, structure = null, options = {}) {
   if (!structure?.source) throw new Error("XLIFF reconstruction source data is missing.");
   const xml = parseXml(structure.source);
   const profile = detectXliffProfile(xml);
@@ -1405,8 +1452,8 @@ function buildTargetXliff(project, segments, structure = null) {
   } else {
     updateXliff12Targets(xml, targetSegments);
   }
-  if (xml.isEqualNode(original)) return structure.source;
-  return originalTextExport(structure.source, original, xml) ?? serializeXml(xml);
+  const text = xml.isEqualNode(original) ? structure.source : originalTextExport(structure.source, original, xml) ?? serializeXml(xml);
+  return options.output === "bytes" ? encodeNativeXliff(text, structure) : text;
 }
 
 function xliffMimeType(version = "1.2") {

@@ -340,7 +340,7 @@ test("active AI alternatives route glossary and protected tokens, filter current
   assert.deepEqual(harness.statuses.at(-1), ["AI alternatives ready for review", "saved"]);
 });
 
-test("active AI alternatives report unchanged output and restore exact state after primary persistence failure", async () => {
+test("active AI alternatives report unchanged output and keep live state unchanged after primary persistence failure", async () => {
   const { createAiAlternativesController } = await loadFactory();
   const unchanged = createHarness(createAiAlternativesController, { activeSegmentId: "unchanged" });
   const beforeUnchanged = structuredClone(unchanged.getActive());
@@ -356,7 +356,7 @@ test("active AI alternatives report unchanged output and restore exact state aft
   assert.deepEqual(failed.getActive(), beforeFailed);
   assert.equal(
     failed.calls.some(([name]) => name === "prepareHistory"),
-    true
+    false
   );
   assert.deepEqual(failed.lifecycleStates.at(-1), {
     running: false,
@@ -428,7 +428,7 @@ test("batch AI alternatives save normalized variants, contain failures, skip pro
   assert.deepEqual(harness.statuses.at(-1)[1], "dirty");
 });
 
-test("mid-batch AI alternatives cancellation preserves completed suggestions and saves the partial result", async () => {
+test("mid-batch AI alternatives cancellation discards unsaved proposals and releases lifecycle", async () => {
   const { createAiAlternativesController } = await loadFactory();
   let requestCount = 0;
   let secondStarted = false;
@@ -456,17 +456,19 @@ test("mid-batch AI alternatives cancellation preserves completed suggestions and
   assert.equal(harness.controller.cancel(), true);
   const result = await pending;
 
-  assert.equal(result.canceled, true);
-  assert.equal(result.completed, 1);
-  assert.equal(result.suggested, 1);
-  assert.deepEqual(result.updatedSegmentIds, ["s1"]);
-  assert.deepEqual(harness.calls.find(([name]) => name === "saveMany")[1], ["s1"]);
-  assert.equal(harness.getSegments().find((segment) => segment.id === "s1").aiSuggestions.length, 1);
-  assert.deepEqual(harness.lifecycleStates.at(-1).hasAbortController, false);
+  assert.equal(result, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "saveMany"),
+    false
+  );
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
+  assert.equal(harness.lifecycleStates.at(-1).hasAbortController, false);
+  assert.equal(harness.lifecycleStates.at(-1).running, false);
+  assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
   assert.match(harness.statuses.at(-1)[0], /canceled/);
 });
 
-test("primary batch AI alternatives persistence failure restores every candidate and always cleans lifecycle state", async () => {
+test("primary batch AI alternatives persistence failure leaves every live candidate unchanged and always cleans lifecycle state", async () => {
   const { createAiAlternativesController } = await loadFactory();
   const harness = createHarness(createAiAlternativesController, {
     saveManyError: new Error("batch write failed"),
@@ -483,7 +485,7 @@ test("primary batch AI alternatives persistence failure restores every candidate
   assert.deepEqual(harness.getSegments(), before);
   assert.deepEqual(
     harness.calls.filter(([name]) => name === "restore").map(([, segmentId]) => segmentId),
-    ["s1", "unchanged", "failed"]
+    []
   );
   assert.deepEqual(harness.lifecycleStates.at(-1), {
     running: false,
@@ -528,7 +530,7 @@ test("secondary batch AI alternatives activity failure keeps saved suggestions d
   );
   assert.equal(
     harness.calls.some(([name]) => name === "replaceSegments"),
-    true
+    false
   );
   assert.equal(harness.calls.filter(([name]) => name === "markDirty").length >= 2, true);
   assert.equal(harness.warnings.length, 1);

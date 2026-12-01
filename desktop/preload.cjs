@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld(
     abortExport: (request) => ipcRenderer.invoke("loopcat:abort-export", request),
     saveCredential: (request) => ipcRenderer.invoke("loopcat:save-credential", request),
     performProviderOperation: (request) => ipcRenderer.invoke("loopcat:provider-operation", request),
+    cancelProviderOperation: (request) => ipcRenderer.invoke("loopcat:cancel-provider-operation", request),
     onPrepareClose: (listener) => {
       const handler = (_event, request) => {
         Promise.resolve()

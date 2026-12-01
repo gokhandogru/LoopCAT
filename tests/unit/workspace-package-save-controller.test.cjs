@@ -250,6 +250,31 @@ function createHarness(createWorkspacePackageSaveController, overrides = {}) {
   };
 }
 
+test("workspace saves refuse changed remote heads even when a stale local dirty hint requests autosave", async () => {
+  const { createWorkspacePackageSaveController } = await loadFactory();
+  const h = createHarness(createWorkspacePackageSaveController);
+  h.options.workspace.checkWrite = () => Promise.resolve({ canSave: false, reason: "Review the newer folder package" });
+  await assert.rejects(h.controller.saveById("project-1"), /Review the newer folder package/);
+  await h.controller.autosaveDirty();
+  assert.equal(
+    h.calls.some(([name]) => name === "saveProjectPackage" || name === "buildProjectPackage"),
+    false
+  );
+  assert.equal(h.getAutosaving(), false);
+});
+
+test("workspace saves forward the exact preflight package identity to the serialized folder writer", async () => {
+  const { createWorkspacePackageSaveController } = await loadFactory();
+  const h = createHarness(createWorkspacePackageSaveController);
+  const reference = { workspaceId: "folder", packagePath: "old.zip", digest: "old" };
+  h.options.workspace.checkWrite = () => Promise.resolve({ canSave: true, reference });
+  h.options.storage.saveProjectPackage = (pkg, options) => {
+    assert.equal(options.expectedReference, reference);
+    return Promise.resolve({ packagePath: "new.zip" });
+  };
+  await h.controller.saveById("project-1");
+});
+
 test("WorkspacePackageSaveController preserves unsupported and connected folder-selection outcomes", async () => {
   const { createWorkspacePackageSaveController } = await loadFactory();
   const unsupported = createHarness(createWorkspacePackageSaveController, { supported: false });

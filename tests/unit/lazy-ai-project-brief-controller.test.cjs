@@ -43,7 +43,7 @@ test("lazy AI project brief validates synchronously and exposes the frozen API w
     }
   });
 
-  assert.deepEqual(Object.keys(controller), ["generate"]);
+  assert.deepEqual(Object.keys(controller), ["generate", "cancel"]);
   assert.equal(Object.isFrozen(controller), true);
   assert.equal(loadCount, 0);
   assert.throws(
@@ -158,4 +158,41 @@ test("lazy AI project brief validates loader configuration", async () => {
     () => createLazyAiProjectBriefController(controllerOptions(), { load: false }),
     /requires a load function/
   );
+});
+
+test("lazy AI project brief cancels before loading and never starts a stale generation", async () => {
+  const { createLazyAiProjectBriefController } = await moduleAt("src/features/ai/lazy-ai-project-brief-controller.js");
+  const { createProjectOperationRegistry } = await moduleAt("src/features/editor/project-operation.js");
+  for (const reason of ["cancel", "navigate"]) {
+    const project = { id: "p1" };
+    const registry = createProjectOperationRegistry(() => project);
+    const options = controllerOptions();
+    Object.assign(options.editorSessionStore, { getProject: () => project, beginOperation: registry.begin });
+    let release;
+    const calls = [];
+    const controller = createLazyAiProjectBriefController(options, {
+      load: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    });
+    const pending = controller.generate();
+    await new Promise(setImmediate);
+    if (reason === "cancel") assert.equal(controller.cancel(), true);
+    else registry.beginNavigation().complete();
+    assert.equal(await pending, false);
+    release({
+      createAiProjectBriefController: () => ({
+        generate: () => calls.push("generate"),
+        cancel: () => {
+          calls.push("cancel");
+          return true;
+        }
+      })
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, []);
+    assert.equal(controller.cancel(), true);
+    assert.deepEqual(calls, ["cancel"]);
+  }
 });

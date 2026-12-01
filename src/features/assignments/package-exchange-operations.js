@@ -53,7 +53,25 @@ export async function executePackageJob(operation, input) {
     );
     const adapter = engines.get(file.engine.id);
     if (!adapter) throw new Error("Update the app to open this reconstruction engine.");
-    const result = await adapter.export(file, states, input.project);
+    let result = await adapter.export(file, states, input.project);
+    // The pinned LoopCAT package adapter emits native XLIFF strings through
+    // TextEncoder, even when its retained XML declares UTF-16 or a code page.
+    // Normalize that known UTF-8 boundary without changing the vendor bundle or
+    // the Pro adapter, whose exporter already preserves its source encoding.
+    if (adapter === engine.loopcatEngine && /^(?:xlf|xliff|sdlxliff)$/.test(file.format)) {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(result.bytes);
+      const normalized = text.replace(
+        /^(<\?xml[^?]*\bencoding\s*=\s*)(["'])([^"']*)\2/i,
+        (_match, prefix, quote) => `${prefix}${quote}UTF-8${quote}`
+      );
+      if (normalized !== text) {
+        result = {
+          ...result,
+          bytes: new TextEncoder().encode(normalized),
+          warnings: [...result.warnings, "Native XLIFF export uses UTF-8; its XML declaration was updated to match."]
+        };
+      }
+    }
     return { ...result, digest: engine.digestBytes(result.bytes) };
   }
   if (operation === "encode") {

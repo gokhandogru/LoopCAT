@@ -1,3 +1,4 @@
+import { runProjectOperation, guardProjectSegments } from "../editor/project-operation.js";
 import { validateAiPretranslationControllerOptions } from "./ai-command-controller-contracts.js";
 
 /**
@@ -8,7 +9,7 @@ import { validateAiPretranslationControllerOptions } from "./ai-command-controll
  *
  * @param {{
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void, projectDefaults: (project: any) => any },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void, projectDefaults: (project: any) => any },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean>, overwrite: () => boolean },
  *   scope: { getSegments: (settings: any) => any[], getOptions: (settings: any) => { selectedSegmentIds: string[], visibleSegmentIds: string[] } },
@@ -16,15 +17,15 @@ import { validateAiPretranslationControllerOptions } from "./ai-command-controll
  *   context: { glossaryTermsForSegment: (segment: any) => Promise<any[]> | any[], tmMatchesForSegment: (segment: any) => Promise<any[]> | any[], surroundingSegmentsForSegment: (segment: any, options?: object) => any[] },
  *   lifecycle: { isBusy: () => boolean, sync: (state: { running: boolean, abortController: AbortController | null, progress: any }) => void, createAbortController?: () => AbortController },
  *   commands: { bus: { execute: (command: any) => Promise<any> }, create: (options: object) => any, changed: () => void },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, save: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, save: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { capturePatch: (segment: any) => any, applyPatch: (segment: any, patch: any) => void, clearPending: (segment: any) => void, recordHistory: (segment: any) => void, touch: (segment: any) => unknown, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   restoration: { restorePatches: (patches: any[], context?: object) => Promise<unknown> | unknown },
  *   selection: { getActiveSegmentId: () => string },
  *   presentation: { invalidateFilters: () => void, renderAll: () => void, renderSegments: () => void, renderProjectProgress: () => void, renderHistory: () => void, renderAiProgress: () => void, renderCommandCentre: () => void, refreshSidebar: () => Promise<unknown> },
- *   activity: { log: (details: object) => Promise<unknown> | unknown },
+ *   activity: { log: (details: object, operation?: any) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
- *   testHooks?: { beforeSave?: (segments: any[]) => void },
+ *   testHooks?: { beforeSave?: (segments: any[], originals?: any[]) => void },
  *   logger?: { warn?: (...args: any[]) => void }
  * }} options
  */
@@ -75,6 +76,7 @@ export function createAiPretranslationController(options) {
   let running = false;
   let abortController = null;
   let progress = {};
+  let activeOperation = null;
 
   function syncLifecycle() {
     lifecycle.sync({ running, abortController, progress });
@@ -85,20 +87,11 @@ export function createAiPretranslationController(options) {
     syncLifecycle();
   }
 
-  function restoreSnapshots(beforeSnapshots) {
-    beforeSnapshots.forEach((snapshot, segmentId) => {
-      const segment = editorSessionStore.getSegments().find((item) => item.id === segmentId);
-      if (!segment) return;
-      mutation.restore(segment, snapshot);
-      mutation.prepareHistory(segment);
-    });
-  }
-
-  async function pretranslate() {
+  async function pretranslateCurrent(operation) {
     const project = editorSessionStore.getProject();
     if (!project || running || lifecycle.isBusy()) return undefined;
 
-    const configuredSettings = await settingsBoundary.persist();
+    const configuredSettings = await operation.wait(settingsBoundary.persist(operation));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(configuredSettings);
@@ -123,11 +116,13 @@ export function createAiPretranslationController(options) {
         projectSettings.useTmContext !== false ? "TM matches" : "",
         projectSettings.useTermbaseContext !== false ? "termbase hints" : ""
       ].filter(Boolean);
-      const accepted = await consent.externalShare({
-        provider: provider.name || configuredSettings.providerId,
-        includesSourceText: true,
-        contextLabels
-      });
+      const accepted = await operation.wait(
+        consent.externalShare({
+          provider: provider.name || configuredSettings.providerId,
+          includesSourceText: true,
+          contextLabels
+        })
+      );
       if (!accepted) {
         status.set("AI pre-translation canceled", "dirty");
         return undefined;
@@ -140,13 +135,20 @@ export function createAiPretranslationController(options) {
     }
 
     try {
-      await persistence.flush(project.id);
+      await operation.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!operation.isCurrent()) return undefined;
       status.set(error.message || "Save pending changes before local AI pre-translation failed", "dirty");
       return undefined;
     }
 
-    const scopedSegments = scope.getSegments(configuredSettings);
+    const liveSegments = scope.getSegments(configuredSettings);
+    const originalsById = new Map(liveSegments.map((segment) => [segment.id, segment]));
+    const proposalGuard = guardProjectSegments(editorSessionStore, liveSegments);
+    const scopedSegments = structuredClone(liveSegments);
+    // History baselines are non-enumerable and do not survive structuredClone.
+    // Initialize them from the original draft before the provider changes it.
+    mutation.prepareHistories(scopedSegments);
     const pretranslationOptions = scope.getOptions(configuredSettings);
     const candidateSelection = domain.selectSegments(scopedSegments, {
       ...pretranslationOptions,
@@ -173,12 +175,10 @@ export function createAiPretranslationController(options) {
     const beforePatches = new Map(
       candidateSelection.candidates.map((segment) => [segment.id, mutation.capturePatch(segment)])
     );
-    const beforeSnapshots = new Map(
-      candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)])
-    );
     const activeSegmentId = selection.getActiveSegmentId() || candidateSelection.candidates[0].id;
     running = true;
     abortController = createAbortController();
+    operation.signal.addEventListener("abort", () => abortController?.abort(), { once: true });
     syncLifecycle();
     presentation.renderCommandCentre();
     status.set(
@@ -186,44 +186,50 @@ export function createAiPretranslationController(options) {
     );
 
     try {
-      const summary = await domain.pretranslateSegments({
-        segments: scopedSegments,
-        provider,
-        project,
-        settings: configuredSettings,
-        config,
-        mode: configuredSettings.mode,
-        sourceLanguage: configuredSettings.sourceLanguage,
-        sourceCode: configuredSettings.sourceCode,
-        targetLanguage: configuredSettings.targetLanguage,
-        targetCode: configuredSettings.targetCode,
-        glossaryTermsForSegment: context.glossaryTermsForSegment,
-        tmMatchesForSegment: context.tmMatchesForSegment,
-        surroundingSegmentsForSegment:
-          configuredSettings.includeNearbyContext !== false
-            ? (segment) =>
-                context.surroundingSegmentsForSegment(segment, {
-                  settings: configuredSettings,
-                  segments: scopedSegments
-                })
-            : null,
-        selectedSegmentIds: pretranslationOptions.selectedSegmentIds,
-        visibleSegmentIds: pretranslationOptions.visibleSegmentIds,
-        signal: abortController.signal,
-        onProgress(nextProgress) {
-          setProgress(nextProgress);
-          presentation.renderAiProgress();
-        }
-      });
-      const updated = summary.updatedSegmentIds
-        .map((id) => editorSessionStore.getSegments().find((segment) => segment.id === id))
-        .filter(Boolean);
+      const summary = await operation.wait(
+        domain.pretranslateSegments({
+          segments: scopedSegments,
+          provider,
+          project,
+          settings: configuredSettings,
+          config,
+          mode: configuredSettings.mode,
+          sourceLanguage: configuredSettings.sourceLanguage,
+          sourceCode: configuredSettings.sourceCode,
+          targetLanguage: configuredSettings.targetLanguage,
+          targetCode: configuredSettings.targetCode,
+          glossaryTermsForSegment: (segment) => {
+            operation.assertCurrent();
+            return operation.wait(context.glossaryTermsForSegment(segment));
+          },
+          tmMatchesForSegment: (segment) => {
+            operation.assertCurrent();
+            return operation.wait(context.tmMatchesForSegment(segment));
+          },
+          surroundingSegmentsForSegment:
+            configuredSettings.includeNearbyContext !== false
+              ? (segment) => {
+                  operation.assertCurrent();
+                  return context.surroundingSegmentsForSegment(segment, {
+                    settings: configuredSettings,
+                    segments: scopedSegments
+                  });
+                }
+              : null,
+          selectedSegmentIds: pretranslationOptions.selectedSegmentIds,
+          visibleSegmentIds: pretranslationOptions.visibleSegmentIds,
+          signal: abortController.signal,
+          onProgress(nextProgress) {
+            if (!operation.isCurrent()) return;
+            setProgress(nextProgress);
+            presentation.renderAiProgress();
+          }
+        })
+      );
+      const byId = new Map(scopedSegments.map((segment) => [segment.id, segment]));
+      const updated = summary.updatedSegmentIds.map((id) => byId.get(id)).filter(Boolean);
 
       if (summary.canceled) {
-        beforePatches.forEach((patch, segmentId) => {
-          const segment = editorSessionStore.getSegments().find((item) => item.id === segmentId);
-          if (segment) mutation.applyPatch(segment, patch);
-        });
         presentation.invalidateFilters();
         presentation.renderAll();
         status.set("Local AI pre-translation canceled; no target changes were applied", "saved");
@@ -231,7 +237,6 @@ export function createAiPretranslationController(options) {
       }
 
       updated.forEach((segment) => {
-        mutation.clearPending(segment);
         mutation.recordHistory(segment);
         mutation.touch(segment);
       });
@@ -261,8 +266,14 @@ export function createAiPretranslationController(options) {
         restorePatches: (patches, restoreContext) =>
           restoration.restorePatches(patches, { ...restoreContext, activeSegmentId }),
         applyFirst: async () => {
-          beforeSave(updated);
-          await persistence.save(updated);
+          beforeSave(
+            updated,
+            updated.map((segment) => originalsById.get(segment.id))
+          );
+          await operation.commit((options) =>
+            persistence.save(updated, { ...options, assertCurrent: proposalGuard.assertCurrent })
+          );
+          if (operation.isCurrent()) proposalGuard.publish(updated).forEach(mutation.clearPending);
           return {
             patches: updated.map((segment) => mutation.capturePatch(segment)),
             activeSegmentId,
@@ -271,27 +282,38 @@ export function createAiPretranslationController(options) {
         }
       });
       const commandExecution = await commands.bus.execute(command);
+      if (!operation.isCurrent()) return { ...commandExecution, summary };
       commands.changed();
       try {
-        await activity.log({
-          provider: provider.name || configuredSettings.providerId,
-          model: configuredSettings.model,
-          updatedCount: updated.length,
-          failedCount: summary.failed,
-          skippedCount: summary.skipped,
-          canceled: summary.canceled
-        });
+        await operation.wait(
+          activity.log(
+            {
+              provider: provider.name || configuredSettings.providerId,
+              model: configuredSettings.model,
+              updatedCount: updated.length,
+              failedCount: summary.failed,
+              skippedCount: summary.skipped,
+              canceled: summary.canceled
+            },
+            operation
+          )
+        );
       } catch (activityError) {
+        if (!operation.isCurrent()) return { ...commandExecution, summary };
         logger.warn?.("Local AI pretranslation activity log failed.", activityError);
       }
       try {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
+        operation.assertCurrent();
+        // Publish only the changed records; human edits elsewhere remain live.
+        mutation.prepareHistories(editorSessionStore.getSegments());
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await operation.wait(presentation.refreshSidebar());
       } catch (refreshError) {
+        if (!operation.isCurrent()) return { ...commandExecution, summary };
         logger.warn?.("Local AI pretranslation refresh failed.", refreshError);
         presentation.renderAll();
       }
+      if (!operation.isCurrent()) return { ...commandExecution, summary };
       workspace.markDirty();
       const failureText = summary.failed ? `; ${summary.failed} failed` : "";
       const skippedText = summary.skipped ? `; ${summary.skipped} skipped` : "";
@@ -301,7 +323,7 @@ export function createAiPretranslationController(options) {
       );
       return { ...commandExecution, summary };
     } catch (error) {
-      restoreSnapshots(beforeSnapshots);
+      if (!operation.isCurrent() || error.name === "AbortError") return null;
       presentation.invalidateFilters();
       presentation.renderSegments();
       presentation.renderProjectProgress();
@@ -311,19 +333,37 @@ export function createAiPretranslationController(options) {
     } finally {
       running = false;
       abortController = null;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (operation.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
-    setProgress({ ...(progress || {}), canceled: true });
+    if (!activeOperation?.isCurrent()) return false;
+    activeOperation.cancel();
+    abortController?.abort();
+    running = false;
+    abortController = null;
+    progress = { ...(progress || {}), canceled: true };
+    syncLifecycle();
     presentation.renderAiProgress();
-    status.set("Canceling local AI batch...", "dirty");
+    presentation.renderCommandCentre();
+    status.set("Local AI pre-translation canceled; no unsaved target changes were applied", "saved");
     return true;
   }
 
+  function pretranslate() {
+    if (activeOperation) return undefined;
+    return runProjectOperation(editorSessionStore, async (operation) => {
+      activeOperation = operation;
+      try {
+        return await pretranslateCurrent(operation);
+      } finally {
+        activeOperation = null;
+      }
+    });
+  }
   return Object.freeze({ cancel, pretranslate });
 }

@@ -22,6 +22,8 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
     targetLang: "tr",
     aiSettings: { styleGuide: "Use concise formal Turkish." }
   };
+  let currentProject = project;
+  const registry = overrides.createRegistry?.(() => currentProject);
   let segments = [
     {
       id: "s1",
@@ -105,7 +107,8 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
 
   const controller = createAiDraftEditingController({
     editorSessionStore: {
-      getProject: () => (overrides.noProject ? null : project),
+      getProject: () => (overrides.noProject ? null : currentProject),
+      beginOperation: registry?.begin,
       getSegments: () => segments,
       replaceSegments(next) {
         calls.push(["replaceSegments", next.map((segment) => segment.id)]);
@@ -123,7 +126,7 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
     settings: {
       persist() {
         calls.push(["persist"]);
-        return Promise.resolve(settings);
+        return overrides.persistImplementation?.(settings) || Promise.resolve(settings);
       },
       runtimeConfig(value) {
         calls.push(["runtimeConfig", value.providerId]);
@@ -190,8 +193,9 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
         calls.push(["flush", projectId]);
         return overrides.flushError ? Promise.reject(overrides.flushError) : Promise.resolve();
       },
-      saveMany(updated) {
+      saveMany(updated, options) {
         calls.push(["saveMany", updated.map((segment) => segment.id)]);
+        if (overrides.saveImplementation) return overrides.saveImplementation(updated, options);
         return overrides.saveError ? Promise.reject(overrides.saveError) : Promise.resolve();
       },
       load(projectId) {
@@ -223,7 +227,7 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
       renderAll: () => calls.push(["renderAll"]),
       refreshSidebar: () => {
         calls.push(["refreshSidebar"]);
-        return Promise.resolve();
+        return overrides.sidebarError ? Promise.reject(overrides.sidebarError) : Promise.resolve();
       }
     },
     activity: {
@@ -246,7 +250,16 @@ function createHarness(createAiDraftEditingController, overrides = {}) {
     warnings,
     requests,
     getSegments: () => segments,
-    getActive: () => active
+    getActive: () => active,
+    navigate(next = { id: "p2" }, rows = [{ id: "other", source: "Other", target: "Other", revision: 1 }]) {
+      const navigation = registry?.beginNavigation();
+      currentProject = next;
+      segments = rows;
+      active = rows[0];
+      running = false;
+      promptBusy = false;
+      navigation?.complete();
+    }
   };
 }
 
@@ -285,6 +298,73 @@ test("active AI draft editing preserves shared busy, source, target, provider, a
     "termbase hints",
     "configured provider URL"
   ]);
+});
+
+test("AI draft operations ignore settings and provider results after A to B to A navigation", async () => {
+  const { createAiDraftEditingController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  for (const phase of ["settings", "provider"])
+    for (const method of ["polishActive", "adaptBatch"]) {
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const harness = createHarness(createAiDraftEditingController, {
+        createRegistry: createProjectOperationRegistry,
+        ...(phase === "settings"
+          ? { persistImplementation: (settings) => gate.then(() => settings) }
+          : {
+              polishImplementation: () => gate.then(() => ({ suggestedTarget: "Old suggestion", warnings: [] })),
+              adaptImplementation: () => gate.then(() => ({ suggestedTarget: "Old suggestion", warnings: [] }))
+            })
+      });
+      const pending = harness.controller[method]();
+      await waitForTurn();
+      harness.navigate();
+      harness.navigate({ id: "p1" });
+      const calls = harness.calls.length,
+        statuses = harness.statuses.length,
+        lifecycle = harness.lifecycleStates.length;
+      release();
+      assert.equal(await pending, false);
+      assert.deepEqual(
+        harness.getSegments().map((row) => row.id),
+        ["other"]
+      );
+      assert.equal(harness.calls.length, calls, `${phase}/${method}: stale effects`);
+      assert.equal(harness.statuses.length, statuses);
+      assert.equal(harness.lifecycleStates.length, lifecycle);
+    }
+});
+
+test("AI draft batches stage detached proposals and abort queued persistence on navigation", async () => {
+  const { createAiDraftEditingController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  let release,
+    written = false,
+    writeOptions;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const harness = createHarness(createAiDraftEditingController, {
+    createRegistry: createProjectOperationRegistry,
+    async saveImplementation(_rows, options) {
+      writeOptions = options;
+      await gate;
+      options.signal?.throwIfAborted();
+      options.assertCurrent?.();
+      written = true;
+    }
+  });
+  const before = structuredClone(harness.getSegments());
+  const pending = harness.controller.polishBatch();
+  await waitForTurn();
+  assert.deepEqual(harness.getSegments(), before, "Live suggestions changed before durable save");
+  assert.ok(writeOptions.signal);
+  harness.navigate();
+  release();
+  assert.equal(await pending, false);
+  assert.equal(written, false);
 });
 
 test("active AI polish routes TM, termbase, style, and protected tokens into a non-overwriting suggestion", async () => {
@@ -405,7 +485,7 @@ test("batch AI adaptation preserves adaptation mode in provider and activity bou
   assert.match(harness.getSegments()[0].aiSuggestions[0].explanation[0], /simplify/);
 });
 
-test("mid-batch AI draft editing cancellation preserves completed suggestions and saves partial output", async () => {
+test("mid-batch AI draft editing cancellation discards unsaved suggestions and releases lifecycle", async () => {
   const { createAiDraftEditingController } = await loadFactory();
   let requestCount = 0;
   let secondStarted = false;
@@ -430,14 +510,19 @@ test("mid-batch AI draft editing cancellation preserves completed suggestions an
   assert.equal(harness.controller.cancel(), true);
   const result = await pending;
 
-  assert.equal(result.canceled, true);
-  assert.equal(result.completed, 1);
-  assert.equal(result.suggested, 1);
-  assert.deepEqual(harness.calls.find(([name]) => name === "saveMany")[1], ["s1"]);
+  assert.equal(result, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "saveMany"),
+    false
+  );
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
   assert.equal(harness.lifecycleStates.at(-1).hasAbortController, false);
+  assert.equal(harness.lifecycleStates.at(-1).running, false);
+  assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
+  assert.equal(harness.controller.cancel(), false);
 });
 
-test("primary batch AI draft editing persistence failure restores every candidate and cleans lifecycle", async () => {
+test("primary batch AI draft editing persistence failure leaves candidates untouched and cleans lifecycle", async () => {
   const { createAiDraftEditingController } = await loadFactory();
   const harness = createHarness(createAiDraftEditingController, {
     saveError: new Error("batch write failed"),
@@ -455,10 +540,32 @@ test("primary batch AI draft editing persistence failure restores every candidat
   assert.deepEqual(harness.getSegments(), before);
   assert.deepEqual(
     harness.calls.filter(([name]) => name === "restore").map(([, id]) => id),
-    ["s1", "unchanged", "failed"]
+    []
   );
   assert.equal(harness.lifecycleStates.at(-1).running, false);
   assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
+});
+
+test("AI draft batches preserve intervening human edits and do not roll back committed suggestions", async () => {
+  const { createAiDraftEditingController } = await loadFactory();
+  let edited;
+  edited = createHarness(createAiDraftEditingController, {
+    saveImplementation(_rows, options) {
+      edited.getSegments()[0].target = "Human change";
+      options.assertCurrent();
+      return Promise.resolve();
+    }
+  });
+  assert.equal(await edited.controller.polishBatch(), false);
+  assert.equal(edited.getSegments()[0].target, "Human change");
+  assert.deepEqual(edited.getSegments()[0].aiSuggestions, []);
+  const committed = createHarness(createAiDraftEditingController, { sidebarError: new Error("Sidebar unavailable") });
+  assert.equal(await committed.controller.polishBatch(), false);
+  assert.equal(committed.getSegments()[0].aiSuggestions.length, 1);
+  assert.equal(
+    committed.calls.some(([name]) => name === "restore"),
+    false
+  );
 });
 
 test("secondary batch AI draft editing activity failure keeps durable suggestions and reports dirty", async () => {

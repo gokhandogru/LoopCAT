@@ -1,3 +1,4 @@
+import { runProjectOperation } from "../editor/project-operation.js";
 import { validateAiProjectBriefControllerOptions } from "./ai-project-brief-controller-contract.js";
 
 /**
@@ -9,16 +10,16 @@ import { validateAiProjectBriefControllerOptions } from "./ai-project-brief-cont
  *
  * @param {{
  *   editorSessionStore: { getProject: () => any, getProjects: () => any[], replaceProject: (project: any) => void, replaceProjects: (projects: any[]) => void },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void, normalizeProjectAiSettings: (settings: any) => any },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void, normalizeProjectAiSettings: (settings: any) => any },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   context: { getSampleSegments: () => any[], getDocuments: () => any[], getTerms: (project: any) => Promise<any[]> },
  *   domain: { generateProjectBrief: (options: object) => Promise<any> },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { promptBusy: boolean }) => void },
- *   persistence: { updateProject: (project: any) => Promise<any> },
+ *   persistence: { updateProject: (project: any, options?: any) => Promise<any> },
  *   administration: { setStyleGuide: (value: string) => void },
  *   presentation: { renderCommandCentre: () => void, renderOutput: (text: string, options?: object) => void },
- *   activity: { log: (details: object) => Promise<unknown> | unknown },
+ *   activity: { log: (details: object, operation?: any) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   logger?: { warn?: (...args: any[]) => void }
@@ -54,13 +55,20 @@ export function createAiProjectBriefController(options) {
     );
   }
 
-  async function generate() {
+  async function generateCurrent(operation) {
     let project = editorSessionStore.getProject();
     if (!project || lifecycle.isRunning() || promptBusy || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await operation.wait(settingsBoundary.persist(operation));
     const savedSettingsProject = editorSessionStore.getProject();
     if (savedSettingsProject?.id !== project.id) return false;
     project = savedSettingsProject;
+    const projectSnapshot = JSON.stringify(project);
+    const assertProjectUnchanged = () => {
+      operation.assertCurrent();
+      if (JSON.stringify(editorSessionStore.getProject()) !== projectSnapshot) {
+        throw new Error("Project settings changed while the AI brief was running. Retry with the current settings.");
+      }
+    };
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -77,23 +85,24 @@ export function createAiProjectBriefController(options) {
     const sampleSegments = context.getSampleSegments();
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: sampleSegments.length > 0,
-        contextLabels: [
-          "project metadata",
-          "document names",
-          "sample segments",
-          "termbase hints",
-          "configured provider URL"
-        ]
-      }))
+      !(await operation.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: sampleSegments.length > 0,
+          contextLabels: [
+            "project metadata",
+            "document names",
+            "sample segments",
+            "termbase hints",
+            "configured provider URL"
+          ]
+        })
+      ))
     ) {
       status.set("AI project brief canceled", "dirty");
       return false;
     }
 
-    const projectSnapshot = structuredClone(project);
     let committed = false;
     promptBusy = true;
     syncLifecycle();
@@ -101,20 +110,23 @@ export function createAiProjectBriefController(options) {
     status.set("Generating AI project brief...");
     try {
       const documents = context.getDocuments();
-      const terms = await context.getTerms(project);
-      const result = await domain.generateProjectBrief({
-        provider,
-        project,
-        settings,
-        config,
-        sourceLanguage: settings.sourceLanguage,
-        sourceCode: settings.sourceCode,
-        targetLanguage: settings.targetLanguage,
-        targetCode: settings.targetCode,
-        documents,
-        sampleSegments,
-        terms: terms.slice(0, 12)
-      });
+      const terms = await operation.wait(context.getTerms(project));
+      const result = await operation.wait(
+        domain.generateProjectBrief({
+          signal: operation.signal,
+          provider,
+          project,
+          settings,
+          config,
+          sourceLanguage: settings.sourceLanguage,
+          sourceCode: settings.sourceCode,
+          targetLanguage: settings.targetLanguage,
+          targetCode: settings.targetCode,
+          documents,
+          sampleSegments,
+          terms: terms.slice(0, 12)
+        })
+      );
       const existingStyle = String(project.aiSettings?.styleGuide || "").trim();
       const generatedBlock = `AI project brief:\n${result.brief.trim()}`;
       const nextStyleGuide = existingStyle ? `${existingStyle}\n\n${generatedBlock}` : generatedBlock;
@@ -122,24 +134,38 @@ export function createAiProjectBriefController(options) {
         ...project.aiSettings,
         styleGuide: nextStyleGuide
       });
-      const savedProject = await persistence.updateProject({ ...project, aiSettings });
+      const savedProject = await operation.commit((options) => {
+        assertProjectUnchanged();
+        return persistence.updateProject(
+          { ...project, aiSettings },
+          { ...options, assertCurrent: assertProjectUnchanged }
+        );
+      });
       committed = true;
+      if (!operation.isCurrent()) return true;
       editorSessionStore.replaceProject(savedProject);
       replaceProjectInList(savedProject);
       workspace.markDirty();
       let activityLogged = true;
       try {
-        await activity.log({
-          provider: result.provider || provider.name || settings.providerId,
-          model: result.model || settings.model,
-          sampleCount: sampleSegments.length,
-          termCount: Math.min(terms.length, 12)
-        });
+        await operation.wait(
+          activity.log(
+            {
+              provider: result.provider || provider.name || settings.providerId,
+              model: result.model || settings.model,
+              sampleCount: sampleSegments.length,
+              termCount: Math.min(terms.length, 12)
+            },
+            operation
+          )
+        );
       } catch (activityError) {
+        if (!operation.isCurrent()) return true;
         activityLogged = false;
         logger.warn?.("AI project brief activity log failed.", activityError);
         workspace.markDirty();
       }
+      if (!operation.isCurrent()) return true;
       administration.setStyleGuide(savedProject.aiSettings.styleGuide || "");
       presentation.renderOutput(result.brief);
       status.set(
@@ -148,25 +174,44 @@ export function createAiProjectBriefController(options) {
       );
       return true;
     } catch (error) {
+      if (!operation.isCurrent() || error.name === "AbortError") return committed;
       if (committed) {
         status.set(`Project brief saved; display refresh failed: ${error.message}`, "dirty");
         return true;
       }
-      editorSessionStore.replaceProject(projectSnapshot);
-      replaceProjectInList(projectSnapshot);
-      administration.setStyleGuide(
-        settingsBoundary.normalizeProjectAiSettings(projectSnapshot.aiSettings).styleGuide || ""
-      );
       const message = error.message || "AI project brief failed.";
       presentation.renderOutput(message, { muted: false });
       status.set(message, "dirty");
       return false;
     } finally {
       promptBusy = false;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (operation.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
-  return Object.freeze({ generate });
+  let activeOperation = null;
+  function generate() {
+    if (activeOperation) return false;
+    return runProjectOperation(editorSessionStore, async (operation) => {
+      activeOperation = operation;
+      try {
+        return await generateCurrent(operation);
+      } finally {
+        activeOperation = null;
+      }
+    });
+  }
+  function cancel() {
+    if (!activeOperation?.isCurrent()) return false;
+    activeOperation.cancel();
+    promptBusy = false;
+    syncLifecycle();
+    presentation.renderCommandCentre();
+    status.set("AI project brief canceled", "saved");
+    return true;
+  }
+  return Object.freeze({ generate, cancel });
 }

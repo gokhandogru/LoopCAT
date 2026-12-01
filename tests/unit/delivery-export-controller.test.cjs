@@ -166,8 +166,8 @@ function createHarness(createDeliveryExportController, overrides = {}) {
         calls.push(["buildBilingualDocx", value, valueSegments, options]);
         return "bilingual-docx-bytes";
       },
-      buildTargetXliff(value, valueSegments, structure) {
-        calls.push(["buildTargetXliff", value, valueSegments, structure]);
+      buildTargetXliff(value, valueSegments, structure, options) {
+        calls.push(["buildTargetXliff", value, valueSegments, structure, options]);
         return "target-xliff";
       },
       buildLocalizationFile(type, valueSegments, structure) {
@@ -400,7 +400,8 @@ test("DeliveryExportController preserves Other formats normalization, structures
   assert.deepEqual(firstCall(xliffDocument.calls, "buildTargetXliff").slice(1), [
     xliffDocument.project,
     [xliffDocument.segments[3]],
-    { id: "xliff-structure" }
+    { id: "xliff-structure" },
+    { output: "bytes" }
   ]);
   assert.equal(names(xliffDocument.calls).includes("buildLocalizationFile"), false);
   assert.deepEqual(firstCall(xliffDocument.calls, "download").slice(1), [

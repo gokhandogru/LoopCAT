@@ -1,3 +1,5 @@
+import { runProjectOperation } from "../editor/project-operation.js";
+
 /**
  * Owns single-prompt test eligibility, runtime/provider validation, external
  * consent, provider routing, prompt-busy lifecycle, output normalization,
@@ -5,8 +7,8 @@
  * settings policy, project context, and UI state remain injected.
  *
  * @param {{
- *   project: { get: () => any },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   project: { get: () => any, beginOperation?: () => any },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   prompt: { getMode: () => string, getSampleText: () => string, createRequest: (settings: any, mode: string) => any, getModeLabel: (mode: string) => string, getContextLabels: (mode: string) => string[], hasProjectBriefSamples: () => boolean },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
@@ -65,12 +67,13 @@ export function createAiPromptTestController(options) {
   }
 
   let promptBusy = false;
+  let activeOperation = null;
 
   function syncLifecycle() {
     lifecycle.sync({ promptBusy });
   }
 
-  async function testPrompt() {
+  async function testForOperation(operation) {
     if (!project.get() || lifecycle.isRunning() || promptBusy || lifecycle.isPromptBusy()) return undefined;
     const mode = prompt.getMode();
     const source = prompt.getSampleText();
@@ -78,7 +81,8 @@ export function createAiPromptTestController(options) {
       status.set("Enter sample source text or select a segment first.", "dirty");
       return undefined;
     }
-    const settings = await settingsBoundary.persist();
+    const originProject = project.get();
+    const settings = await operation.wait(settingsBoundary.persist(operation));
     const promptRequest = prompt.createRequest(settings, mode);
     let config = null;
     try {
@@ -89,11 +93,13 @@ export function createAiPromptTestController(options) {
       return undefined;
     }
     if (providers.sharesExternally(settings)) {
-      const ok = await consent.externalShare({
-        provider: providers.get(settings)?.name || settings.providerId,
-        includesSourceText: mode !== "project-brief" || prompt.hasProjectBriefSamples(),
-        contextLabels: prompt.getContextLabels(mode)
-      });
+      const ok = await operation.wait(
+        consent.externalShare({
+          provider: providers.get(settings)?.name || settings.providerId,
+          includesSourceText: mode !== "project-brief" || prompt.hasProjectBriefSamples(),
+          contextLabels: prompt.getContextLabels(mode)
+        })
+      );
       if (!ok) {
         status.set("AI prompt test canceled", "dirty");
         return undefined;
@@ -114,41 +120,76 @@ export function createAiPromptTestController(options) {
     presentation.renderCommandCentre();
     status.set(`Sending ${promptRequest.label} prompt...`);
     try {
-      const result =
+      const result = await operation.wait(
         mode === "pretranslate"
-          ? await provider.translateSegment(config, {
-              project: project.get(),
-              text: promptRequest.sourceText,
-              sourceLanguage: settings.sourceLanguage,
-              sourceCode: settings.sourceCode,
-              targetLanguage: settings.targetLanguage,
-              targetCode: settings.targetCode,
-              segment: promptRequest.segment,
-              glossaryTerms: promptRequest.glossaryTerms,
-              prompt: promptRequest.prompt
-            })
-          : await provider.completePrompt(config, {
-              project: project.get(),
-              prompt: promptRequest.prompt,
-              system: promptRequest.system,
-              model: settings.model
-            });
+          ? provider.translateSegment(
+              { ...config, signal: operation.signal },
+              {
+                project: originProject,
+                text: promptRequest.sourceText,
+                sourceLanguage: settings.sourceLanguage,
+                sourceCode: settings.sourceCode,
+                targetLanguage: settings.targetLanguage,
+                targetCode: settings.targetCode,
+                segment: promptRequest.segment,
+                glossaryTerms: promptRequest.glossaryTerms,
+                prompt: promptRequest.prompt,
+                signal: operation.signal
+              }
+            )
+          : provider.completePrompt(
+              { ...config, signal: operation.signal },
+              {
+                project: originProject,
+                prompt: promptRequest.prompt,
+                system: promptRequest.system,
+                model: settings.model,
+                signal: operation.signal
+              }
+            )
+      );
       const normalizedOutput = result.rawOutput || result.translatedText || result.text || "";
       output.set(normalizedOutput);
       presentation.renderOutput(normalizedOutput);
       status.set(`${promptRequest.label} prompt returned output`, "saved");
       return true;
     } catch (error) {
+      if (!operation.isCurrent()) return false;
       const message = error.message || "Local AI prompt test failed.";
       presentation.renderOutput(message, { muted: false });
       status.set(message, "dirty");
       return false;
     } finally {
       promptBusy = false;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (operation.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
-  return Object.freeze({ testPrompt });
+  function testPrompt() {
+    if (activeOperation) return Promise.resolve(undefined);
+    return runProjectOperation(
+      { getProject: project.get, beginOperation: project.beginOperation },
+      async (operation) => {
+        activeOperation = operation;
+        try {
+          return await testForOperation(operation);
+        } finally {
+          if (activeOperation === operation) activeOperation = null;
+        }
+      }
+    );
+  }
+
+  function cancel() {
+    if (!activeOperation || !activeOperation.isCurrent()) return false;
+    activeOperation.cancel();
+    promptBusy = false;
+    syncLifecycle();
+    return true;
+  }
+
+  return Object.freeze({ cancel, testPrompt });
 }

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "HTML production export preserves original attributes and nested markup"
+  },
+  {
+    "name": "HTML rejects injected or altered protected markup and keeps UI sanitization strict"
+  },
+  {
+    "name": "Native XLIFF downloads preserve encoding, BOM, Unicode and states",
+    "detail": {
+      "cases": 48
+    }
+  },
+  {
+    "name": "Native XLIFF Unicode fallback updates legacy declaration"
+  },
+  {
+    "name": "Native XLIFF identity distinguishes repeated unit and marker IDs across files"
+  },
+  {
+    "name": "Native XLIFF lookup work grows linearly",
+    "detail": [
+      {
+        "count": 2000,
+        "reads": 12000,
+        "medianMilliseconds": 85,
+        "samples": [85, 72, 104],
+        "medianEventLoopMilliseconds": 85,
+        "eventLoopSamples": [85, 72, 105]
+      },
+      {
+        "count": 8000,
+        "reads": 48000,
+        "medianMilliseconds": 234,
+        "samples": [318, 234, 212],
+        "medianEventLoopMilliseconds": 234,
+        "eventLoopSamples": [318, 234, 214]
+      },
+      {
+        "count": 16000,
+        "reads": 96000,
+        "medianMilliseconds": 531,
+        "samples": [573, 531, 430],
+        "medianEventLoopMilliseconds": 531,
+        "eventLoopSamples": [574, 531, 435]
+      }
+    ]
+  },
+  {
+    "name": "HTML import/export never requests original or translated external resources"
+  }
+]

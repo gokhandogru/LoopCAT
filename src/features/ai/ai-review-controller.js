@@ -1,4 +1,6 @@
 import { validateAiReviewControllerOptions } from "./ai-command-controller-contracts.js";
+import { runProjectOperation } from "../editor/project-operation.js";
+import { createSegmentOperationProposals } from "../editor/segment-operation-proposals.js";
 
 const RISK_LEVELS = new Set(["none", "low", "medium", "high", "critical"]);
 const RISK_SCORES = { none: 0, low: 25, medium: 50, high: 75, critical: 100 };
@@ -12,19 +14,19 @@ const RISK_ORDER = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
  * primitives stay injected.
  *
  * @param {{
- *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
+ *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void, beginOperation?: () => any },
  *   selection: { getActiveSegment: () => any, getActiveIndex: () => number },
  *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   context: { findTerms: (options: object) => Promise<any[]>, getTermBaseNames: () => string[] },
  *   domain: { reviewSegment: (options: object) => Promise<any>, parseRisk: (text: string) => any },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { running: boolean, promptBusy: boolean, abortController: AbortController | null, progress?: any }) => void, createAbortController?: () => AbortController },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, saveOne: (segment: any) => Promise<unknown>, saveMany: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, saveOne: (segment: any, options?: any) => Promise<unknown>, saveMany: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { touch: (segment: any) => unknown, clearPending: (segment: any) => void, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   presentation: { renderCommandCentre: () => void, renderAiProgress: () => void, renderOutput: (text: string, options?: object) => void, renderReview: () => void, updateRow: (index: number) => void, renderAll: () => void, refreshSidebar: () => Promise<unknown>, renderSegments: () => void, renderProjectProgress: () => void, renderHistory: () => void },
- *   activity: { logActive: (details: object) => Promise<unknown> | unknown, logBatch: (details: object) => Promise<unknown> | unknown },
+ *   activity: { logActive: (details: object, operation?: any) => Promise<unknown> | unknown, logBatch: (details: object, operation?: any) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   labels: { risk: (level: string) => string },
@@ -170,11 +172,6 @@ export function createAiReviewController(options) {
     return body;
   }
 
-  function restoreSnapshot(segment, snapshot) {
-    mutation.restore(segment, snapshot);
-    mutation.prepareHistory(segment);
-  }
-
   function glossaryOptions(segment, project) {
     return {
       source: segment.source,
@@ -200,10 +197,12 @@ export function createAiReviewController(options) {
     };
   }
 
-  async function reviewActive() {
+  async function reviewActiveOperation(job) {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const segment = selection.getActiveSegment();
+    const selected = selection.getActiveSegment();
+    const drafts = createSegmentOperationProposals(editorSessionStore, selected ? [selected] : []);
+    const segment = drafts.proposals[0];
     if (!segment) {
       status.set("Select a segment before running AI review.", "dirty");
       return false;
@@ -217,7 +216,7 @@ export function createAiReviewController(options) {
       return false;
     }
 
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -233,38 +232,56 @@ export function createAiReviewController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: ["target text", "configured provider URL", "project glossary hints"]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: ["target text", "configured provider URL", "project glossary hints"]
+        })
+      ))
     ) {
       status.set("AI review canceled", "dirty");
       return false;
     }
 
-    const snapshot = structuredClone(segment);
     promptBusy = true;
     syncLifecycle();
     presentation.renderCommandCentre();
     status.set("Sending segment for AI review...");
     try {
-      const glossaryTerms = await context.findTerms(glossaryOptions(segment, project));
-      const result = await domain.reviewSegment(
-        reviewRequest({ provider, project, segment, settings, config, glossaryTerms })
+      const glossaryTerms = await job.wait(context.findTerms(glossaryOptions(segment, project)));
+      const result = await job.wait(
+        domain.reviewSegment(
+          reviewRequest({ provider, project, segment, settings, config, glossaryTerms, signal: job.signal })
+        )
       );
       appendComment(segment, result);
       mutation.touch(segment);
-      mutation.clearPending(segment);
-      await persistence.saveOne(segment);
+      await job.commit((writeOptions) =>
+        persistence.saveOne(segment, {
+          ...writeOptions,
+          assertCurrent: () => {
+            job.assertCurrent();
+            drafts.assertUnchanged();
+          }
+        })
+      );
+      if (!job.isCurrent()) return false;
+      drafts.publish([segment], mutation);
       try {
-        await activity.logActive({
-          segmentId: segment.id,
-          provider: result.provider || provider.name || settings.providerId,
-          model: result.model || settings.model,
-          reviewRisk: riskFromResult(result).level
-        });
+        await job.wait(
+          activity.logActive(
+            {
+              segmentId: segment.id,
+              provider: result.provider || provider.name || settings.providerId,
+              model: result.model || settings.model,
+              reviewRisk: riskFromResult(result).level
+            },
+            job
+          )
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         logger.warn?.("AI review activity log failed.", activityError);
         workspace.markDirty();
       }
@@ -275,7 +292,7 @@ export function createAiReviewController(options) {
       status.set("AI review added to the active segment", "saved");
       return true;
     } catch (error) {
-      restoreSnapshot(segment, snapshot);
+      if (!job.isCurrent()) return false;
       presentation.renderReview();
       presentation.updateRow(selection.getActiveIndex());
       const message = error.message || "AI review failed.";
@@ -284,8 +301,10 @@ export function createAiReviewController(options) {
       return false;
     } finally {
       promptBusy = false;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (job.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
@@ -319,10 +338,10 @@ export function createAiReviewController(options) {
     return { candidates, skipped, mode: settings.mode || "untranslated" };
   }
 
-  async function reviewBatch() {
+  async function reviewBatchOperation(job) {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -338,18 +357,21 @@ export function createAiReviewController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: ["target text", "configured provider URL", "batch review text", "project glossary hints"]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: ["target text", "configured provider URL", "batch review text", "project glossary hints"]
+        })
+      ))
     ) {
       status.set("Batch AI QA canceled", "dirty");
       return false;
     }
     try {
-      await persistence.flush(project.id);
+      await job.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Save pending changes before batch AI QA failed", "dirty");
       return false;
     }
@@ -383,7 +405,7 @@ export function createAiReviewController(options) {
       };
     }
 
-    const snapshots = new Map(candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)]));
+    const drafts = createSegmentOperationProposals(editorSessionStore, candidateSelection.candidates);
     const summary = {
       total: candidateSelection.candidates.length,
       completed: 0,
@@ -408,23 +430,26 @@ export function createAiReviewController(options) {
       `Running batch AI QA on ${candidateSelection.candidates.length} segment${candidateSelection.candidates.length === 1 ? "" : "s"}...`
     );
     try {
-      for (const segment of candidateSelection.candidates) {
+      for (const segment of drafts.proposals) {
+        job.assertCurrent();
         if (abortController.signal.aborted) {
           summary.canceled = true;
           break;
         }
         try {
-          const glossaryTerms = await context.findTerms(glossaryOptions(segment, project));
-          const result = await domain.reviewSegment(
-            reviewRequest({
-              provider,
-              project,
-              segment,
-              settings,
-              config,
-              glossaryTerms,
-              signal: abortController.signal
-            })
+          const glossaryTerms = await job.wait(context.findTerms(glossaryOptions(segment, project)));
+          const result = await job.wait(
+            domain.reviewSegment(
+              reviewRequest({
+                provider,
+                project,
+                segment,
+                settings,
+                config,
+                glossaryTerms,
+                signal: AbortSignal.any([job.signal, abortController.signal])
+              })
+            )
           );
           if (returnedNoIssues(result)) {
             summary.noIssue += 1;
@@ -432,7 +457,6 @@ export function createAiReviewController(options) {
             const reviewRisk = riskFromResult(result);
             appendComment(segment, { ...result, reviewRisk });
             mutation.touch(segment);
-            mutation.clearPending(segment);
             updated.push(segment);
             summary.commented += 1;
             if (reviewRisk.level !== "none" && summary.riskCounts[reviewRisk.level] !== undefined) {
@@ -443,6 +467,7 @@ export function createAiReviewController(options) {
           }
           summary.completed += 1;
         } catch (error) {
+          if (!job.isCurrent()) throw error;
           if (abortController.signal.aborted || String(error?.message || "").includes("canceled")) {
             summary.canceled = true;
             break;
@@ -453,32 +478,51 @@ export function createAiReviewController(options) {
             message: redact(error?.message || "AI QA failed for this segment.")
           });
         } finally {
-          setProgress({ ...summary });
-          presentation.renderAiProgress();
+          if (job.isCurrent()) {
+            setProgress({ ...summary });
+            presentation.renderAiProgress();
+          }
         }
       }
-      if (updated.length) await persistence.saveMany(updated);
+      if (updated.length) {
+        await job.commit((writeOptions) =>
+          persistence.saveMany(updated, {
+            ...writeOptions,
+            assertCurrent: () => {
+              job.assertCurrent();
+              drafts.assertUnchanged(updated);
+            }
+          })
+        );
+        if (!job.isCurrent()) return false;
+        drafts.publish(mutation.prepareHistories(updated), mutation);
+      }
       try {
-        await activity.logBatch({
-          provider: provider.name || settings.providerId,
-          model: settings.model,
-          reviewedCount: summary.completed,
-          commentedCount: summary.commented,
-          noIssueCount: summary.noIssue,
-          failedCount: summary.failed,
-          skippedCount: summary.skipped,
-          riskCounts: summary.riskCounts,
-          highestRisk: summary.highestRisk,
-          canceled: summary.canceled
-        });
+        await job.wait(
+          activity.logBatch(
+            {
+              provider: provider.name || settings.providerId,
+              model: settings.model,
+              reviewedCount: summary.completed,
+              commentedCount: summary.commented,
+              noIssueCount: summary.noIssue,
+              failedCount: summary.failed,
+              skippedCount: summary.skipped,
+              riskCounts: summary.riskCounts,
+              highestRisk: summary.highestRisk,
+              canceled: summary.canceled
+            },
+            job
+          )
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         logger.warn?.("Batch AI QA activity log failed.", activityError);
         if (updated.length) workspace.markDirty();
       }
       if (updated.length) {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await job.wait(presentation.refreshSidebar());
         workspace.markDirty();
       } else {
         presentation.renderAiProgress();
@@ -511,10 +555,7 @@ export function createAiReviewController(options) {
       );
       return summary;
     } catch (error) {
-      snapshots.forEach((snapshot, id) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === id);
-        if (segment) restoreSnapshot(segment, snapshot);
-      });
+      if (!job.isCurrent()) return false;
       presentation.renderSegments();
       presentation.renderProjectProgress();
       presentation.renderHistory();
@@ -527,19 +568,42 @@ export function createAiReviewController(options) {
       running = false;
       promptBusy = false;
       abortController = null;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (job.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
+  let activeOperation = null;
+  function run(action) {
+    if (activeOperation) return false;
+    return runProjectOperation(editorSessionStore, async (job) => {
+      activeOperation = job;
+      try {
+        return await action(job);
+      } finally {
+        activeOperation = null;
+      }
+    });
+  }
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
-    setProgress({ ...(progress || {}), canceled: true });
-    presentation.renderAiProgress();
-    status.set("Canceling local AI batch...", "dirty");
+    if (!activeOperation?.isCurrent()) return false;
+    activeOperation.cancel();
+    abortController?.abort();
+    running = false;
+    promptBusy = false;
+    abortController = null;
+    progress = { ...(progress || {}), canceled: true };
+    syncLifecycle();
+    presentation.renderCommandCentre();
+    status.set("AI operation canceled; no unsaved changes were applied", "saved");
     return true;
   }
 
-  return Object.freeze({ cancel, reviewActive, reviewBatch });
+  return Object.freeze({
+    reviewActive: () => run(reviewActiveOperation),
+    reviewBatch: () => run(reviewBatchOperation),
+    cancel
+  });
 }

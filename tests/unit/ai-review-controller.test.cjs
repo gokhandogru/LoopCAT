@@ -17,6 +17,8 @@ function waitForTurn() {
 
 function createHarness(createAiReviewController, overrides = {}) {
   const project = { id: "p1", sourceLang: "en", targetLang: "tr" };
+  let currentProject = project;
+  const registry = overrides.createRegistry?.(() => currentProject);
   let segments = [
     {
       id: "s1",
@@ -70,7 +72,8 @@ function createHarness(createAiReviewController, overrides = {}) {
 
   const controller = createAiReviewController({
     editorSessionStore: {
-      getProject: () => (overrides.noProject ? null : project),
+      getProject: () => (overrides.noProject ? null : currentProject),
+      beginOperation: registry?.begin,
       getSegments: () => segments,
       replaceSegments(nextSegments) {
         calls.push(["replaceSegments", nextSegments.map((segment) => segment.id)]);
@@ -90,7 +93,7 @@ function createHarness(createAiReviewController, overrides = {}) {
     settings: {
       persist() {
         calls.push(["persist"]);
-        return Promise.resolve(configuredSettings);
+        return overrides.persistImplementation?.(configuredSettings) || Promise.resolve(configuredSettings);
       },
       runtimeConfig(settings) {
         calls.push(["runtimeConfig", settings.providerId]);
@@ -166,12 +169,14 @@ function createHarness(createAiReviewController, overrides = {}) {
         calls.push(["flush", projectId]);
         return overrides.flushError ? Promise.reject(overrides.flushError) : Promise.resolve();
       },
-      saveOne(segment) {
+      saveOne(segment, options) {
         calls.push(["saveOne", segment.id]);
+        if (overrides.saveImplementation) return overrides.saveImplementation([segment], options);
         return overrides.saveOneError ? Promise.reject(overrides.saveOneError) : Promise.resolve();
       },
-      saveMany(updated) {
+      saveMany(updated, options) {
         calls.push(["saveMany", updated.map((segment) => segment.id)]);
+        if (overrides.saveImplementation) return overrides.saveImplementation(updated, options);
         return overrides.saveManyError ? Promise.reject(overrides.saveManyError) : Promise.resolve();
       },
       load(projectId) {
@@ -236,6 +241,15 @@ function createHarness(createAiReviewController, overrides = {}) {
     controller,
     getDomainOptions: () => domainOptions,
     getSegments: () => segments,
+    navigate(next = { id: "p2" }, rows = [{ id: "other", source: "Other", target: "Other", revision: 1 }]) {
+      const navigation = registry?.beginNavigation();
+      currentProject = next;
+      segments = rows;
+      activeSegment = rows[0];
+      running = false;
+      promptBusy = false;
+      navigation?.complete();
+    },
     lifecycleStates,
     statuses,
     warnings
@@ -280,6 +294,71 @@ test("AI review active validation preserves busy, source, target, provider, and 
   assert.deepEqual(consentCancel.statuses.at(-1), ["AI review canceled", "dirty"]);
 });
 
+test("AI review ignores settings and provider results after navigation, including A to B to A", async () => {
+  const { createAiReviewController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  for (const phase of ["settings", "provider"])
+    for (const method of ["reviewActive", "reviewBatch"]) {
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const harness = createHarness(createAiReviewController, {
+        createRegistry: createProjectOperationRegistry,
+        ...(phase === "settings"
+          ? { persistImplementation: (settings) => gate.then(() => settings) }
+          : { reviewImplementation: () => gate.then(() => ({ reviewText: "High | old review" })) })
+      });
+      const pending = harness.controller[method]();
+      await waitForTurn();
+      harness.navigate();
+      harness.navigate({ id: "p1" });
+      const calls = harness.calls.length,
+        statuses = harness.statuses.length,
+        lifecycle = harness.lifecycleStates.length;
+      release();
+      assert.equal(await pending, false);
+      assert.deepEqual(
+        harness.getSegments().map((row) => row.id),
+        ["other"]
+      );
+      assert.equal(harness.calls.length, calls, `${phase}/${method}: stale effects`);
+      assert.equal(harness.statuses.length, statuses);
+      assert.equal(harness.lifecycleStates.length, lifecycle);
+    }
+});
+
+test("AI batch review keeps proposals detached and cancels a queued write before navigation", async () => {
+  const { createAiReviewController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  let release,
+    written = false,
+    writeOptions;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const harness = createHarness(createAiReviewController, {
+    createRegistry: createProjectOperationRegistry,
+    reviewImplementation: () => Promise.resolve({ reviewText: "High | old review" }),
+    async saveImplementation(_rows, options) {
+      writeOptions = options;
+      await gate;
+      options.signal?.throwIfAborted();
+      options.assertCurrent?.();
+      written = true;
+    }
+  });
+  const before = structuredClone(harness.getSegments());
+  const pending = harness.controller.reviewBatch();
+  await waitForTurn();
+  assert.deepEqual(harness.getSegments(), before, "Live comments changed before durable save");
+  assert.ok(writeOptions.signal);
+  harness.navigate();
+  release();
+  assert.equal(await pending, false);
+  assert.equal(written, false);
+});
+
 test("active AI review owns glossary routing, normalized risk comments, persistence, activity, and presentation", async () => {
   const { createAiReviewController } = await loadFactory();
   const harness = createHarness(createAiReviewController);
@@ -300,7 +379,7 @@ test("active AI review owns glossary routing, normalized risk comments, persiste
     targetLang: "tr",
     termBaseNames: ["Main Terms"]
   });
-  assert.equal(harness.getDomainOptions().signal, undefined);
+  assert.ok(harness.getDomainOptions().signal instanceof AbortSignal);
   assert.deepEqual(
     harness.calls
       .filter(([name]) =>
@@ -316,7 +395,7 @@ test("active AI review owns glossary routing, normalized risk comments, persiste
         ].includes(name)
       )
       .map(([name]) => name),
-    ["reviewSegment", "touch", "clearPending", "saveOne", "logActive", "renderReview", "updateRow", "markDirty"]
+    ["reviewSegment", "touch", "saveOne", "clearPending", "logActive", "renderReview", "updateRow", "markDirty"]
   );
   assert.equal(harness.calls.find(([name]) => name === "renderOutput")[1].includes("Risk: Medium"), true);
   assert.deepEqual(harness.statuses.at(-1), ["AI review added to the active segment", "saved"]);
@@ -328,7 +407,7 @@ test("active AI review owns glossary routing, normalized risk comments, persiste
   });
 });
 
-test("primary active AI review persistence failure restores the exact segment and releases prompt lifecycle", async () => {
+test("primary active AI review persistence failure leaves the live segment untouched and releases prompt lifecycle", async () => {
   const { createAiReviewController } = await loadFactory();
   const error = new Error("Review save failed");
   const harness = createHarness(createAiReviewController, { saveOneError: error });
@@ -340,7 +419,7 @@ test("primary active AI review persistence failure restores the exact segment an
     harness.calls
       .filter(([name]) => ["restore", "prepareHistory", "renderReview", "updateRow"].includes(name))
       .map(([name]) => name),
-    ["restore", "prepareHistory", "renderReview", "updateRow"]
+    ["renderReview", "updateRow"]
   );
   assert.equal(harness.calls.find(([name]) => name === "renderOutput")[1], "Review save failed");
   assert.deepEqual(harness.statuses.at(-1), ["Review save failed", "dirty"]);
@@ -408,7 +487,7 @@ test("batch AI review saves risk-ranked comments, no-issue results, skips protec
         ["logBatch", "load", "replaceSegments", "renderAll", "refreshSidebar", "markDirty"].includes(name)
       )
       .map(([name]) => name),
-    ["logBatch", "load", "replaceSegments", "renderAll", "refreshSidebar", "markDirty"]
+    ["replaceSegments", "logBatch", "renderAll", "refreshSidebar", "markDirty"]
   );
   const output = harness.calls.filter(([name]) => name === "renderOutput").at(-1)[1];
   assert.equal(output.includes("High risk: 1"), true);
@@ -422,7 +501,7 @@ test("batch AI review saves risk-ranked comments, no-issue results, skips protec
   assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
 });
 
-test("mid-batch AI review cancellation preserves completed comments, stops new work, and saves the partial summary", async () => {
+test("mid-batch AI review cancellation discards unsaved comments and releases lifecycle", async () => {
   const { createAiReviewController } = await loadFactory();
   const harness = createHarness(createAiReviewController, {
     reviewImplementation(options) {
@@ -440,19 +519,19 @@ test("mid-batch AI review cancellation preserves completed comments, stops new w
   await waitForTurn();
   assert.equal(harness.controller.cancel(), true);
   const summary = await pending;
-  assert.equal(summary.canceled, true);
-  assert.equal(summary.commented, 1);
-  assert.deepEqual(harness.calls.find(([name]) => name === "saveMany")[1], ["s1"]);
-  assert.equal(harness.getSegments()[0].comments.length, 1);
-  assert.equal(harness.getSegments()[1].comments.length, 0);
+  assert.equal(summary, false);
   assert.equal(
-    harness.lifecycleStates.some((state) => state.progress?.canceled),
-    true
+    harness.calls.some(([name]) => name === "saveMany"),
+    false
   );
+  assert.equal(harness.getSegments()[0].comments.length, 0);
+  assert.equal(harness.lifecycleStates.at(-1).hasAbortController, false);
+  assert.equal(harness.lifecycleStates.at(-1).running, false);
+  assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
   assert.equal(harness.controller.cancel(), false);
 });
 
-test("primary batch AI review persistence failure restores every candidate snapshot and always cleans lifecycle state", async () => {
+test("primary batch AI review persistence failure leaves every candidate untouched and cleans lifecycle state", async () => {
   const { createAiReviewController } = await loadFactory();
   const saveError = new Error("Atomic review save failed");
   const harness = createHarness(createAiReviewController, {
@@ -471,14 +550,7 @@ test("primary batch AI review persistence failure restores every candidate snaps
   assert.deepEqual(harness.getSegments().slice(0, 3), before);
   assert.deepEqual(
     harness.calls.filter(([name]) => ["restore", "prepareHistory"].includes(name)).map(([name, id]) => [name, id]),
-    [
-      ["restore", "s1"],
-      ["prepareHistory", "s1"],
-      ["restore", "no-issues"],
-      ["prepareHistory", "no-issues"],
-      ["restore", "failed"],
-      ["prepareHistory", "failed"]
-    ]
+    []
   );
   assert.deepEqual(
     harness.calls
@@ -489,6 +561,28 @@ test("primary batch AI review persistence failure restores every candidate snaps
   assert.deepEqual(harness.statuses.at(-1), ["Atomic review save failed", "dirty"]);
   assert.equal(harness.lifecycleStates.at(-1).running, false);
   assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
+});
+
+test("AI review preserves human edits at the final write boundary and never rolls back a committed batch", async () => {
+  const { createAiReviewController } = await loadFactory();
+  let edited;
+  edited = createHarness(createAiReviewController, {
+    saveImplementation(_rows, options) {
+      edited.getSegments()[0].target = "Human change";
+      options.assertCurrent();
+      return Promise.resolve();
+    }
+  });
+  assert.equal(await edited.controller.reviewBatch(), false);
+  assert.equal(edited.getSegments()[0].target, "Human change");
+  assert.deepEqual(edited.getSegments()[0].comments, []);
+  const committed = createHarness(createAiReviewController, { sidebarError: new Error("Sidebar unavailable") });
+  assert.equal(await committed.controller.reviewBatch(), false);
+  assert.ok(committed.getSegments()[0].comments.length);
+  assert.equal(
+    committed.calls.some(([name]) => name === "restore"),
+    false
+  );
 });
 
 test("secondary AI review activity failure keeps the saved review durable and visible", async () => {

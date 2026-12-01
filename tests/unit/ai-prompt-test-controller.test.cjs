@@ -198,7 +198,9 @@ test("pre-translation prompt testing routes the exact translation request and no
   const harness = createHarness(createAiPromptTestController);
   assert.equal(await harness.controller.testPrompt(), true);
   const [, config, request] = harness.calls.find(([name]) => name === "translate");
-  assert.deepEqual(config, { api: "config" });
+  assert.equal(config.api, "config");
+  assert.equal(config.signal, request.signal);
+  assert.equal(request.signal.aborted, false);
   assert.deepEqual(request, {
     project: harness.project,
     text: "Request source",
@@ -208,7 +210,8 @@ test("pre-translation prompt testing routes the exact translation request and no
     targetCode: "tr",
     segment: { id: "segment-1", target: "Draft" },
     glossaryTerms: [{ sourceTerm: "term", targetTerm: "terim" }],
-    prompt: "Built prompt"
+    prompt: "Built prompt",
+    signal: request.signal
   });
   assert.equal(harness.output(), "raw translation");
   assert.deepEqual(harness.lifecycleStates, [{ promptBusy: true }, { promptBusy: false }]);
@@ -220,12 +223,15 @@ test("generic prompt testing routes project, prompt, system, and selected model"
   const harness = createHarness(createAiPromptTestController, { mode: "review" });
   assert.equal(await harness.controller.testPrompt(), true);
   const [, config, request] = harness.calls.find(([name]) => name === "complete");
-  assert.deepEqual(config, { api: "config" });
+  assert.equal(config.api, "config");
+  assert.equal(config.signal, request.signal);
+  assert.equal(request.signal.aborted, false);
   assert.deepEqual(request, {
     project: harness.project,
     prompt: "Built prompt",
     system: "Built system",
-    model: "model-1"
+    model: "model-1",
+    signal: request.signal
   });
   assert.equal(harness.output(), "generic completion");
   assert.equal(harness.calls.filter(([name]) => name === "renderCommandCentre").length, 2);
@@ -275,5 +281,48 @@ test("hosted prompt waits for asynchronous consent and never sends on cancellati
       harness.calls.some(([name]) => name === "translate"),
       accepted
     );
+  }
+});
+
+test("prompt testing drops provider results after navigation for translation and generic modes", async () => {
+  const { createAiPromptTestController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/project-operation.js")).href
+  );
+  for (const mode of ["pretranslate", "review"]) {
+    let registry;
+    let release;
+    let signal;
+    let reached;
+    const ready = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const harness = createHarness(
+      (options) => {
+        registry = createProjectOperationRegistry(options.project.get);
+        options.project.beginOperation = registry.begin;
+        options.providers.get = () => ({ translateSegment: invoke, completePrompt: invoke });
+        function invoke(_config, request) {
+          signal = request.signal;
+          reached();
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+        return createAiPromptTestController(options);
+      },
+      { mode }
+    );
+    const pending = harness.controller.testPrompt();
+    await ready;
+    const callsBefore = harness.calls.length;
+    const lifecycleBefore = harness.lifecycleStates.length;
+    registry.beginNavigation();
+    assert.equal(signal.aborted, true);
+    release({ text: "Late output" });
+    assert.equal(await pending, false);
+    assert.equal(harness.output(), "");
+    assert.equal(harness.calls.length, callsBefore);
+    assert.equal(harness.lifecycleStates.length, lifecycleBefore);
   }
 });

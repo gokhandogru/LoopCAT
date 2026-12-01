@@ -41,7 +41,7 @@ import {
  *     xliffDocumentTypes: Set<string>,
  *     buildTargetDocx: (project: any, segments: any[]) => Promise<any>,
  *     buildBilingualDocx: (project: any, segments: any[], options: any) => Promise<any> | any,
- *     buildTargetXliff: (project: any, segments: any[], structure: any) => Promise<any> | any,
+ *     buildTargetXliff: (project: any, segments: any[], structure: any, options?: { output: string }) => Promise<any> | any,
  *     buildLocalizationFile: (type: string, segments: any[], structure: any) => Promise<any>,
  *     buildXliff12: (project: any, segments: any[]) => Promise<any> | any,
  *     buildXliff22: (project: any, segments: any[]) => Promise<any> | any,
@@ -459,7 +459,7 @@ export function createDeliveryExportController(options) {
         return;
       }
       const content = formats.xliffDocumentTypes.has(documentType)
-        ? await formats.buildTargetXliff(session.getProject(), exportPlan.segments, structure)
+        ? await formats.buildTargetXliff(session.getProject(), exportPlan.segments, structure, { output: "bytes" })
         : await formats.buildLocalizationFile(documentType, exportPlan.segments, structure);
       const extension = documentType === "yml" ? "yaml" : documentType === "markdown" ? "md" : documentType;
       const type = formats.localizationMimeType(extension, structure);

@@ -1,3 +1,4 @@
+import { runProjectOperation, guardProjectSegments, guardProjectEffects } from "../editor/project-operation.js";
 import { validateAiAlternativesControllerOptions } from "./ai-command-controller-contracts.js";
 
 /**
@@ -11,14 +12,14 @@ import { validateAiAlternativesControllerOptions } from "./ai-command-controller
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
  *   selection: { getActiveSegment: () => any, getActiveIndex: () => number },
  *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[] },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   context: { activeTerms: (project: any, segment: any) => Promise<any[]>, batchTerms: (segment: any) => Promise<any[]> },
  *   domain: { suggestSegmentVariants: (options: object) => Promise<any> },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { running: boolean, promptBusy: boolean, abortController: AbortController | null, progress?: any }) => void, createAbortController?: () => AbortController },
  *   suggestions: { normalize: (suggestion: object) => any, nextId: () => string },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, saveOne: (segment: any) => Promise<unknown>, saveMany: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, saveOne: (segment: any, options?: any) => Promise<unknown>, saveMany: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { touch: (segment: any) => unknown, clearPending: (segment: any) => void, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   presentation: { renderCommandCentre: () => void, renderAiProgress: () => void, renderOutput: (text: string, options?: object) => void, renderSuggestions: () => void, updateRow: (index: number) => void, renderAll: () => void, refreshSidebar: () => Promise<unknown> },
  *   activity: { logActive: (details: object) => Promise<unknown> | unknown, logBatch: (details: object) => Promise<unknown> | unknown },
@@ -29,6 +30,7 @@ import { validateAiAlternativesControllerOptions } from "./ai-command-controller
  * }} options
  */
 export function createAiAlternativesController(options) {
+  let job = null;
   const editorSessionStore = options?.editorSessionStore;
   const selection = options?.selection;
   const scope = options?.scope;
@@ -41,10 +43,15 @@ export function createAiAlternativesController(options) {
   const suggestions = options?.suggestions;
   const persistence = options?.persistence;
   const mutation = options?.mutation;
-  const presentation = options?.presentation;
-  const activity = options?.activity;
-  const workspace = options?.workspace;
-  const status = options?.status;
+  const presentation = guardProjectEffects(options?.presentation, () => job);
+  const activity = Object.fromEntries(
+    Object.entries(options?.activity || {}).map(([key, action]) => [
+      key,
+      (...args) => Reflect.apply(action, options.activity, [...args, job])
+    ])
+  );
+  const workspace = guardProjectEffects(options?.workspace, () => job);
+  const status = guardProjectEffects(options?.status, () => job);
 
   validateAiAlternativesControllerOptions(options, {
     editorSessionStore,
@@ -77,6 +84,7 @@ export function createAiAlternativesController(options) {
   let progress;
 
   function syncLifecycle() {
+    if (job && !job.isCurrent()) return;
     lifecycle.sync({ running, promptBusy, abortController, progress });
   }
 
@@ -100,7 +108,7 @@ export function createAiAlternativesController(options) {
       protectedTokens: tags.map((tag) => tag.text || tag.label || "").filter(Boolean),
       glossaryTerms,
       variantMode: settings.variantMode,
-      ...(signal ? { signal } : {})
+      signal: signal || job?.signal
     };
   }
 
@@ -133,10 +141,12 @@ export function createAiAlternativesController(options) {
     };
   }
 
-  async function suggestActive() {
+  async function suggestActiveCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const segment = selection.getActiveSegment();
+    const liveSegment = selection.getActiveSegment();
+    const proposalGuard = guardProjectSegments(editorSessionStore, liveSegment ? [liveSegment] : []);
+    const segment = liveSegment ? structuredClone(liveSegment) : null;
     if (!segment) {
       status.set("Select a segment before requesting AI alternatives.", "dirty");
       return false;
@@ -145,12 +155,13 @@ export function createAiAlternativesController(options) {
       status.set("The active segment has no source text.", "dirty");
       return false;
     }
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
       settingsBoundary.assertReady(settings, config, "suggesting translation alternatives");
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Local AI key setup failed.", "dirty");
       return false;
     }
@@ -161,25 +172,26 @@ export function createAiAlternativesController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: ["current target draft", "configured provider URL", "project glossary hints"]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: ["current target draft", "configured provider URL", "project glossary hints"]
+        })
+      ))
     ) {
       status.set("AI alternatives canceled", "dirty");
       return false;
     }
 
-    const snapshot = structuredClone(segment);
     promptBusy = true;
     syncLifecycle();
     presentation.renderCommandCentre();
     status.set("Requesting AI translation alternatives...");
     try {
-      const glossaryTerms = await context.activeTerms(project, segment);
-      const result = await domain.suggestSegmentVariants(
-        providerRequest({ provider, project, segment, settings, config, glossaryTerms })
+      const glossaryTerms = await job.wait(context.activeTerms(project, segment));
+      const result = await job.wait(
+        domain.suggestSegmentVariants(providerRequest({ provider, project, segment, settings, config, glossaryTerms }))
       );
       const variants = distinctVariants(result, segment);
       if (!variants.length) {
@@ -194,18 +206,24 @@ export function createAiAlternativesController(options) {
       );
       segment.aiSuggestions = [...(segment.aiSuggestions || []), ...savedSuggestions];
       mutation.touch(segment);
-      mutation.clearPending(segment);
-      await persistence.saveOne(segment);
+      await job.commit((options) =>
+        persistence.saveOne(segment, { ...options, assertCurrent: proposalGuard.assertCurrent })
+      );
+      if (!job.isCurrent()) return true;
+      proposalGuard.publish([segment]).forEach(mutation.clearPending);
       let activityLogged = true;
       try {
-        await activity.logActive({
-          segmentId: segment.id,
-          provider: result.provider || provider.name || settings.providerId,
-          model: result.model || settings.model,
-          suggestionCount: savedSuggestions.length,
-          variantMode: settings.variantMode
-        });
+        await job.wait(
+          activity.logActive({
+            segmentId: segment.id,
+            provider: result.provider || provider.name || settings.providerId,
+            model: result.model || settings.model,
+            suggestionCount: savedSuggestions.length,
+            variantMode: settings.variantMode
+          })
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         activityLogged = false;
         logger.warn?.("AI alternatives activity log failed.", activityError);
         workspace.markDirty();
@@ -222,8 +240,7 @@ export function createAiAlternativesController(options) {
       );
       return true;
     } catch (error) {
-      mutation.restore(segment, snapshot);
-      mutation.prepareHistory(segment);
+      if (!job.isCurrent()) return false;
       presentation.renderSuggestions();
       presentation.updateRow(selection.getActiveIndex());
       const message = error.message || "AI alternatives failed.";
@@ -267,15 +284,16 @@ export function createAiAlternativesController(options) {
     return { candidates, skipped, mode: settings.mode || "untranslated" };
   }
 
-  async function suggestBatch() {
+  async function suggestBatchCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
       settingsBoundary.assertReady(settings, config, "suggesting batch translation alternatives");
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Local AI key setup failed.", "dirty");
       return false;
     }
@@ -285,6 +303,8 @@ export function createAiAlternativesController(options) {
       return false;
     }
     const candidateSelection = selectSegments(settings);
+    const proposalGuard = guardProjectSegments(editorSessionStore, candidateSelection.candidates);
+    candidateSelection.candidates = structuredClone(candidateSelection.candidates);
     if (!candidateSelection.candidates.length) {
       status.set(
         candidateSelection.skipped.length
@@ -307,29 +327,31 @@ export function createAiAlternativesController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: [
-          `${candidateSelection.candidates.length} source/target draft segments`,
-          "alternative style",
-          "project glossary hints",
-          "protected tags and placeholders",
-          "configured provider URL"
-        ]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: [
+            `${candidateSelection.candidates.length} source/target draft segments`,
+            "alternative style",
+            "project glossary hints",
+            "protected tags and placeholders",
+            "configured provider URL"
+          ]
+        })
+      ))
     ) {
       status.set("Batch AI alternatives canceled", "dirty");
       return false;
     }
     try {
-      await persistence.flush(project.id);
+      await job.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Save pending changes before batch AI alternatives failed", "dirty");
       return false;
     }
 
-    const snapshots = new Map(candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)]));
     const summary = {
       total: candidateSelection.candidates.length,
       completed: 0,
@@ -346,6 +368,7 @@ export function createAiAlternativesController(options) {
     running = true;
     promptBusy = true;
     abortController = createAbortController();
+    job.signal.addEventListener("abort", () => abortController?.abort(), { once: true });
     progress = {
       total: summary.total,
       completed: 0,
@@ -365,17 +388,19 @@ export function createAiAlternativesController(options) {
           break;
         }
         try {
-          const glossaryTerms = await context.batchTerms(segment);
-          const result = await domain.suggestSegmentVariants(
-            providerRequest({
-              provider,
-              project,
-              segment,
-              settings,
-              config,
-              glossaryTerms,
-              signal: abortController.signal
-            })
+          const glossaryTerms = await job.wait(context.batchTerms(segment));
+          const result = await job.wait(
+            domain.suggestSegmentVariants(
+              providerRequest({
+                provider,
+                project,
+                segment,
+                settings,
+                config,
+                glossaryTerms,
+                signal: abortController.signal
+              })
+            )
           );
           const variants = distinctVariants(result, segment);
           if (!variants.length) {
@@ -396,13 +421,13 @@ export function createAiAlternativesController(options) {
             );
             segment.aiSuggestions = [...(segment.aiSuggestions || []), ...savedSuggestions];
             mutation.touch(segment);
-            mutation.clearPending(segment);
             updated.push(segment);
             summary.suggested += savedSuggestions.length;
             summary.updatedSegmentIds.push(segment.id || "");
           }
           summary.completed += 1;
         } catch (error) {
+          if (!job.isCurrent()) return false;
           if (abortController.signal.aborted || String(error?.message || "").includes("canceled")) {
             summary.canceled = true;
             break;
@@ -417,30 +442,38 @@ export function createAiAlternativesController(options) {
           presentation.renderAiProgress();
         }
       }
-      if (updated.length) await persistence.saveMany(updated);
+      if (updated.length)
+        await job.commit((options) =>
+          persistence.saveMany(updated, { ...options, assertCurrent: proposalGuard.assertCurrent })
+        );
+      if (!job.isCurrent()) return summary;
+      proposalGuard.publish(updated).forEach(mutation.clearPending);
       let activityLogged = true;
       try {
-        await activity.logBatch({
-          provider: provider.name || settings.providerId,
-          model: settings.model,
-          mode: settings.mode,
-          variantMode: settings.variantMode,
-          processedCount: summary.completed,
-          suggestionCount: summary.suggested,
-          unchangedCount: summary.unchanged,
-          failedCount: summary.failed,
-          skippedCount: summary.skipped,
-          canceled: summary.canceled
-        });
+        await job.wait(
+          activity.logBatch({
+            provider: provider.name || settings.providerId,
+            model: settings.model,
+            mode: settings.mode,
+            variantMode: settings.variantMode,
+            processedCount: summary.completed,
+            suggestionCount: summary.suggested,
+            unchangedCount: summary.unchanged,
+            failedCount: summary.failed,
+            skippedCount: summary.skipped,
+            canceled: summary.canceled
+          })
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         activityLogged = false;
         logger.warn?.("Batch AI alternatives activity log failed.", activityError);
         if (updated.length) workspace.markDirty();
       }
       if (updated.length) {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
+        mutation.prepareHistories(editorSessionStore.getSegments());
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await job.wait(presentation.refreshSidebar());
         workspace.markDirty();
       } else {
         presentation.renderAiProgress();
@@ -467,12 +500,7 @@ export function createAiAlternativesController(options) {
       );
       return summary;
     } catch (error) {
-      snapshots.forEach((snapshot, id) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === id);
-        if (!segment) return;
-        mutation.restore(segment, snapshot);
-        mutation.prepareHistory(segment);
-      });
+      if (!job.isCurrent()) return false;
       presentation.renderAll();
       const message = error.message || "Batch AI alternatives failed.";
       presentation.renderOutput(message, { muted: false });
@@ -488,12 +516,34 @@ export function createAiAlternativesController(options) {
   }
 
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
-    setProgress({ ...(progress || {}), canceled: true });
-    status.set("Canceling local AI batch...", "dirty");
+    if (!job?.isCurrent()) return false;
+    job.cancel();
+    abortController?.abort();
+    running = false;
+    promptBusy = false;
+    abortController = null;
+    progress = { ...(progress || {}), canceled: true };
+    // Manual cancellation has no navigation reset to release the UI owner.
+    lifecycle.sync({ running, promptBusy, abortController, progress });
+    options.presentation.renderCommandCentre();
+    options.status.set("AI operation canceled; no unsaved changes were applied", "saved");
     return true;
   }
 
-  return Object.freeze({ suggestActive, suggestBatch, cancel });
+  function run(action) {
+    if (job) return false;
+    return runProjectOperation(editorSessionStore, async (operation) => {
+      job = operation;
+      try {
+        return await action();
+      } finally {
+        job = null;
+      }
+    });
+  }
+  return Object.freeze({
+    suggestActive: () => run(suggestActiveCurrent),
+    suggestBatch: () => run(suggestBatchCurrent),
+    cancel
+  });
 }

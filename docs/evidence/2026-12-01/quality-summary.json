@@ -1,0 +1,169 @@
+{
+  "generatedAt": "2026-12-01T20:57:59.281Z",
+  "node": "v24.22.3",
+  "checks": [
+    {
+      "name": "eslint",
+      "command": [
+        "node",
+        "node_modules/eslint/bin/eslint.js",
+        "src",
+        "config",
+        "desktop",
+        "storage.js",
+        "workspace-storage.js",
+        "worker-client.js",
+        "regex-worker.js",
+        "ai.js",
+        "docx.js",
+        "localization.js",
+        "project.js",
+        "scripts/opus-cat-web-bridge.cjs",
+        "scripts/build-renderer.cjs",
+        "scripts/verify-renderer-build.cjs",
+        "scripts/verify-electron-fuses.cjs",
+        "scripts/verify-import-boundaries.cjs",
+        "scripts/verify-accessibility.cjs",
+        "tests/unit"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 41362,
+      "log": "test-artifacts/codebase-repair/eslint.log"
+    },
+    {
+      "name": "prettier",
+      "command": [
+        "node",
+        "node_modules/prettier/bin/prettier.cjs",
+        "--check",
+        "src",
+        "config",
+        "desktop/runtime-settings.cjs",
+        "scripts/build-renderer.cjs",
+        "scripts/verify-renderer-build.cjs",
+        "scripts/verify-electron-fuses.cjs",
+        "scripts/verify-import-boundaries.cjs",
+        "scripts/verify-accessibility.cjs",
+        "tests/component-gallery",
+        "tests/unit"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 76340,
+      "log": "test-artifacts/codebase-repair/prettier.log"
+    },
+    {
+      "name": "typescript",
+      "command": [
+        "node",
+        "node_modules/typescript/bin/tsc",
+        "--project",
+        "tsconfig.json",
+        "--pretty",
+        "false"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 21129,
+      "log": "test-artifacts/codebase-repair/typescript.log"
+    },
+    {
+      "name": "stylelint",
+      "command": [
+        "node",
+        "node_modules/stylelint/bin/stylelint.mjs",
+        "src/ui/**/*.css",
+        "--allow-empty-input"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 8044,
+      "log": "test-artifacts/codebase-repair/stylelint.log"
+    },
+    {
+      "name": "unit",
+      "command": [
+        "node",
+        "--test",
+        "tests/unit/**/*.test.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 75989,
+      "log": "test-artifacts/codebase-repair/unit.log",
+      "counts": {
+        "tests": 2121,
+        "suites": 0,
+        "pass": 2121,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    },
+    {
+      "name": "imports",
+      "command": [
+        "node",
+        "scripts/verify-import-boundaries.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 945,
+      "log": "test-artifacts/codebase-repair/imports.log"
+    },
+    {
+      "name": "i18n",
+      "command": [
+        "node",
+        "scripts/i18n-validate.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 1412,
+      "log": "test-artifacts/codebase-repair/i18n.log"
+    },
+    {
+      "name": "bundle",
+      "command": [
+        "node",
+        "scripts/verify-bundle-contract.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 705,
+      "log": "test-artifacts/codebase-repair/bundle.log"
+    },
+    {
+      "name": "bundle-selftest",
+      "command": [
+        "node",
+        "scripts/verify-bundle-contract-selftest.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 957,
+      "log": "test-artifacts/codebase-repair/bundle-selftest.log"
+    },
+    {
+      "name": "release",
+      "command": [
+        "node",
+        "scripts/verify-release.cjs"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "milliseconds": 25189,
+      "log": "test-artifacts/codebase-repair/release.log",
+      "counts": {
+        "tests": 480,
+        "pass": 480,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    }
+  ],
+  "passed": true
+}

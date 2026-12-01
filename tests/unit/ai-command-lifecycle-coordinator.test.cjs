@@ -118,10 +118,16 @@ test("AI command lifecycle identity guard prevents a finished owner clearing the
   assert.equal(item.shared.abortController, null);
 });
 
-test("AI command lifecycle cancellation preserves registered priority and stops after acceptance", async () => {
+test("AI command lifecycle cancellation visits every registered handler and clears busy owners", async () => {
   const { createAiCommandLifecycleCoordinator } = await loadFactory();
   const item = harness(createAiCommandLifecycleCoordinator);
   const attempts = [];
+  const first = item.coordinator.createLifecycle("first", { trackPromptBusy: true });
+  const second = item.coordinator.createLifecycle("second", { trackPromptBusy: true });
+  const firstAbort = abortHandle("first");
+  const secondAbort = abortHandle("second");
+  first.sync({ running: true, promptBusy: true, abortController: firstAbort });
+  second.sync({ running: true, promptBusy: true, abortController: secondAbort });
   item.coordinator.setCancelHandlers(
     ["pretranslation", "review", "tag-repair", "alternatives"].map((name) => ({
       cancel: () => {
@@ -132,15 +138,18 @@ test("AI command lifecycle cancellation preserves registered priority and stops 
   );
 
   assert.equal(item.coordinator.cancel(), true);
-  assert.deepEqual(attempts, ["pretranslation", "review", "tag-repair"]);
-  assert.equal(
-    item.calls.some(([name]) => name === "renderProgress"),
-    false
-  );
-  assert.equal(
-    item.calls.some(([name]) => name === "status"),
-    false
-  );
+  assert.deepEqual(attempts, ["pretranslation", "review", "tag-repair", "alternatives"]);
+  assert.equal(firstAbort.aborted, true);
+  assert.equal(secondAbort.aborted, true);
+  assert.equal(item.shared.running, false);
+  assert.equal(item.shared.promptBusy, false);
+  assert.equal(item.shared.abortController, null);
+  assert.deepEqual(item.shared.progress, { completed: 1, total: 4, canceled: true });
+  assert.deepEqual(item.calls.slice(-2), [["renderProgress"], ["status", "AI work canceled", "dirty"]]);
+
+  second.sync({ promptBusy: true });
+  first.sync({ promptBusy: false });
+  assert.equal(item.shared.promptBusy, true, "a canceled owner cannot release a newly acquired busy state");
 });
 
 test("AI command lifecycle fallback aborts, merges canceled progress, renders, and reports dirty", async () => {
@@ -156,7 +165,7 @@ test("AI command lifecycle fallback aborts, merges canceled progress, renders, a
   assert.deepEqual(item.calls.slice(-3), [
     ["patch", { progress: { completed: 1, total: 4, canceled: true } }],
     ["renderProgress"],
-    ["status", "Canceling local AI batch...", "dirty"]
+    ["status", "AI work canceled", "dirty"]
   ]);
 });
 

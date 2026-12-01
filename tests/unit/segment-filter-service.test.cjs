@@ -206,3 +206,151 @@ test("SegmentFilterService validates boundaries and exposes an immutable API", a
   const { service } = createHarness(createSegmentFilterService);
   assert.equal(Object.isFrozen(service), true);
 });
+
+test("regex target membership refreshes after drafts, undo and redo despite unchanged cached membership", async (t) => {
+  const { createSegmentFilterService } = await moduleAt("src/features/editor/segment-filter-service.js");
+  const { createSegmentDraftApplicationService } = await moduleAt(
+    "src/features/editor/segment-draft-application-service.js"
+  );
+  const { createSegmentCommandRestorationController } = await moduleAt(
+    "src/features/editor/segment-command-restoration-controller.js"
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [],
+    presentations = [];
+  let published = 0;
+  const h = createHarness(createSegmentFilterService, {
+    segments: [{ id: "a", source: "Source", target: "foo", status: "draft" }],
+    filters: { query: "^foo$", scope: "target", regex: true },
+    evaluateRegex(payload, options) {
+      return new Promise((resolve) => {
+        requests.push({ ...payload, ...options, resolve });
+      });
+    },
+    onResults: () => {
+      published++;
+    }
+  });
+  const resolveRequest = async (index) => {
+    const request = requests[index];
+    const regex = new RegExp(request.pattern);
+    request.resolve(request.records.map((row) => ({ id: row.id, match: regex.test(row.text) })));
+    await Promise.resolve();
+  };
+  h.service.visibleIndexes();
+  t.mock.timers.tick(200);
+  await resolveRequest(0);
+  assert.deepEqual(h.service.visibleIndexes(), [0]);
+  const draft = createSegmentDraftApplicationService({
+    targetState: {
+      setTarget: (segment, target, status) => Object.assign(segment, { target, status }),
+      touch: (segment, options) => {
+        if (options.invalidateFilters) h.service.invalidate();
+      },
+      capturePatch: (segment) => ({ target: segment.target })
+    },
+    filters: h.service,
+    presentation: {
+      renderSegments: () => presentations.push("full"),
+      scheduleRowUpdate: () => presentations.push("row"),
+      cancelRowUpdate() {},
+      renderProgress() {},
+      scheduleHistory() {}
+    },
+    workspace: { markDirty() {} }
+  });
+  draft.apply({ index: 0, segment: h.segments[0], target: "bar" });
+  assert.deepEqual(presentations, ["row"], "typing keeps the editor mounted while the query refreshes");
+  t.mock.timers.tick(199);
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(requests[1].records[0].text, "bar");
+  await resolveRequest(1);
+  assert.deepEqual(h.service.visibleIndexes(), []);
+  const restoration = createSegmentCommandRestorationController({
+    editorSessionStore: {
+      getSegments: () => h.segments,
+      replaceSegmentAt: (index, row) => {
+        h.segments[index] = row;
+      }
+    },
+    targetState: {
+      capturePatch: (segment) => ({ target: segment.target }),
+      applyPatch: (segment, patch) => Object.assign(segment, patch),
+      prepareHistory: (segment) => segment
+    },
+    autosave: { clear() {} },
+    persistence: { save: () => Promise.resolve(), saveMany: () => Promise.resolve() },
+    selection: {
+      getActiveSegment: () => h.segments[0],
+      select() {},
+      selectGrid() {},
+      inspect() {},
+      normalize: (value) => value,
+      focus() {},
+      navigateNext: () => Promise.resolve()
+    },
+    filters: h.service,
+    presentation: {
+      renderSegments: h.service.visibleIndexes,
+      renderProgress() {},
+      renderHistory() {},
+      renderAll: h.service.visibleIndexes,
+      refreshContext: () => Promise.resolve()
+    },
+    workspace: { markDirty() {} },
+    clone: structuredClone,
+    now: () => "now"
+  });
+  await restoration.restorePatch("a", { target: "foo" });
+  t.mock.timers.tick(200);
+  await resolveRequest(2);
+  assert.deepEqual(h.service.visibleIndexes(), [0]);
+  await restoration.restorePatch("a", { target: "bar" });
+  t.mock.timers.tick(200);
+  await resolveRequest(3);
+  assert.deepEqual(h.service.visibleIndexes(), []);
+  assert.equal(published, 4);
+});
+
+test("regex results from older text, queries and projects never replace current membership", async (t) => {
+  const { createSegmentFilterService } = await moduleAt("src/features/editor/segment-filter-service.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [];
+  let published = 0;
+  const h = createHarness(createSegmentFilterService, {
+    segments: [{ id: "a", target: "foo", status: "draft" }],
+    filters: { query: "foo", scope: "target", regex: true },
+    evaluateRegex(payload, options) {
+      return new Promise((resolve) => {
+        requests.push({ ...payload, ...options, resolve });
+      });
+    },
+    onResults: () => {
+      published++;
+    }
+  });
+  h.service.visibleIndexes();
+  t.mock.timers.tick(200);
+  h.segments[0].target = "bar";
+  h.service.invalidateText();
+  t.mock.timers.tick(200);
+  h.patchFilters({ query: "baz" });
+  h.service.visibleIndexes();
+  t.mock.timers.tick(200);
+  h.segments.splice(0, 1, { id: "new-project-row", target: "baz", status: "draft" });
+  h.service.invalidate();
+  h.service.visibleIndexes();
+  t.mock.timers.tick(200);
+  requests[3].resolve([{ id: "new-project-row", match: true }]);
+  await Promise.resolve();
+  assert.deepEqual(h.service.visibleIndexes(), [0]);
+  for (const request of requests.slice(0, 3).reverse()) {
+    assert.equal(request.signal.aborted, true);
+    request.resolve([{ id: "a", match: true }]);
+    await Promise.resolve();
+  }
+  assert.equal(published, 1);
+  assert.deepEqual(h.service.visibleIndexes(), [0]);
+  assert.equal(h.service.matches(h.segments[0]), true);
+});

@@ -315,3 +315,134 @@ test("direct OpenAI suggestion preserves the shared storage activity-warning res
 
   assert.deepEqual(harness.statuses.at(-1), ["OpenAI suggestion ready for review; activity log failed", "dirty"]);
 });
+
+test("direct suggestions cancel before asynchronous setup and suppress stale results at every boundary", async () => {
+  const { createAiOpenAiSuggestionController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/project-operation.js")).href
+  );
+  for (const stage of ["consent", "settings", "keys", "context", "provider", "append"]) {
+    let boundaries;
+    let registry;
+    let release;
+    let reached;
+    const ready = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const deferred = (result) => {
+      reached();
+      return new Promise((resolve) => {
+        release = () => resolve(result);
+      });
+    };
+    const harness = createHarness((options) => {
+      boundaries = options;
+      registry = createProjectOperationRegistry(options.editorSessionStore.getProject);
+      options.editorSessionStore.beginOperation = registry.begin;
+      if (stage === "consent") options.consent.externalShare = () => deferred(true);
+      if (stage === "settings") options.persistence.updateProject = (project) => deferred(project);
+      if (stage === "keys") options.keys.save = () => deferred(undefined);
+      if (stage === "context") options.context.forSegment = () => deferred([[], []]);
+      if (stage === "provider")
+        options.provider.request = (request) => {
+          assert.ok(request.signal);
+          return deferred({ id: "late", suggestedTarget: "Late" });
+        };
+      if (stage === "append")
+        options.suggestions.append = (_segment, _suggestion, operation) => {
+          assert.ok(operation.signal);
+          return deferred({ ok: true, activityLogged: true });
+        };
+      return createAiOpenAiSuggestionController(options);
+    });
+    const pending = harness.controller.create();
+    await ready;
+    const callsBefore = harness.calls.length;
+    const statusesBefore = harness.statuses.length;
+    registry.beginNavigation();
+    boundaries.editorSessionStore.replaceProject({ id: "p2", aiSettings: {} });
+    const switchCalls = harness.calls.length - callsBefore;
+    release();
+    await pending;
+    assert.equal(harness.project().id, "p2", stage);
+    assert.equal(harness.statuses.length, statusesBefore, stage);
+    assert.equal(harness.calls.length, callsBefore + switchCalls, `${stage}: stale continuation has no side effects`);
+  }
+});
+
+test("direct suggestion cancel forwards its signal and a completed request cannot be canceled", async () => {
+  const { createAiOpenAiSuggestionController } = await loadFactory();
+  let release;
+  let signal;
+  let reached;
+  const ready = new Promise((resolve) => {
+    reached = resolve;
+  });
+  const harness = createHarness((options) => {
+    options.provider.request = (request) => {
+      signal = request.signal;
+      reached();
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    };
+    return createAiOpenAiSuggestionController(options);
+  });
+  const pending = harness.controller.create();
+  await ready;
+  assert.equal(harness.controller.cancel(), true);
+  assert.equal(signal.aborted, true);
+  release({ id: "late" });
+  await pending;
+  assert.equal(harness.controller.cancel(), false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "append"),
+    false
+  );
+});
+
+test("direct suggestions use detached input and discard output after an intervening human edit", async () => {
+  const { createAiOpenAiSuggestionController } = await loadFactory();
+  for (const stage of ["consent", "context", "provider"]) {
+    let live;
+    let requestSegment;
+    let release;
+    let reached;
+    const ready = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const defer = (value) => {
+      reached();
+      return new Promise((resolve) => {
+        release = () => resolve(value);
+      });
+    };
+    const harness = createHarness((options) => {
+      live = options.editorSessionStore.getSegments()[0];
+      if (stage === "consent") options.consent.externalShare = () => defer(true);
+      if (stage === "context") options.context.forSegment = () => defer([[], []]);
+      if (stage === "provider")
+        options.provider.request = (request) => {
+          requestSegment = request.segment;
+          return defer({ id: "old-input", suggestedTarget: "Old suggestion" });
+        };
+      return createAiOpenAiSuggestionController(options);
+    });
+    const pending = harness.controller.create();
+    await ready;
+    live.target = "Human edit";
+    release();
+    await pending;
+    assert.equal(
+      harness.calls.some(([name]) => name === "append"),
+      false,
+      stage
+    );
+    assert.match(harness.statuses.at(-1)[0], /Segments changed/);
+    assert.equal(live.target, "Human edit");
+    if (requestSegment) {
+      assert.notEqual(requestSegment, live);
+      assert.equal(requestSegment.target, "Target text");
+    }
+  }
+});

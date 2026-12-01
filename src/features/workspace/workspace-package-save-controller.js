@@ -4,13 +4,13 @@
  * project storage, dirty-marker persistence, and presentation stay injected.
  *
  * @param {{
- *   storage: { isSupported: () => boolean, chooseFolder: (options: any) => Promise<any>, getStatus: () => Promise<any>, saveProjectPackage: (pkg: any) => Promise<any> },
+ *   storage: { isSupported: () => boolean, chooseFolder: (options: any) => Promise<any>, getStatus: () => Promise<any>, saveProjectPackage: (pkg: any, options?: any) => Promise<any> },
  *   session: { getProject: () => any, replaceActivityEvents: (events: any[]) => unknown },
  *   autosave: { flush: (projectId?: string) => Promise<unknown> },
  *   build: { buildProjectPackage: (project?: any, segments?: any[] | null, options?: any) => Promise<any>, assertValidProjectPackageForWrite: (pkg: any, action: string) => unknown },
  *   projects: { knownById: (projectId: string) => any, list: () => Promise<any[]> },
  *   activity: { draft: (project: any, type: string, summary: string, detail?: any) => any, bulkPut: (storeName: string, records: any[]) => Promise<unknown>, list: (projectId: string) => Promise<any[]> },
- *   workspace: { isConnected: () => boolean, setStatus: (status: any) => unknown, markMissingLocalDirty: () => Promise<number>, clearDirty: (projectId: string, generation?: number) => unknown, generation?: (projectId: string) => number, resourceGeneration?: (projectId: string) => Promise<number>, acknowledgeResourceGeneration?: (projectId: string, generation: number) => Promise<boolean>, markDirty: (projectId?: string) => unknown, hasDirty: () => boolean, dirtyIds: () => string[], recoveryIds: () => string[], isAutosaving: () => boolean, setAutosaving: (value: boolean) => unknown, getAutosaveTimer: () => any, setAutosaveTimer: (timer: any) => unknown },
+ *   workspace: { isConnected: () => boolean, setStatus: (status: any) => unknown, markMissingLocalDirty: () => Promise<number>, clearDirty: (projectId: string, generation?: number) => unknown, generation?: (projectId: string) => number, checkWrite?: (projectId: string) => Promise<any>, captureSnapshot?: (projectId: string) => Promise<any>, acknowledgeSnapshot?: (snapshot: any, reference: any) => Promise<boolean>, refreshDirty?: () => Promise<unknown>, resourceGeneration?: (projectId: string) => Promise<number>, acknowledgeResourceGeneration?: (projectId: string, generation: number) => Promise<boolean>, markDirty: (projectId?: string) => unknown, hasDirty: () => boolean, dirtyIds: () => string[], recoveryIds: () => string[], isAutosaving: () => boolean, setAutosaving: (value: boolean) => unknown, getAutosaveTimer: () => any, setAutosaveTimer: (timer: any) => unknown },
  *   validation: { count: (report: any) => number },
  *   presentation: { renderWorkspaceStatus: () => unknown, renderValidation: (report: any) => unknown, renderBackupReminder: () => unknown, renderRecovery: () => unknown },
  *   status: { set: (message: string, mode?: string) => unknown },
@@ -116,11 +116,21 @@ export function createWorkspacePackageSaveController(options) {
     if (!project) throw new Error("Project package could not be found.");
     try {
       await autosave.flush(projectId);
+      const writeGuard = await workspace.checkWrite?.(projectId);
+      if (writeGuard && !writeGuard.canSave) throw new Error(writeGuard.reason);
       const generation = workspace.generation?.(projectId);
       const resourceGeneration = await workspace.resourceGeneration?.(projectId);
+      const snapshot = await workspace.captureSnapshot?.(projectId);
       const pkg = await build.buildProjectPackage(project, null, saveOptions);
       build.assertValidProjectPackageForWrite(pkg, "save project package to workspace");
-      const result = await storage.saveProjectPackage(pkg);
+      const result = await storage.saveProjectPackage(
+        pkg,
+        writeGuard ? { expectedReference: writeGuard.reference } : undefined
+      );
+      if (snapshot && !(await workspace.acknowledgeSnapshot?.(snapshot, result))) {
+        workspace.markDirty(projectId);
+        return { pkg, result, resourceDirty: true };
+      }
       if (session.getProject()?.id === projectId) workspace.setStatus(await storage.getStatus());
       if (
         resourceGeneration !== undefined &&
@@ -183,9 +193,12 @@ export function createWorkspacePackageSaveController(options) {
 
   async function autosaveDirty() {
     if (workspace.isAutosaving()) return;
-    if (!workspace.isConnected() || !workspace.hasDirty()) return;
+    if (!workspace.isConnected()) return;
+    if (!workspace.refreshDirty && !workspace.hasDirty()) return;
     workspace.setAutosaving(true);
     try {
+      await workspace.refreshDirty?.();
+      if (!workspace.hasDirty()) return;
       const dirtyIds = workspace.dirtyIds();
       const failures = [];
       for (const projectId of dirtyIds) {

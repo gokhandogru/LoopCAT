@@ -1,3 +1,5 @@
+import { reconcileCommittedSegmentVersion, runProjectOperation } from "./project-operation.js";
+
 /**
  * Owns TM batch-pretranslation threshold/busy state, eligible-candidate and
  * batched-match proposal construction, command/persistence sequencing,
@@ -9,19 +11,19 @@
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[] },
  *   segments: { getDocumentSegments: () => any[], isLocked: (segment: any) => boolean },
  *   threshold: { request: () => Promise<any> | any },
- *   tm: { getNames: (project: any) => string[], getLinks?: (project: any) => any[], context?: (segment: any) => object, findMatchesBatch: (options: any[]) => Promise<any[]> },
+ *   tm: { getNames: (project: any) => string[], getLinks?: (project: any) => any[], context?: (segment: any) => object, contexts?: (segments: any[], project: any) => Map<string, any>, findMatchesBatch: (options: any[]) => Promise<any[]> },
  *   commands: { bus: { execute: (command: any) => Promise<any> }, create: (options: object) => any, changed: () => void },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, save: (segments: any[]) => Promise<unknown> },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, save: (segments: any[], options?: any) => Promise<unknown> },
  *   mutation: { capturePatch: (segment: any) => any, applyTarget: (segment: any, target: string, status: string, reason: string) => void, touch: (segment: any) => unknown, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown },
  *   restoration: { restorePatches: (patches: any[], context?: object) => Promise<unknown> | unknown },
  *   selection: { getActiveSegmentId: () => string, focusTarget: () => unknown },
  *   presentation: { yieldToUi: () => Promise<unknown>, renderSegments: (options?: object) => void, renderProgress: () => void, renderHistory: () => void, refreshSidebar: () => Promise<unknown> },
- *   activity: { log: (details: object) => Promise<unknown> | unknown },
+ *   activity: { log: (details: object, operation?: object) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   batchSize?: number,
  *   clock?: { now?: () => string },
- *   testHooks?: { beforeSave?: (segments: any[]) => void },
+ *   testHooks?: { beforeSave?: (segments: any[], originals?: any[]) => void },
  *   logger?: { warn?: (...args: any[]) => void }
  * }} options
  */
@@ -109,14 +111,26 @@ export function createTmPretranslationController(options) {
   let busy = false;
   let mounted = false;
 
-  async function pretranslate() {
-    if (!editorSessionStore.getProject() || busy) return null;
-    const beforePatches = new Map();
-    const beforeSnapshots = new Map();
-    const updated = [];
+  function candidateState(segment) {
+    return JSON.stringify([
+      segment.id,
+      segment.projectId,
+      segment.documentId,
+      segment.source,
+      segment.target,
+      segment.revision,
+      segment.storageVersion,
+      segment.status,
+      segments.isLocked(segment)
+    ]);
+  }
+
+  async function pretranslateCurrent(operation) {
+    const project = editorSessionStore.getProject();
+    if (!project || busy) return null;
     busy = true;
     try {
-      const raw = await threshold.request();
+      const raw = await operation.wait(threshold.request());
       if (raw === null) return null;
       const matchThreshold = Number(raw);
       if (!Number.isFinite(matchThreshold) || matchThreshold < 0 || matchThreshold > 100) {
@@ -131,127 +145,185 @@ export function createTmPretranslationController(options) {
             segment.source.trim() &&
             segment.status !== "confirmed" &&
             !segments.isLocked(segment)
-        );
+        )
+        .map((segment) => ({ original: segment, state: candidateState(segment), segment: structuredClone(segment) }));
       if (!candidates.length) {
         status.set("No empty segments to pretranslate.", "saved");
         return null;
       }
-
+      const unchanged = (candidate, records) => {
+        const live = records.get(candidate.segment.id);
+        return live === candidate.original && candidateState(live) === candidate.state;
+      };
+      const liveRecords = () => new Map(editorSessionStore.getSegments().map((segment) => [segment.id, segment]));
       pretranslateButton.disabled = true;
       pretranslateButton.setAttribute("aria-busy", "true");
       status.set("Pretranslating...");
-      await presentation.yieldToUi();
-      const tmNames = tm.getNames(editorSessionStore.getProject());
+      await operation.wait(presentation.yieldToUi());
+      const tmNames = tm.getNames(project);
       const hasResourceLinks = typeof tm.getLinks === "function";
-      const resourceLinks = hasResourceLinks ? tm.getLinks(editorSessionStore.getProject()) || [] : [];
-      const hasContext = typeof tm.context === "function";
-      const lookupKeyBySegment = new Map();
+      const resourceLinks = hasResourceLinks ? tm.getLinks(project) || [] : [];
+      const contexts = tm.contexts?.(editorSessionStore.getSegments(), project);
+      const hasContext = Boolean(contexts) || typeof tm.context === "function";
+      const lookupKeys = new Map();
       const uniqueLookups = Array.from(
         new Map(
-          candidates.map((segment) => {
-            const context = hasContext ? tm.context(segment) || {} : null;
-            const key = hasContext ? `${segment.source}\u0000${JSON.stringify(context)}` : segment.source;
-            lookupKeyBySegment.set(segment.id, key);
+          candidates.map(({ segment }) => {
+            const context = hasContext ? contexts?.get(segment.id) || tm.context?.(segment) || {} : null;
+            const key = hasContext ? segment.source + "\u0000" + JSON.stringify(context) : segment.source;
+            lookupKeys.set(segment.id, key);
             return [key, { key, source: segment.source, context }];
           })
         ).values()
       );
-      const matchesBySource = new Map();
+      const matches = new Map();
       for (let offset = 0; offset < uniqueLookups.length; offset += batchSize) {
         const lookups = uniqueLookups.slice(offset, offset + batchSize);
-        const matchOptions = lookups.map((lookup) => ({
-          source: lookup.source,
-          sourceLang: editorSessionStore.getProject().sourceLang,
-          targetLang: editorSessionStore.getProject().targetLang,
-          tmNames,
-          ...(hasResourceLinks ? { resourceLinks } : {}),
-          ...(hasContext ? { context: lookup.context } : {}),
-          limit: 1
-        }));
-        const batches = await tm.findMatchesBatch(matchOptions);
-        lookups.forEach((lookup, index) => matchesBySource.set(lookup.key, batches[index]?.[0] || null));
-        const completed = Math.min(offset + lookups.length, uniqueLookups.length);
-        status.set(`Pretranslating... ${completed}/${uniqueLookups.length}`);
-        await presentation.yieldToUi();
+        const batches = await operation.wait(
+          tm.findMatchesBatch(
+            lookups.map((lookup) => ({
+              source: lookup.source,
+              sourceLang: project.sourceLang,
+              targetLang: project.targetLang,
+              tmNames,
+              ...(hasResourceLinks ? { resourceLinks } : {}),
+              ...(hasContext ? { context: lookup.context } : {}),
+              limit: 1
+            }))
+          )
+        );
+        lookups.forEach((lookup, index) => matches.set(lookup.key, batches[index]?.[0] || null));
+        status.set(
+          `Pretranslating... ${Math.min(offset + lookups.length, uniqueLookups.length)}/${uniqueLookups.length}`
+        );
+        await operation.wait(presentation.yieldToUi());
       }
-
-      const proposals = [];
-      for (const segment of candidates) {
-        const match = matchesBySource.get(lookupKeyBySegment.get(segment.id));
-        if (!match || match.score < matchThreshold || !match.target?.trim() || match.safeToApply === false) continue;
-        proposals.push({ segment, match });
-      }
-      if (!proposals.length) {
+      const matched = candidates.flatMap((candidate) => {
+        const match = matches.get(lookupKeys.get(candidate.segment.id));
+        return match && match.score >= matchThreshold && match.target?.trim() && match.safeToApply !== false
+          ? [{ ...candidate, match }]
+          : [];
+      });
+      if (!matched.length) {
         status.set(`No TM matches at ${matchThreshold}% or higher.`, "saved");
         return null;
       }
-
-      await persistence.flush(editorSessionStore.getProject().id);
-      const activeSegmentId = selection.getActiveSegmentId() || proposals[0].segment.id;
-      proposals.forEach(({ segment }) => {
-        beforePatches.set(segment.id, mutation.capturePatch(segment));
-        beforeSnapshots.set(segment.id, structuredClone(segment));
-      });
-      const command = commands.create({
-        projectId: editorSessionStore.getProject().id,
-        segmentIds: proposals.map(({ segment }) => segment.id),
-        beforePatches: proposals.map(({ segment }) => beforePatches.get(segment.id)),
-        provenance: {
-          origin: "translation-memory",
-          producer: "pretranslation",
-          threshold: matchThreshold,
-          matchCount: proposals.length
-        },
-        restorePatches: (patches, context) => restoration.restorePatches(patches, { ...context, activeSegmentId }),
-        applyFirst: async () => {
-          for (const { segment, match } of proposals) {
-            mutation.applyTarget(segment, match.adaptedTarget || match.target, "draft", "pretranslate");
-            segment.tmPretranslation = {
-              score: Math.max(0, Math.min(100, Math.round(Number(match.score || 0)))),
-              tmName: String(match.tmName || "").trim(),
-              matchId: String(match.id || "").trim(),
-              appliedAt: now()
-            };
-            Reflect.deleteProperty(segment, "aiPretranslation");
-            mutation.touch(segment);
-            updated.push(segment);
-          }
-          beforeSave(updated);
-          await persistence.save(updated);
-          return {
-            patches: updated.map((segment) => mutation.capturePatch(segment)),
-            activeSegmentId,
-            affectedCount: updated.length
+      await operation.wait(persistence.flush(project.id));
+      let proposals = matched;
+      let execution;
+      let updated = [];
+      // A live edit while a write is queued aborts that attempt. Rebuild the
+      // command from the eligible subset so its Undo excludes skipped records.
+      while (proposals.length) {
+        operation.assertCurrent();
+        const records = liveRecords();
+        proposals = proposals.filter((candidate) => unchanged(candidate, records));
+        if (!proposals.length) break;
+        const activeSegmentId = selection.getActiveSegmentId() || proposals[0].segment.id;
+        const attempt = proposals;
+        updated = attempt.map(({ segment, match }) => {
+          const proposal = structuredClone(segment);
+          mutation.applyTarget(proposal, match.adaptedTarget || match.target, "draft", "pretranslate");
+          proposal.tmPretranslation = {
+            score: Math.max(0, Math.min(100, Math.round(Number(match.score || 0)))),
+            tmName: String(match.tmName || "").trim(),
+            matchId: String(match.id || "").trim(),
+            appliedAt: now()
           };
+          Reflect.deleteProperty(proposal, "aiPretranslation");
+          mutation.touch(proposal);
+          return proposal;
+        });
+        const assertCandidates = () => {
+          operation.assertCurrent();
+          const current = liveRecords();
+          if (attempt.some((candidate) => !unchanged(candidate, current))) {
+            const error = new Error("TM candidates changed while saving.");
+            error.name = "ChangedTmCandidates";
+            throw error;
+          }
+        };
+        const command = commands.create({
+          projectId: project.id,
+          segmentIds: attempt.map(({ segment }) => segment.id),
+          beforePatches: attempt.map(({ segment }) => mutation.capturePatch(segment)),
+          provenance: {
+            origin: "translation-memory",
+            producer: "pretranslation",
+            threshold: matchThreshold,
+            matchCount: attempt.length
+          },
+          restorePatches: (patches, context) => restoration.restorePatches(patches, { ...context, activeSegmentId }),
+          applyFirst: async () => {
+            assertCandidates();
+            beforeSave(
+              updated,
+              attempt.map((candidate) => candidate.original)
+            );
+            await operation.commit((options) =>
+              persistence.save(updated, { ...options, assertCurrent: assertCandidates })
+            );
+            if (operation.isCurrent()) {
+              const current = liveRecords();
+              attempt.forEach((candidate, index) => {
+                if (!unchanged(candidate, current)) {
+                  reconcileCommittedSegmentVersion(
+                    current.get(candidate.segment.id),
+                    updated[index],
+                    candidate.original,
+                    candidate.segment.storageVersion
+                  );
+                  return;
+                }
+                mutation.restore(candidate.original, updated[index]);
+                mutation.prepareHistory(candidate.original);
+              });
+            }
+            return {
+              patches: updated.map((segment) => mutation.capturePatch(segment)),
+              activeSegmentId,
+              affectedCount: updated.length
+            };
+          }
+        });
+        try {
+          execution = await commands.bus.execute(command);
+          break;
+        } catch (error) {
+          if (error.name !== "ChangedTmCandidates") throw error;
         }
-      });
-      const commandExecution = await commands.bus.execute(command);
-      commands.changed();
-      try {
-        await activity.log({ threshold: matchThreshold, updatedCount: updated.length });
-      } catch (activityError) {
-        logger.warn?.("Pretranslation activity log failed.", activityError);
       }
-      presentation.renderSegments({ preserveScroll: true });
-      presentation.renderProgress();
-      try {
-        await presentation.refreshSidebar();
-      } catch (refreshError) {
-        logger.warn?.("TM pretranslation sidebar refresh failed.", refreshError);
+      if (!operation.isCurrent()) return execution || null;
+      const count = execution ? updated.length : 0;
+      const skipped = matched.length - count;
+      if (execution) {
+        commands.changed();
+        try {
+          await activity.log(
+            { threshold: matchThreshold, updatedCount: count, ...(skipped ? { skippedCount: skipped } : {}) },
+            operation
+          );
+        } catch (error) {
+          logger.warn?.("Pretranslation activity log failed.", error);
+        }
+        if (!operation.isCurrent()) return execution;
+        presentation.renderSegments({ preserveScroll: true });
+        presentation.renderProgress();
+        try {
+          await presentation.refreshSidebar();
+        } catch (error) {
+          logger.warn?.("TM pretranslation sidebar refresh failed.", error);
+        }
+        if (!operation.isCurrent()) return execution;
+        workspace.markDirty();
       }
-      workspace.markDirty();
       status.set(
-        `Pretranslated ${updated.length} segment${updated.length === 1 ? "" : "s"} at ${matchThreshold}%+; Undo is available`,
+        `Pretranslated ${count} segment${count === 1 ? "" : "s"} at ${matchThreshold}%+${execution ? "; Undo is available" : ""}${skipped ? `; skipped ${skipped} changed segment${skipped === 1 ? "" : "s"}` : ""}`,
         "saved"
       );
-      return commandExecution;
+      return execution || null;
     } catch (error) {
-      beforeSnapshots.forEach((snapshot, segmentId) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === segmentId);
-        if (!segment) return;
-        mutation.restore(segment, snapshot);
-        mutation.prepareHistory(segment);
-      });
+      if (!operation.isCurrent() || error.name === "AbortError") return null;
       presentation.renderSegments();
       presentation.renderProgress();
       presentation.renderHistory();
@@ -263,6 +335,10 @@ export function createTmPretranslationController(options) {
       pretranslateButton.disabled = false;
       pretranslateButton.setAttribute("aria-busy", "false");
     }
+  }
+
+  function pretranslate() {
+    return runProjectOperation(editorSessionStore, pretranslateCurrent);
   }
 
   const handlePretranslate = () => void pretranslate();

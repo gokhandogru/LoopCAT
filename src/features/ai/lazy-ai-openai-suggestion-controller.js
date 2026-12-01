@@ -1,4 +1,5 @@
 import { validateAiOpenAiSuggestionControllerOptions } from "./ai-openai-suggestion-controller-contract.js";
+import { runProjectOperation } from "../editor/project-operation.js";
 
 function defaultLoader() {
   return import("./install-ai-openai-suggestion-controller.js");
@@ -9,6 +10,8 @@ export function createLazyAiOpenAiSuggestionController(options, boundaries = {})
   if (typeof load !== "function") throw new TypeError("Lazy direct OpenAI suggestion requires a load function.");
   validateAiOpenAiSuggestionControllerOptions(options);
   let controllerPromise = null;
+  let controller = null;
+  const pendingOperations = new Set();
 
   function loadController() {
     if (!controllerPromise) {
@@ -25,6 +28,7 @@ export function createLazyAiOpenAiSuggestionController(options, boundaries = {})
           if (!implementation || typeof implementation.create !== "function") {
             throw new TypeError("Lazy direct OpenAI suggestion implementation is incomplete.");
           }
+          controller = implementation;
           return implementation;
         })
         .catch((error) => {
@@ -35,12 +39,30 @@ export function createLazyAiOpenAiSuggestionController(options, boundaries = {})
     return controllerPromise;
   }
 
-  async function create(...args) {
-    const implementation = await loadController();
-    return implementation.create(...args);
+  function create(...args) {
+    return runProjectOperation(options.editorSessionStore, async (operation) => {
+      pendingOperations.add(operation);
+      try {
+        const implementation = await operation.wait(loadController());
+        return await implementation.create(...args);
+      } finally {
+        pendingOperations.delete(operation);
+      }
+    });
   }
 
-  return Object.freeze({ create });
+  function cancel() {
+    let canceled = false;
+    for (const operation of pendingOperations) {
+      if (operation.isCurrent()) {
+        operation.cancel();
+        canceled = true;
+      }
+    }
+    return Boolean(controller?.cancel?.()) || canceled;
+  }
+
+  return Object.freeze({ create, cancel });
 }
 
 export function createAiOpenAiSuggestionController(options) {

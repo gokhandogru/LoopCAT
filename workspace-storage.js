@@ -856,13 +856,13 @@
     if (!manifest) await loadManifest({ create: true });
   }
 
-  async function saveProjectPackage(pkg) {
+  async function saveProjectPackage(pkg, options = {}) {
     await ensureConnected();
     if (!pkg?.project?.id) throw new Error("Project package is missing project metadata.");
     const validation = validateWorkspaceProjectPackage(pkg, pkg.project.name || "Workspace project package");
     const validatedPackage = withWorkspaceValidation(pkg, validation);
     const archive = await archives();
-    if (archive) return archive.saveProjectPackage(validatedPackage);
+    if (archive) return archive.saveProjectPackage(validatedPackage, options);
     const packagePath = projectPackagePath(validatedPackage.project);
     const savedAt = nowIso();
     const packageWithMetadata = {
@@ -918,14 +918,14 @@
     const legacy = mergeManifestAndDiscoveredProjectRefs(manifest.projects || [], discovered);
     statusProjectCache = visibleProjectRefsFromDiscovered(manifest.projects || [], discovered);
     const archive = await archives();
-    const current = archive ? (await archive.load()).projects : [];
+    const current = archive ? (await archive.load({ refresh: true })).projects : [];
     const ids = new Set(current.map((ref) => ref.id));
     return [...current, ...legacy.filter((ref) => !ids.has(ref.id))];
   }
 
   async function readProjectPackage(projectRef) {
     await ensureConnected();
-    if (projectRef.packagePath?.startsWith("loopcat-v2/")) return (await archives()).read(projectRef.packagePath);
+    if (projectRef.packagePath?.startsWith("loopcat-v2/")) return (await archives()).read(projectRef.packagePath, projectRef.digest);
     const path = projectPackagePathParts(projectRef);
     const pkg = await readJson(path);
     const validation = validateWorkspaceProjectPackage(pkg, projectRef.name || path.join("/"));

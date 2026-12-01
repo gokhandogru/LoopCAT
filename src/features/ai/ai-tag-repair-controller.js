@@ -1,4 +1,5 @@
 import { validateAiTagRepairControllerOptions } from "./ai-command-controller-contracts.js";
+import { runProjectOperation, guardProjectSegments, guardProjectEffects } from "../editor/project-operation.js";
 
 /**
  * Owns active and batch AI protected-tag repair validation, consent, scoped
@@ -11,16 +12,16 @@ import { validateAiTagRepairControllerOptions } from "./ai-command-controller-co
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
  *   selection: { getActiveSegment: () => any },
  *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[], getMissingTags: (segment: any) => any[], tagText: (tag: any) => string },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   domain: { repairSegmentTags: (options: object) => Promise<any> },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { running: boolean, promptBusy: boolean, abortController: AbortController | null, progress?: any }) => void, createAbortController?: () => AbortController },
- *   suggestions: { append: (segment: any, suggestion: object) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   suggestions: { append: (segment: any, suggestion: object, operation?: any) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { touch: (segment: any) => unknown, clearPending: (segment: any) => void, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   presentation: { renderCommandCentre: () => void, renderAiProgress: () => void, renderOutput: (text: string, options?: object) => void, renderAll: () => void, refreshSidebar: () => Promise<unknown> },
- *   activity: { logBatch: (details: object) => Promise<unknown> | unknown },
+ *   activity: { logBatch: (details: object, options?: any) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   redact: (value: any) => string,
@@ -28,6 +29,7 @@ import { validateAiTagRepairControllerOptions } from "./ai-command-controller-co
  * }} options
  */
 export function createAiTagRepairController(options) {
+  let job = null;
   const editorSessionStore = options?.editorSessionStore;
   const selection = options?.selection;
   const scope = options?.scope;
@@ -35,14 +37,14 @@ export function createAiTagRepairController(options) {
   const providers = options?.providers;
   const consent = options?.consent;
   const domain = options?.domain;
-  const lifecycle = options?.lifecycle;
+  const lifecycle = guardProjectEffects(options?.lifecycle, () => job);
   const suggestions = options?.suggestions;
   const persistence = options?.persistence;
   const mutation = options?.mutation;
-  const presentation = options?.presentation;
+  const presentation = guardProjectEffects(options?.presentation, () => job);
   const activity = options?.activity;
-  const workspace = options?.workspace;
-  const status = options?.status;
+  const workspace = guardProjectEffects(options?.workspace, () => job);
+  const status = guardProjectEffects(options?.status, () => job);
 
   validateAiTagRepairControllerOptions(options, {
     editorSessionStore,
@@ -118,10 +120,12 @@ export function createAiTagRepairController(options) {
     };
   }
 
-  async function repairActive() {
+  async function repairActiveCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const segment = selection.getActiveSegment();
+    const liveSegment = selection.getActiveSegment();
+    const segment = liveSegment ? structuredClone(liveSegment) : null;
+    const proposalGuard = guardProjectSegments(editorSessionStore, liveSegment ? [liveSegment] : []);
     if (!segment) {
       status.set("Select a segment before requesting AI tag repair.", "dirty");
       return false;
@@ -134,7 +138,7 @@ export function createAiTagRepairController(options) {
       status.set("The active segment has no target text to repair.", "dirty");
       return false;
     }
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -150,11 +154,13 @@ export function createAiTagRepairController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: ["target text", "protected tags and placeholders", "configured provider URL"]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: ["target text", "protected tags and placeholders", "configured provider URL"]
+        })
+      ))
     ) {
       status.set("AI tag repair canceled", "dirty");
       return false;
@@ -165,13 +171,17 @@ export function createAiTagRepairController(options) {
     presentation.renderCommandCentre();
     status.set("Requesting AI tag repair suggestion...");
     try {
-      const result = await domain.repairSegmentTags(providerRequest({ provider, project, segment, settings, config }));
+      const result = await job.wait(
+        domain.repairSegmentTags(providerRequest({ provider, project, segment, settings, config, signal: job.signal }))
+      );
       if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
         presentation.renderOutput("AI did not propose a different tag repair.", { uiMessage: true });
         status.set("AI did not propose a different tag repair.", "saved");
         return true;
       }
-      const saved = await suggestions.append(segment, activeSuggestion(segment, result, provider, settings));
+      proposalGuard.assertCurrent();
+      const saved = await suggestions.append(liveSegment, activeSuggestion(segment, result, provider, settings), job);
+      if (!job.isCurrent()) return Boolean(saved?.ok);
       presentation.renderOutput(result.suggestedTarget);
       if (saved?.ok) {
         status.set(
@@ -185,6 +195,7 @@ export function createAiTagRepairController(options) {
       status.set("AI tag repair suggestion could not be saved.", "dirty");
       return false;
     } catch (error) {
+      if (!job.isCurrent()) return false;
       const message = error.message || "AI tag repair failed.";
       presentation.renderOutput(message, { muted: false });
       status.set(message, "dirty");
@@ -248,10 +259,10 @@ export function createAiTagRepairController(options) {
     });
   }
 
-  async function repairBatch() {
+  async function repairBatchCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -288,27 +299,31 @@ export function createAiTagRepairController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: [
-          `${candidateSelection.candidates.length} source/target segments with protected tag mismatches`,
-          "protected tags and placeholders",
-          "configured provider URL"
-        ]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: [
+            `${candidateSelection.candidates.length} source/target segments with protected tag mismatches`,
+            "protected tags and placeholders",
+            "configured provider URL"
+          ]
+        })
+      ))
     ) {
       status.set("Batch AI tag repair canceled", "dirty");
       return false;
     }
     try {
-      await persistence.flush(project.id);
+      await job.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Save pending changes before batch AI tag repair failed", "dirty");
       return false;
     }
 
-    const snapshots = new Map(candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)]));
+    const proposalGuard = guardProjectSegments(editorSessionStore, candidateSelection.candidates);
+    const candidates = candidateSelection.candidates.map((segment) => structuredClone(segment));
     const summary = {
       total: candidateSelection.candidates.length,
       completed: 0,
@@ -336,22 +351,24 @@ export function createAiTagRepairController(options) {
     presentation.renderCommandCentre();
     status.set(`Repairing protected tags in ${summary.total} segment${summary.total === 1 ? "" : "s"} with AI...`);
     try {
-      for (const segment of candidateSelection.candidates) {
+      for (const segment of candidates) {
         if (abortController.signal.aborted) {
           summary.canceled = true;
           break;
         }
         try {
           const missingTokens = scope.getMissingTags(segment).map(scope.tagText).filter(Boolean);
-          const result = await domain.repairSegmentTags(
-            providerRequest({
-              provider,
-              project,
-              segment,
-              settings,
-              config,
-              signal: abortController.signal
-            })
+          const result = await job.wait(
+            domain.repairSegmentTags(
+              providerRequest({
+                provider,
+                project,
+                segment,
+                settings,
+                config,
+                signal: job.signal
+              })
+            )
           );
           if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
             summary.unchanged += 1;
@@ -359,13 +376,13 @@ export function createAiTagRepairController(options) {
             const suggestion = batchSuggestion(segment, result, provider, settings, missingTokens);
             segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion];
             mutation.touch(segment);
-            mutation.clearPending(segment);
             updated.push(segment);
             summary.suggested += 1;
             summary.updatedSegmentIds.push(segment.id || "");
           }
           summary.completed += 1;
         } catch (error) {
+          if (!job.isCurrent()) return false;
           if (abortController.signal.aborted || String(error?.message || "").includes("canceled")) {
             summary.canceled = true;
             break;
@@ -380,29 +397,41 @@ export function createAiTagRepairController(options) {
           presentation.renderAiProgress();
         }
       }
-      if (updated.length) await persistence.saveMany(updated);
+      if (updated.length)
+        await job.commit((writeOptions) => {
+          proposalGuard.assertCurrent();
+          return persistence.saveMany(updated, { ...writeOptions, assertCurrent: proposalGuard.assertCurrent });
+        });
+      if (!job.isCurrent()) return summary;
+      proposalGuard.publish(updated);
       let activityLogged = true;
       try {
-        await activity.logBatch({
-          provider: provider.name || settings.providerId,
-          model: settings.model,
-          mode: settings.mode,
-          repairedCount: summary.completed,
-          suggestionCount: summary.suggested,
-          unchangedCount: summary.unchanged,
-          failedCount: summary.failed,
-          skippedCount: summary.skipped,
-          canceled: summary.canceled
-        });
+        await job.commit((writeOptions) =>
+          activity.logBatch(
+            {
+              provider: provider.name || settings.providerId,
+              model: settings.model,
+              mode: settings.mode,
+              repairedCount: summary.completed,
+              suggestionCount: summary.suggested,
+              unchangedCount: summary.unchanged,
+              failedCount: summary.failed,
+              skippedCount: summary.skipped,
+              canceled: summary.canceled
+            },
+            { ...writeOptions, projectId: project.id }
+          )
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return summary;
         activityLogged = false;
         logger.warn?.("Batch AI tag repair activity log failed.", activityError);
         if (updated.length) workspace.markDirty();
       }
       if (updated.length) {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
+        mutation.prepareHistories(editorSessionStore.getSegments());
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await job.wait(presentation.refreshSidebar());
         workspace.markDirty();
       } else {
         presentation.renderAiProgress();
@@ -429,12 +458,7 @@ export function createAiTagRepairController(options) {
       );
       return summary;
     } catch (error) {
-      snapshots.forEach((snapshot, id) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === id);
-        if (!segment) return;
-        mutation.restore(segment, snapshot);
-        mutation.prepareHistory(segment);
-      });
+      if (!job.isCurrent()) return false;
       presentation.renderAll();
       const message = error.message || "Batch AI tag repair failed.";
       presentation.renderOutput(message, { muted: false });
@@ -450,13 +474,33 @@ export function createAiTagRepairController(options) {
   }
 
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
+    if (!job?.isCurrent()) return false;
     setProgress({ ...(progress || {}), canceled: true });
     presentation.renderAiProgress();
     status.set("Canceling local AI batch...", "dirty");
+    running = false;
+    promptBusy = false;
+    syncLifecycle();
+    job.cancel();
+    abortController?.abort();
     return true;
   }
 
-  return Object.freeze({ cancel, repairActive, repairBatch });
+  function run(action) {
+    if (job) return Promise.resolve(false);
+    return runProjectOperation(editorSessionStore, async (operation) => {
+      job = operation;
+      try {
+        return await action();
+      } finally {
+        if (job === operation) job = null;
+      }
+    });
+  }
+
+  return Object.freeze({
+    cancel,
+    repairActive: () => run(repairActiveCurrent),
+    repairBatch: () => run(repairBatchCurrent)
+  });
 }

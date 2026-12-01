@@ -87,6 +87,7 @@ function createHarness(createSegmentGridPresentationController, overrides = {}) 
   });
   const body = {
     children: [],
+    querySelector: overrides.querySelector,
     replaceChildren(...nodes) {
       calls.push(["replaceChildren", ...nodes]);
       if (overrides.replaceError) throw overrides.replaceError;
@@ -167,7 +168,8 @@ function createHarness(createSegmentGridPresentationController, overrides = {}) 
         return `localized:${text}`;
       }
     },
-    rowHeight: overrides.rowHeight ?? 118
+    rowHeight: overrides.rowHeight ?? 118,
+    focusFilteredOut: overrides.focusFilteredOut
   });
   return {
     activeElement,
@@ -371,6 +373,73 @@ test("SegmentGridPresentationController preserves representative primary and dow
       expectedNames
     );
   }
+});
+
+test("regex refresh restores the surviving editor caret without moving the viewport", async () => {
+  const { createSegmentGridPresentationController } = await moduleAt(
+    "src/features/editor/segment-grid-presentation-controller.js"
+  );
+  const focusCalls = [];
+  const editor = {
+    focus: (options) => focusCalls.push(["focus", options]),
+    setSelectionRange: (...range) => focusCalls.push(["range", ...range])
+  };
+  const harness = createHarness(createSegmentGridPresentationController, {
+    activeElement: {
+      matches: () => true,
+      closest: () => ({ dataset: { index: "7" } }),
+      selectionStart: 2,
+      selectionEnd: 8
+    },
+    containsActive: true,
+    indexes: [7],
+    window: { start: 0, end: 1, total: 1, indexes: [7] },
+    scrollTop: 125,
+    scrollAfterReplace: 999,
+    querySelector: (selector) => {
+      assert.match(selector, /data-index="7"/);
+      return editor;
+    },
+    focusFilteredOut: () => assert.fail("A surviving editor must retain focus")
+  });
+  harness.controller.render({ preserveScroll: true, preserveFocus: true });
+  assert.deepEqual(focusCalls, [
+    ["focus", { preventScroll: true }],
+    ["range", 2, 8]
+  ]);
+  assert.equal(harness.state.scrollTop, 125);
+});
+
+test("regex refresh moves focus to the fallback only when the focused editor disappears", async () => {
+  const { createSegmentGridPresentationController } = await moduleAt(
+    "src/features/editor/segment-grid-presentation-controller.js"
+  );
+  for (const indexes of [[], [3]]) {
+    let fallback = 0;
+    const harness = createHarness(createSegmentGridPresentationController, {
+      activeElement: {
+        matches: () => true,
+        closest: () => ({ dataset: { index: "7" } }),
+        selectionStart: 2,
+        selectionEnd: 8
+      },
+      containsActive: true,
+      indexes,
+      window: { start: 0, end: indexes.length, total: indexes.length, indexes },
+      querySelector: () => null,
+      focusFilteredOut: () => {
+        fallback++;
+      }
+    });
+    harness.controller.render({ preserveScroll: true, preserveFocus: true });
+    assert.equal(fallback, 1);
+  }
+  const elsewhere = createHarness(createSegmentGridPresentationController, {
+    activeElement: { matches: () => true },
+    containsActive: false,
+    focusFilteredOut: () => assert.fail("Do not steal focus from outside the grid")
+  });
+  elsewhere.controller.render({ preserveFocus: true });
 });
 
 test("SegmentGridPresentationController validates every boundary and exposes an immutable API", async () => {

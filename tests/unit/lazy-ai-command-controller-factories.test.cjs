@@ -139,7 +139,7 @@ test("lazy AI command controller rejects incomplete implementation and permits a
   assert.equal(loadCount, 2);
 });
 
-test("lazy AI command controller forwards cancellation requested during first-use loading", async () => {
+test("lazy AI command controller cancels first-use loading before invoking the implementation", async () => {
   const { createLazyAiCommandController } = await moduleAt("src/features/ai/lazy-ai-command-controller-factories.js");
   let resolveLoad;
   const loadGate = new Promise((resolve) => {
@@ -169,10 +169,10 @@ test("lazy AI command controller forwards cancellation requested during first-us
   assert.equal(controller.cancel(), true);
   resolveLoad({ createExampleController: () => implementation });
 
-  assert.equal(await pending, "started");
-  assert.deepEqual(calls, ["run", "cancel"]);
+  assert.equal(await pending, false);
+  assert.deepEqual(calls, []);
   assert.equal(controller.cancel(), true);
-  assert.deepEqual(calls, ["run", "cancel", "cancel"]);
+  assert.deepEqual(calls, ["cancel"]);
 });
 
 test("lazy AI command factories preserve every controller's first synchronous validation checkpoint", async () => {
@@ -212,4 +212,37 @@ test("lazy AI command controller validates loader and API configuration", async 
       }),
     /requires a factory name and API order including cancel/
   );
+});
+
+test("lazy AI controller load cannot start a job after navigation away and back to the same project", async () => {
+  const { createLazyAiCommandController } = await moduleAt("src/features/ai/lazy-ai-command-controller-factories.js");
+  const { createProjectOperationRegistry } = await moduleAt("src/features/editor/project-operation.js");
+  const project = { id: "p1" };
+  const registry = createProjectOperationRegistry(() => project);
+  let release;
+  let calls = 0;
+  const controller = createLazyAiCommandController({
+    options: { editorSessionStore: { getProject: () => project, beginOperation: registry.begin } },
+    validate() {},
+    factoryName: "createExampleController",
+    apiOrder: ["run", "cancel"],
+    load: () =>
+      new Promise((resolve) => {
+        release = resolve;
+      })
+  });
+  const pending = controller.run();
+  await new Promise(setImmediate);
+  registry.beginNavigation();
+  registry.beginNavigation();
+  release({
+    createExampleController: () => ({
+      run: () => {
+        calls++;
+      },
+      cancel: () => false
+    })
+  });
+  assert.equal(await pending, false);
+  assert.equal(calls, 0);
 });

@@ -1,0 +1,124 @@
+{
+  "platform": "win32",
+  "playwright": "1.65.0",
+  "browsers": [
+    {
+      "engine": "firefox",
+      "checks": [
+        "compact Resources library loads",
+        "Open launches a dedicated resource tab",
+        "search finds entries beyond page one",
+        "TM edit commits with the real IndexedDB repository",
+        "draft survives tab closure and saves only after explicit recovery",
+        "Save and next preserves page two and advances to the next entry",
+        "new TM entry saves",
+        "TM editor: WCAG A/AA scan",
+        "TB filter, text, definition and status work",
+        "new TB entry saves",
+        "reviewed CSV import normalizes friendly language labels",
+        "TB editor: WCAG A/AA scan",
+        "narrow RTL layout has no horizontal overflow"
+      ],
+      "errors": [],
+      "accessibility": [
+        {
+          "label": "TM editor",
+          "violations": []
+        },
+        {
+          "label": "TB editor",
+          "violations": []
+        }
+      ],
+      "fixtureStages": [
+        {
+          "label": "Resource fixture: create TM",
+          "elapsedMs": 5527
+        },
+        {
+          "label": "Resource fixture: create TB",
+          "elapsedMs": 5571
+        },
+        {
+          "label": "Resource fixture: import TM",
+          "elapsedMs": 5588
+        },
+        {
+          "label": "Resource fixture: import TB",
+          "elapsedMs": 9488
+        },
+        {
+          "label": "Resource fixture: flush fixture mutations",
+          "elapsedMs": 9798
+        },
+        {
+          "label": "Resource fixture: fixture ready",
+          "elapsedMs": 9798
+        }
+      ],
+      "startedAt": "2026-12-01T20:13:54.131Z",
+      "version": "159.0",
+      "status": "passed",
+      "finishedAt": "2026-12-01T20:14:22.278Z"
+    },
+    {
+      "engine": "webkit",
+      "checks": [
+        "compact Resources library loads",
+        "Open launches a dedicated resource tab",
+        "search finds entries beyond page one",
+        "TM edit commits with the real IndexedDB repository",
+        "draft survives tab closure and saves only after explicit recovery",
+        "Save and next preserves page two and advances to the next entry",
+        "new TM entry saves",
+        "TM editor: WCAG A/AA scan",
+        "TB filter, text, definition and status work",
+        "new TB entry saves",
+        "reviewed CSV import normalizes friendly language labels",
+        "TB editor: WCAG A/AA scan",
+        "narrow RTL layout has no horizontal overflow"
+      ],
+      "errors": [],
+      "accessibility": [
+        {
+          "label": "TM editor",
+          "violations": []
+        },
+        {
+          "label": "TB editor",
+          "violations": []
+        }
+      ],
+      "fixtureStages": [
+        {
+          "label": "Resource fixture: create TM",
+          "elapsedMs": 1320
+        },
+        {
+          "label": "Resource fixture: create TB",
+          "elapsedMs": 2001
+        },
+        {
+          "label": "Resource fixture: import TM",
+          "elapsedMs": 2218
+        },
+        {
+          "label": "Resource fixture: import TB",
+          "elapsedMs": 57172
+        },
+        {
+          "label": "Resource fixture: flush fixture mutations",
+          "elapsedMs": 58188
+        },
+        {
+          "label": "Resource fixture: fixture ready",
+          "elapsedMs": 58188
+        }
+      ],
+      "startedAt": "2026-12-01T20:14:23.112Z",
+      "version": "27.2",
+      "status": "passed",
+      "finishedAt": "2026-12-01T20:15:36.277Z"
+    }
+  ]
+}

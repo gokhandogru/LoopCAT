@@ -318,7 +318,7 @@ test("active AI terminology application routes glossary and protected tokens and
   assert.deepEqual(harness.statuses.at(-1), ["AI terminology suggestion ready for review", "saved"]);
 });
 
-test("active AI terminology application restores exact state after suggestion persistence failure", async () => {
+test("active AI terminology application keeps live state unchanged after suggestion persistence failure", async () => {
   const { createAiTerminologyApplicationController } = await loadFactory();
   const harness = createHarness(createAiTerminologyApplicationController, {
     appendError: new Error("suggestion write failed")
@@ -329,7 +329,7 @@ test("active AI terminology application restores exact state after suggestion pe
   assert.deepEqual(harness.getActive(), before);
   assert.equal(
     harness.calls.some(([name]) => name === "prepareHistory"),
-    true
+    false
   );
   assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
 });
@@ -359,7 +359,7 @@ test("batch AI terminology application selects translated unlocked drafts and re
   );
 });
 
-test("mid-batch AI terminology cancellation preserves completed suggestions and saves the partial result", async () => {
+test("mid-batch AI terminology cancellation discards unsaved proposals and releases lifecycle", async () => {
   const { createAiTerminologyApplicationController } = await loadFactory();
   let requestCount = 0;
   let secondStarted = false;
@@ -384,14 +384,19 @@ test("mid-batch AI terminology cancellation preserves completed suggestions and 
   assert.equal(harness.controller.cancel(), true);
   const result = await pending;
 
-  assert.equal(result.canceled, true);
-  assert.equal(result.completed, 1);
-  assert.equal(result.suggested, 1);
-  assert.deepEqual(harness.calls.find(([name]) => name === "saveMany")[1], ["s1"]);
+  assert.equal(result, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "saveMany"),
+    false
+  );
+  assert.equal(harness.getSegments()[0].aiSuggestions.length, 0);
   assert.equal(harness.lifecycleStates.at(-1).hasAbortController, false);
+  assert.equal(harness.lifecycleStates.at(-1).running, false);
+  assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
+  assert.match(harness.statuses.at(-1)[0], /canceled/);
 });
 
-test("primary batch AI terminology persistence failure restores every candidate and cleans lifecycle state", async () => {
+test("primary batch AI terminology persistence failure leaves every live candidate unchanged and cleans lifecycle state", async () => {
   const { createAiTerminologyApplicationController } = await loadFactory();
   const harness = createHarness(createAiTerminologyApplicationController, {
     saveError: new Error("batch write failed"),
@@ -405,7 +410,7 @@ test("primary batch AI terminology persistence failure restores every candidate 
   assert.deepEqual(harness.getSegments(), before);
   assert.deepEqual(
     harness.calls.filter(([name]) => name === "restore").map(([, id]) => id),
-    ["s1", "unchanged", "no-terms", "failed"]
+    []
   );
   assert.equal(harness.lifecycleStates.at(-1).running, false);
   assert.equal(harness.lifecycleStates.at(-1).promptBusy, false);
@@ -430,7 +435,7 @@ test("secondary batch AI terminology activity failure keeps saved suggestions du
   );
   assert.equal(
     harness.calls.some(([name]) => name === "replaceSegments"),
-    true
+    false
   );
   assert.equal(harness.warnings.length, 1);
   assert.deepEqual(harness.statuses.at(-1)[1], "dirty");

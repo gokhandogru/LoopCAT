@@ -27,7 +27,8 @@ Use this page to distinguish current product documentation from dated research a
 
 ## Release Records And Evidence
 
-- [Current development preview: 0.0.4-dev.20261130.2](releases/0.0.4-dev.20261130.2.md) — free live tutorial invitations and feedback, local reminder preferences, and release limits.
+- [Current development preview: 0.0.4-dev.20261201.1](releases/0.0.4-dev.20261201.1.md) — 14 codebase repairs covering saving, navigation, AI/TM work, credentials, native exports, search and scale.
+- [November 30 tutorial preview](releases/0.0.4-dev.20261130.2.md) — free live tutorial invitations and feedback, local reminder preferences, and release limits.
 - [Earlier November 30 preview](releases/0.0.4-dev.20261130.1.md) — translation assignments and returns, shared LoopCAT Pro package exchange, large-import index repair, and TM/TB lookup verification.
 - [November 27 preview](releases/0.0.4-dev.20261127.1.md) — project sorting and audiovisual translation.
 - [Historical LoopCAT 0.0.3 prerelease](releases/0.0.3-prerelease.md) — July tag and superseded August mirror history.

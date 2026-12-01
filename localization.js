@@ -1222,6 +1222,48 @@ function parseHtml(text) {
   };
 }
 
+// Document export is separate from the renderer's UI sanitizer. Work only in
+// detached parser documents, and rebuild protected markup from original nodes.
+// Translations can change text and known linguistic attributes, never introduce
+// elements, active attributes, URLs, or structural boundaries.
+function reconstructHtmlChildren(doc, original, translated) {
+  const linguisticAttributes = new Set(["alt", "title", "placeholder", "aria-label", "aria-description"]);
+  const opaque = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META", "BASE", "SVG", "MATH", "TEMPLATE"]);
+  const signature = (node) => {
+    if (node.nodeType === Node.COMMENT_NODE) return JSON.stringify(["comment", node.nodeValue]);
+    if (node.nodeType !== Node.ELEMENT_NODE) return JSON.stringify([node.nodeType, node.nodeValue]);
+    return JSON.stringify([node.namespaceURI, node.localName, Array.from(node.attributes, (attribute) =>
+      [attribute.namespaceURI, attribute.name, linguisticAttributes.has(attribute.name) ? null : attribute.value]
+    ).sort((left, right) => left[1].localeCompare(right[1]))]);
+  };
+  const available = new Map();
+  for (const child of original.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) continue;
+    const key = signature(child);
+    if (!available.has(key)) available.set(key, []);
+    available.get(key).push(child);
+  }
+  const children = [];
+  for (const child of translated.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) { children.push(doc.createTextNode(child.nodeValue)); continue; }
+    const originals = available.get(signature(child));
+    const source = originals?.shift();
+    if (!source) throw new Error("HTML protected markup was added, removed, moved or changed. Preserve the original tags and non-translatable attributes.");
+    const copy = source.cloneNode(true);
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      if (opaque.has(source.tagName)) {
+        if (!source.isEqualNode(child)) throw new Error("HTML protected objects and executable content cannot be translated.");
+      } else {
+        for (const name of linguisticAttributes) if (child.hasAttribute(name)) copy.setAttribute(name, child.getAttribute(name));
+        copy.replaceChildren(...reconstructHtmlChildren(doc, source, child));
+      }
+    }
+    children.push(copy);
+  }
+  if ([...available.values()].some((nodes) => nodes.length)) throw new Error("HTML protected markup is missing. Preserve every original inline element.");
+  return children;
+}
+
 function buildHtml(segments, structure = null) {
   const source = structure?.source || segments.find((segment) => segment.structure?.htmlSource)?.structure?.htmlSource;
   if (!source) {
@@ -1246,14 +1288,10 @@ function buildHtml(segments, structure = null) {
       return;
     }
     if (item.kind === "text") { item.node.nodeValue = value; return; }
-    const safeFragment = window.CatHan?.appRuntime?.safeHtml?.fragment?.(value, doc);
-    if (safeFragment) {
-      item.element.replaceChildren(safeFragment);
-      return;
-    }
     const fragmentInput = window.CatHan?.appRuntime?.safeHtml?.trusted?.(`<body>${value}</body>`) || `<body>${value}</body>`;
     const fragmentDocument = parser.parseFromString(fragmentInput, "text/html");
-    item.element.replaceChildren(...Array.from(fragmentDocument.body.childNodes));
+    if (fragmentDocument.head.childNodes.length) throw new Error("HTML translation cannot introduce document metadata.");
+    item.element.replaceChildren(...reconstructHtmlChildren(doc, item.element, fragmentDocument.body));
   });
   for (const meta of doc.querySelectorAll("meta[charset]")) meta.setAttribute("charset", "utf-8");
   for (const meta of doc.querySelectorAll('meta[http-equiv="Content-Type" i]')) meta.setAttribute("content", "text/html; charset=utf-8");

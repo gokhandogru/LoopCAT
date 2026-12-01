@@ -35,12 +35,19 @@ export function createProjectDeletionController(options) {
     if (!project) return false;
     const ok = confirmation.ask(`Move project "${text.safe(project.name)}" and all of its files to Trash?`);
     if (!ok) return false;
+    const transition =
+      session.beginNavigation && session.getProject()?.id === project.id ? session.beginNavigation() : null;
+    const isCurrent = () => !transition || transition.isCurrent();
     try {
+      if (transition) await transition.settle();
+      if (!isCurrent()) return false;
       await autosave.flush(project.id);
+      if (!isCurrent()) return false;
       if (test.projectDeleteFails(project)) throw new Error("Simulated project delete failure");
       const command = commands.createProjectDelete({ projectId: project.id });
       if (!command) throw new Error("The reversible project deletion service is unavailable.");
       await commands.execute(command);
+      if (!isCurrent()) return true;
       commandState.selectProject(project.id);
       workspace.clear(project.id);
       if (session.getProject()?.id === project.id) {
@@ -50,12 +57,16 @@ export function createProjectDeletionController(options) {
         navigation.clearSelection();
       }
       await projects.load(false);
+      if (!isCurrent()) return true;
       status.set("Project moved to Trash. Undo is available.", "saved");
       history.render();
       return true;
     } catch (error) {
+      if (!isCurrent()) return false;
       status.set(error.message || "Project delete failed", "dirty");
       return false;
+    } finally {
+      transition?.complete?.();
     }
   }
 
@@ -63,8 +74,13 @@ export function createProjectDeletionController(options) {
     if (!session.getProject() || !documentInfo) return false;
     const ok = confirmation.ask(`Move file "${text.safe(documentInfo.name)}" to Trash?`);
     if (!ok) return false;
+    const transition = session.beginNavigation?.();
+    const isCurrent = () => !transition || transition.isCurrent();
     try {
+      if (transition) await transition.settle();
+      if (!isCurrent()) return false;
       await autosave.flush(session.getProject().id);
+      if (!isCurrent()) return false;
       if (test.documentDeleteFails(documentInfo)) throw new Error("Simulated file delete failure");
       const command = commands.createDocumentDelete({
         project: session.getProject(),
@@ -72,6 +88,7 @@ export function createProjectDeletionController(options) {
       });
       if (!command) throw new Error("The reversible file deletion service is unavailable.");
       const commandResult = await commands.execute(command);
+      if (!isCurrent()) return true;
       commandState.selectProject(session.getProject().id);
       session.replaceProject(commandResult.result.project);
       session.replaceProjects(
@@ -79,7 +96,9 @@ export function createProjectDeletionController(options) {
           .getProjects()
           .map((project) => (project.id === session.getProject().id ? session.getProject() : project))
       );
-      session.replaceSegments(histories.prepare(await segments.list(session.getProject().id)));
+      const currentSegments = await segments.list(session.getProject().id);
+      if (!isCurrent()) return true;
+      session.replaceSegments(histories.prepare(currentSegments));
       navigation.selectDocument({ documentId: "" });
       const activeIndex = session.getSegments().length ? 0 : -1;
       navigation.selectSegment({
@@ -94,12 +113,15 @@ export function createProjectDeletionController(options) {
           documentId: documentInfo.id,
           fileName: documentInfo.name
         });
+        if (!isCurrent()) return true;
       } catch (activityError) {
+        if (!isCurrent()) return true;
         fileDeleteActivityFailed = true;
         logger.warn("File delete activity log failed.", activityError);
         workspace.mark();
       }
       await summaries.refresh();
+      if (!isCurrent()) return true;
       home.show();
       status.set(
         fileDeleteActivityFailed
@@ -110,8 +132,11 @@ export function createProjectDeletionController(options) {
       history.render();
       return true;
     } catch (error) {
+      if (!isCurrent()) return false;
       status.set(error.message || "File delete failed", "dirty");
       return false;
+    } finally {
+      transition?.complete?.();
     }
   }
 

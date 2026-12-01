@@ -5357,8 +5357,10 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       await workspacePackageSaveController.chooseFolder();
       assert(
         !state.workspaceDirtyProjectIds.has(project.id),
-        "workspace folder connection keeps local projects clean when the folder already has their package"
+        "workspace folder coverage does not invent a missing-copy marker for an existing legacy package"
       );
+      const legacyFreshness = await storageApi.checkProjectPackageFreshness(project.id, (await workspaceStorage.listProjectPackages())[0]);
+      assert(!legacyFreshness.allowed && !legacyFreshness.canSave, "an unverified legacy reference is not a clean baseline or permission to overwrite the folder");
     } finally {
       workspaceStorage.chooseWorkspaceFolder = originalConnectChooseWorkspaceFolder;
       workspaceStorage.listProjectPackages = originalConnectListWorkspacePackages;
@@ -5380,13 +5382,39 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const beforeUnloadResult = window.dispatchEvent(beforeUnloadEvent);
     assert(!beforeUnloadResult && beforeUnloadEvent.defaultPrevented && beforeUnloadEvent.returnValue === false, "workspace dirty packages warn before closing");
 
+    function verifiedWorkspaceMock(savedPackages, writableProjectIds = [project.id]) {
+      const references = new Map();
+      const writableIds = new Set(writableProjectIds);
+      const workspaceId = crypto.randomUUID();
+      return {
+        list: async () => {
+          // Other scenarios deliberately retain invalid legacy/recovery rows.
+          // Their existing unverified folder copies must stay protected, rather
+          // than making this focused save fixture an empty folder for all data.
+          const unrelated = (await storageApi.getAll("projects"))
+            .filter(record => !writableIds.has(record.id) && !references.has(record.id))
+            .map(record => ({ id: record.id, name: record.name, packagePath: `legacy/${record.id}.loopcat.json`, verified: false }));
+          return [...references.values(), ...unrelated];
+        },
+        save: async (pkg, options = {}) => {
+          const previous = references.get(pkg.project.id);
+          assert(options.expectedReference?.digest === previous?.digest && options.expectedReference?.packagePath === previous?.packagePath, "workspace writer receives the exact preflight reference");
+          const bytes = new TextEncoder().encode(JSON.stringify(pkg));
+          const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+          const reference = { id: pkg.project.id, name: pkg.project.name, workspaceId, packagePath: `mock/${pkg.project.id}/${crypto.randomUUID()}.loopcat.zip`, digest, verified: true };
+          references.set(pkg.project.id, reference);
+          savedPackages.push(pkg);
+          return { ...reference, manifest: { projects: [...references.values()] }, savedAt: new Date().toISOString(), validationReportSaved: true };
+        }
+      };
+    }
     const originalSaveProjectPackage = workspaceStorage.saveProjectPackage;
     const originalGetWorkspaceStatus = workspaceStorage.getStatus;
+    const originalSaveListWorkspacePackages = workspaceStorage.listProjectPackages;
     const savedWorkspacePackages = [];
-    workspaceStorage.saveProjectPackage = async (pkg) => {
-      savedWorkspacePackages.push(pkg);
-      return { manifest: {}, packagePath: `mock/${pkg.project.id}.loopcat.json`, savedAt: new Date().toISOString() };
-    };
+    const recoveryWorkspaceMock = verifiedWorkspaceMock(savedWorkspacePackages);
+    workspaceStorage.saveProjectPackage = recoveryWorkspaceMock.save;
+    workspaceStorage.listProjectPackages = recoveryWorkspaceMock.list;
     workspaceStorage.getStatus = async () => ({ ...state.workspaceStatus, projectCount: savedWorkspacePackages.length });
     try {
       state.workspaceRecoveryProjectIds = new Set([project.id]);
@@ -5424,15 +5452,20 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       );
       els.workspaceMenu.removeAttribute("open");
       els.workspaceRecoverySaveBtn.click();
-      await waitFor(() => !state.workspaceDirtyProjectIds.has(project.id), "workspace recovery panel save");
+      // Authoritative freshness can enqueue other local projects as well. A
+      // cleared first-project marker does not mean the complete batch settled.
+      await waitFor(() => !state.workspaceAutosaving && !state.workspaceDirtyProjectIds.has(project.id), "workspace recovery panel save batch completion");
       assert(els.workspaceRecoveryPanel.classList.contains("hidden"), "workspace recovery panel hides after saved packages are written");
       workspaceDirtyStateController.mark(project.id);
       await workspacePackageSaveController.autosaveDirty();
     } finally {
       workspaceStorage.saveProjectPackage = originalSaveProjectPackage;
       workspaceStorage.getStatus = originalGetWorkspaceStatus;
+      workspaceStorage.listProjectPackages = originalSaveListWorkspacePackages;
     }
-    assert(savedWorkspacePackages.some((pkg) => pkg.project.id === project.id && pkg.segments.some((segment) => segment.target === switchText)) && !state.workspaceDirtyProjectIds.has(project.id), "background workspace autosave saves dirty inactive project packages");
+    const savedInactiveWorkspaceTarget = savedWorkspacePackages.some((pkg) => pkg.project.id === project.id && pkg.segments.some((segment) => segment.target === switchText));
+    const inactiveWorkspaceClean = !state.workspaceDirtyProjectIds.has(project.id);
+    assert(savedInactiveWorkspaceTarget && inactiveWorkspaceClean, "background workspace autosave saves dirty inactive project packages" + (savedInactiveWorkspaceTarget && inactiveWorkspaceClean ? "" : ` (${JSON.stringify({ savedExpectedTarget: savedInactiveWorkspaceTarget, clean: inactiveWorkspaceClean, autosaving: state.workspaceAutosaving, expectedTarget: switchText, savedTargets: savedWorkspacePackages.filter(pkg => pkg.project.id === project.id).map(pkg => pkg.segments.map(segment => segment.target)) })})`));
     assert(!workspaceDirtyStateController.readStored().includes(project.id), "workspace autosave clears persisted dirty marker");
 
     await projectOpenController.open(project.id);
@@ -5441,10 +5474,10 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const pendingWorkspaceAutosavePackages = [];
     const originalPendingWorkspaceAutosaveSave = workspaceStorage.saveProjectPackage;
     const originalPendingWorkspaceAutosaveStatus = workspaceStorage.getStatus;
-    workspaceStorage.saveProjectPackage = async (pkg) => {
-      pendingWorkspaceAutosavePackages.push(pkg);
-      return { manifest: {}, packagePath: `mock/${pkg.project.id}.loopcat.json`, savedAt: new Date().toISOString() };
-    };
+    const originalPendingWorkspaceAutosaveList = workspaceStorage.listProjectPackages;
+    const pendingWorkspaceMock = verifiedWorkspaceMock(pendingWorkspaceAutosavePackages);
+    workspaceStorage.saveProjectPackage = pendingWorkspaceMock.save;
+    workspaceStorage.listProjectPackages = pendingWorkspaceMock.list;
     workspaceStorage.getStatus = async () => ({ ...state.workspaceStatus, projectCount: pendingWorkspaceAutosavePackages.length });
     try {
       const pendingWorkspaceAutosaveSegment = editorSessionStore.getSegments()[0];
@@ -5472,6 +5505,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     } finally {
       workspaceStorage.saveProjectPackage = originalPendingWorkspaceAutosaveSave;
       workspaceStorage.getStatus = originalPendingWorkspaceAutosaveStatus;
+      workspaceStorage.listProjectPackages = originalPendingWorkspaceAutosaveList;
       workspaceDirtyStateController.clearAll();
     }
 
@@ -5484,10 +5518,10 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const workspaceSaveActivityPackages = [];
     const originalWorkspaceSaveActivitySave = workspaceStorage.saveProjectPackage;
     const originalWorkspaceSaveActivityStatus = workspaceStorage.getStatus;
-    workspaceStorage.saveProjectPackage = async (pkg) => {
-      workspaceSaveActivityPackages.push(pkg);
-      return { manifest: {}, packagePath: `mock/${pkg.project.id}.loopcat.json`, savedAt: new Date().toISOString() };
-    };
+    const originalWorkspaceSaveActivityList = workspaceStorage.listProjectPackages;
+    const activityWorkspaceMock = verifiedWorkspaceMock(workspaceSaveActivityPackages);
+    workspaceStorage.saveProjectPackage = activityWorkspaceMock.save;
+    workspaceStorage.listProjectPackages = activityWorkspaceMock.list;
     workspaceStorage.getStatus = async () => ({ ...state.workspaceStatus, projectCount: workspaceSaveActivityPackages.length });
     try {
       segmentTargetStateService.setHiddenField(state, WORKSPACE_SAVE_ACTIVITY_FAILURE_TEST_FLAG, true);
@@ -5502,6 +5536,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       Reflect.deleteProperty(state, WORKSPACE_SAVE_ACTIVITY_FAILURE_TEST_FLAG);
       workspaceStorage.saveProjectPackage = originalWorkspaceSaveActivitySave;
       workspaceStorage.getStatus = originalWorkspaceSaveActivityStatus;
+      workspaceStorage.listProjectPackages = originalWorkspaceSaveActivityList;
       workspaceDirtyStateController.clearAll();
     }
 
@@ -5510,6 +5545,8 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const workspaceWriteFailureActivityCount = (await listActivityEvents(project.id))
       .filter((event) => event.type === "workspace-save" && event.summary === "Project package saved to workspace folder").length;
     const originalWorkspaceWriteFailureSave = workspaceStorage.saveProjectPackage;
+    const originalWorkspaceWriteFailureList = workspaceStorage.listProjectPackages;
+    workspaceStorage.listProjectPackages = async () => [];
     workspaceStorage.saveProjectPackage = async () => {
       throw new Error("Simulated workspace package write failure");
     };
@@ -5529,6 +5566,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       );
     } finally {
       workspaceStorage.saveProjectPackage = originalWorkspaceWriteFailureSave;
+      workspaceStorage.listProjectPackages = originalWorkspaceWriteFailureList;
       workspaceDirtyStateController.clearAll();
     }
     await projectActivityController.log("qa-run", "Activity dirty regression", { source: "workflow-test" });
@@ -5548,10 +5586,10 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const invalidPackageSaves = [];
     const originalInvalidSaveProjectPackage = workspaceStorage.saveProjectPackage;
     const originalInvalidGetWorkspaceStatus = workspaceStorage.getStatus;
-    workspaceStorage.saveProjectPackage = async (pkg) => {
-      invalidPackageSaves.push(pkg);
-      return { manifest: {}, packagePath: `mock/${pkg.project.id}.loopcat.json`, savedAt: new Date().toISOString() };
-    };
+    const originalInvalidListWorkspacePackages = workspaceStorage.listProjectPackages;
+    const invalidWorkspaceMock = verifiedWorkspaceMock(invalidPackageSaves, [project.id, invalidWorkspaceProject.id]);
+    workspaceStorage.saveProjectPackage = invalidWorkspaceMock.save;
+    workspaceStorage.listProjectPackages = invalidWorkspaceMock.list;
     workspaceStorage.getStatus = async () => ({ ...state.workspaceStatus, connected: true });
     try {
       let invalidWorkspaceSaveRejected = false;
@@ -5564,9 +5602,11 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       assert(!invalidPackageSaves.length && state.workspaceDirtyProjectIds.has(invalidWorkspaceProject.id), "invalid workspace package is not written or marked clean");
       workspaceDirtyStateController.mark(project.id);
       const expectedAutosaveWarnings = [];
+      const observedAutosaveWarnings = [];
       const originalConsoleWarn = console.warn;
       console.warn = (...args) => {
         const text = args.map((arg) => arg?.message || String(arg)).join(" ");
+        observedAutosaveWarnings.push(text);
         if (text.includes("Cannot save project package to workspace")) {
           expectedAutosaveWarnings.push(text);
           return;
@@ -5585,10 +5625,11 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
           els.saveStatus.textContent.includes("background workspace save"),
         "background workspace autosave continues after an invalid dirty package"
       );
-      assert(expectedAutosaveWarnings.length === 1, "background workspace autosave records expected invalid package warning");
+      assert(expectedAutosaveWarnings.length === 1, "background workspace autosave records expected invalid package warning" + (expectedAutosaveWarnings.length === 1 ? "" : ` (${JSON.stringify({ expected: expectedAutosaveWarnings, observed: observedAutosaveWarnings, dirty: [...state.workspaceDirtyProjectIds] })})`));
     } finally {
       workspaceStorage.saveProjectPackage = originalInvalidSaveProjectPackage;
       workspaceStorage.getStatus = originalInvalidGetWorkspaceStatus;
+      workspaceStorage.listProjectPackages = originalInvalidListWorkspacePackages;
       await deleteProject(invalidWorkspaceProject.id);
       workspaceDirtyStateController.clear(invalidWorkspaceProject.id);
       await projectCollectionLoadController.load(false);
@@ -5646,6 +5687,13 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     try { restoreDirtyResult = await projectImportRestoreController.restoreBackupData(restoreDirtyBackup); }
     finally { window.confirm = originalRestoreConfirm; }
     assert(restoreDirtyResult && restoreDirtyBackup.projects.every((item) => state.workspaceDirtyProjectIds.has(item.id)) && state.lastValidationReport?.risky?.some((item) => item.includes("must be saved to the workspace folder")), "manual backup restore marks connected workspace packages dirty");
+
+    // Keep a last-known connected status while the isolated fixture has no
+    // directory handle. This exercises an unavailable-folder failure without
+    // allowing it to suppress independent committed-resource propagation.
+    state.workspaceStatus = { ...state.workspaceStatus, connected: true, mode: "workspace-folder", name: "Unavailable Mock Workspace" };
+    const unavailableFolderReadSucceeded = await workspaceStorage.listProjectPackages().then(() => true, () => false);
+    assert(!unavailableFolderReadSucceeded, "resource refresh fixture exercises an unavailable workspace folder");
 
     workspaceDirtyStateController.clearAll();
     els.tmResourceNameInput.value = "Workflow TM";
@@ -5834,7 +5882,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const originalGetWorkspaceStatusForUnreadablePackage = workspaceStorage.getStatus;
     const originalWorkspaceStatus = state.workspaceStatus;
     workspaceStorage.listProjectPackages = async () => [{ id: "bad-workspace-package", name: "Bad Workspace Package Bearer workspace-sync-label-token-that-must-not-appear", packagePath: "projects/bad/project.loopcat.json" }];
-    workspaceStorage.readProjectPackage = async () => ({ app: "LoopCAT", type: "project-package", version: 1 });
+    workspaceStorage.readProjectPackage = async () => ({ app: "LoopCAT", type: "project-package", version: 1, project: { id: "bad-workspace-package" } });
     workspaceStorage.getStatus = async () => ({
       ...state.workspaceStatus,
       skippedProjectCount: 1,
@@ -5911,11 +5959,11 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     });
     const workspaceWarningPackage = await projectExportBuildService.buildProjectPackage(workspaceWarningProject, []);
     await deleteProject(workspaceWarningProject.id);
-    workspaceStorage.listProjectPackages = async () => [{
-      id: workspaceWarningPackage.project.id,
-      name: workspaceWarningPackage.project.name,
-      packagePath: `projects/${workspaceWarningPackage.project.id}/project.loopcat.json`
-    }];
+    // This is a new remote project, not the local deletion tombstone above.
+    workspaceWarningPackage.project.id = `workspace-remote-warning-${Date.now()}`;
+    const warningSyncMock = verifiedWorkspaceMock([]);
+    const warningSyncReference = await warningSyncMock.save(workspaceWarningPackage, { expectedReference: null });
+    workspaceStorage.listProjectPackages = async () => [warningSyncReference];
     workspaceStorage.readProjectPackage = async () => workspaceWarningPackage;
     state.workspaceStatus = { supported: true, connected: true, mode: "workspace-folder", name: "Mock Workspace", lastSyncedAt: "", projectCount: 1, resourceCount: 0, backupCount: 0 };
     try {
@@ -5938,26 +5986,33 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
     const originalDirtySyncReadWorkspacePackage = workspaceStorage.readProjectPackage;
     const originalDirtySyncWorkspaceStatus = state.workspaceStatus;
     let dirtySyncReadCount = 0;
-    workspaceStorage.listProjectPackages = async () => [{ id: project.id, name: project.name, packagePath: `projects/${project.id}/project.loopcat.json` }];
+    const dirtySyncPackage = await projectExportBuildService.buildProjectPackage(project);
+    const dirtySyncMock = verifiedWorkspaceMock([]);
+    const dirtySyncReference = await dirtySyncMock.save(dirtySyncPackage, { expectedReference: null });
+    await storageApi.acknowledgeProjectPackage(await storageApi.getProjectPackageSnapshot(project.id), dirtySyncReference);
+    const dirtySyncOriginal = (await getProjectSegments(project.id))[0];
+    const dirtySyncNewer = { ...dirtySyncOriginal, target: `Newer local work ${Date.now()}`, revision: Number(dirtySyncOriginal.revision || 0) + 1 };
+    await saveSegment(dirtySyncNewer);
+    workspaceStorage.listProjectPackages = async () => [dirtySyncReference];
     workspaceStorage.readProjectPackage = async () => {
       dirtySyncReadCount += 1;
-      return { app: "LoopCAT", type: "project-package", version: 1 };
+      return dirtySyncPackage;
     };
     state.workspaceStatus = { supported: true, connected: true, mode: "workspace-folder", name: "Mock Workspace", lastSyncedAt: "", projectCount: 1, resourceCount: 0, backupCount: 0 };
     workspaceDirtyStateController.clearAll();
-    workspaceDirtyStateController.mark(project.id);
     try {
       await workspaceSyncController.sync();
       assert(
-        dirtySyncReadCount === 0 &&
-          state.workspaceDirtyProjectIds.has(project.id) &&
-          state.lastValidationReport?.warnings?.some((item) => item.includes("unsaved folder changes")),
-        "workspace sync skips dirty local packages instead of overwriting them"
+        dirtySyncReadCount === 1 &&
+          (await getProjectSegments(project.id)).find(segment => segment.id === dirtySyncOriginal.id)?.target === dirtySyncNewer.target &&
+          state.lastValidationReport?.warnings?.some((item) => item.includes("Local work changed")),
+        "workspace sync preserves newer durable local work even when its UI dirty marker is missing"
       );
     } finally {
       workspaceStorage.listProjectPackages = originalDirtySyncListWorkspacePackages;
       workspaceStorage.readProjectPackage = originalDirtySyncReadWorkspacePackage;
       state.workspaceStatus = originalDirtySyncWorkspaceStatus;
+      await saveSegment({ ...dirtySyncOriginal, storageVersion: dirtySyncNewer.storageVersion, revision: dirtySyncNewer.revision + 1 });
     }
 
     await projectCollectionLoadController.load(false);

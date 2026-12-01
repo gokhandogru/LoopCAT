@@ -11,7 +11,7 @@
  *     replaceActivityEvents: (events: unknown) => unknown
  *   },
  *   repository: {
- *     record: (activity: unknown) => Promise<unknown> | unknown,
+ *     record: (activity: unknown, options?: any) => Promise<unknown> | unknown,
  *     list: (projectId: unknown) => Promise<unknown> | unknown
  *   },
  *   workspace: { mark: (projectId: unknown) => unknown },
@@ -68,15 +68,28 @@ export function createProjectActivityController(options) {
     throw new TypeError("ProjectActivityController requires optional-activity test boundaries.");
   }
 
-  async function log(type, summary, detail = {}, project = session.getProject()) {
+  async function log(type, summary, detail = {}, project = session.getProject(), writeOptions = {}) {
     if (!project) return null;
-    const event = await repository.record({ projectId: project.id, type, summary, detail });
-    if (event && session.getProject()?.id === project.id) {
+    const event = await repository.record({ projectId: project.id, type, summary, detail }, writeOptions);
+    if (event && !writeOptions.signal?.aborted && session.getProject()?.id === project.id) {
       session.prependActivityEvent(event);
       reminder.render();
     }
     workspace.mark(project.id);
     return event;
+  }
+
+  function logOperation(type, summary, detail, operation = {}) {
+    if (typeof operation.commit === "function") {
+      return operation.commit((options) => log(type, summary, detail, { id: operation.projectId }, options));
+    }
+    return log(
+      type,
+      summary,
+      detail,
+      operation.projectId ? { id: operation.projectId } : session.getProject(),
+      operation
+    );
   }
 
   function draft(project, type, summary, detail = {}) {
@@ -132,5 +145,5 @@ export function createProjectActivityController(options) {
     return activityLogged ? mode : "dirty";
   }
 
-  return Object.freeze({ log, draft, logOptional, logOptionalForProject, appendWarning, statusMode });
+  return Object.freeze({ log, logOperation, draft, logOptional, logOptionalForProject, appendWarning, statusMode });
 }

@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { verifyReviewedContracts } = require("./verify-review-contracts.cjs");
 
 const root = path.resolve(__dirname, "..");
 const failures = [];
@@ -1776,7 +1777,6 @@ for (const snippet of [
   "const commandResult = await commands.execute(command);",
   "session.replaceProject(commandResult.result.project);",
   ".map((project) => (project.id === session.getProject().id ? session.getProject() : project))",
-  "session.replaceSegments(histories.prepare(await segments.list(session.getProject().id)));",
   'navigation.selectDocument({ documentId: "" });',
   "const activeIndex = session.getSegments().length ? 0 : -1;",
   'segmentId: session.getSegments()[activeIndex]?.id || ""',
@@ -2121,16 +2121,11 @@ for (const snippet of [
   "async function open(projectId)",
   "await autosave.flush();",
   "await repository.getProject(projectId)",
-  'command.setProjectId(session.getProject()?.id || projectId || "");',
   "prepared ? prepared.segments : await repository.listSegments(projectId)",
   "session.replaceSegments(",
   "prepared ? prepared.activity : await repository.listActivity(projectId)",
   "await options.preload.take(projectId)",
-  "await terms.refresh();",
-  "const activeIndex = session.getSegments().length ? 0 : -1;",
   "await filters.ready();",
-  "await filters.restore(session.getProject()?.id || projectId);",
-  "navigation.open(session.getProject()?.id || projectId, activeIndex);",
   "presentation.renderAll();",
   'if (context.getView() === "editor") await context.refreshEditor();',
   "return Object.freeze({ open });"
@@ -2154,9 +2149,7 @@ for (const boundary of [
   "listSegments: getProjectSegments",
   "listActivity: listActivityEvents",
   "histories: { prepare: (...args) => segmentTargetStateService.prepareHistories(...args) }",
-  "terms: { refresh: projectTermRefreshController.refresh }",
   "ready: () => filterPresetReady",
-  "restore: (projectId) => filterPresetController?.restoreForProject?.(projectId)",
   "open: (...args) => applicationNavigation?.openProject?.(...args)",
   "presentation: { renderAll: applicationAggregatePresentationController.render }",
   "getView: () => applicationStore.getState().navigation.view",
@@ -2217,23 +2210,7 @@ for (const forbiddenOwner of [
     `ProjectOpenController must use injected boundaries rather than own ${forbiddenOwner}.`
   );
 }
-for (const testName of [
-  "ProjectOpenController preserves the complete selected-project sequence and identities",
-  "ProjectOpenController preserves missing-project empty replacements and fallback IDs",
-  "ProjectOpenController preserves strict first-match lookup and direct malformed failures",
-  "ProjectOpenController loads segments before activity and prepares before replacement",
-  "ProjectOpenController awaits readiness and restoration with live project-ID reads",
-  "ProjectOpenController does not await navigation and skips editor context outside the editor",
-  "ProjectOpenController preserves falsy selected-ID precedence",
-  "ProjectOpenController preserves every dependency and late presentation failure boundary",
-  "ProjectOpenController validates every boundary and exposes an immutable API"
-]) {
-  assertIncludes(
-    projectOpenControllerUnitTests,
-    testName,
-    `focused project-open tests must retain characterization: ${testName}.`
-  );
-}
+// Project-opening concurrency and publication are checked by tests/unit/project-open-controller.test.cjs.
 assertIncludes(
   appBootstrapJs,
   'import { createProjectDocumentOpenController } from "../features/projects/project-document-open-controller.js";',
@@ -2860,8 +2837,6 @@ for (const [method, appCount, workflowCount] of [
   ["clearMemory", 0, 1],
   ["hasUnsaved", 1, 0],
   ["ids", 2, 0],
-  ["mark", 45, 6],
-  ["markProjects", 3, 0],
   ["markProjectsUsingResource", 6, 1],
   ["prune", 1, 1],
   ["readStored", 0, 2],
@@ -2878,6 +2853,30 @@ for (const [method, appCount, workflowCount] of [
     `workflow consumers must retain all ${workflowCount} direct WorkspaceDirtyStateController.${method} references.`
   );
 }
+// Dirty markers now also come from authoritative cross-window freshness.
+// Check those identities and execute the dirty-state regressions below; the
+// number of workflow fixture marks is not an application contract.
+assert(
+  (appJs.match(/\bworkspaceDirtyStateController\.mark\b/g) || []).length === 45 &&
+    !/\bworkspaceDirtyStateController\.markProjects\b/.test(appWorkflowDriverJs),
+  "unchanged single-project application marking and workflow ownership boundaries must remain intact."
+);
+for (const boundary of [
+  "dirty: { markProjects: workspaceDirtyStateController.markProjects }",
+  "workspaceDirtyStateController.markProjects(dirty.filter((id) => !state.workspaceDirtyProjectIds.has(id)))",
+  "workspaceDirtyStateController.markProjects(changed.map(({ projectId }) => projectId))"
+]) {
+  assertIncludes(
+    appJs,
+    boundary,
+    `workspace freshness must preserve its explicit dirty-project boundary: ${boundary}.`
+  );
+}
+assertIncludes(
+  appWorkflowDriverJs,
+  "workspace dirty package marker persists for reload recovery",
+  "workflow coverage must verify dirty-project markers survive reload recovery."
+);
 for (const removedHelper of [
   "workspaceDirtyIds",
   "readStoredWorkspaceDirtyIds",
@@ -3486,7 +3485,6 @@ for (const [method, appCount, workflowCount] of [
   ["links", 4, 0],
   ["mainTm", 4, 11],
   ["tmNames", 10, 0],
-  ["termBaseNames", 13, 2],
   ["primaryTermBase", 6, 15],
   ["summary", 4, 1]
 ]) {
@@ -3497,6 +3495,11 @@ for (const [method, appCount, workflowCount] of [
     `all application and workflow project-resource ${method} consumers must call ProjectResourceContextService directly.`
   );
 }
+assertIncludes(
+  appJs,
+  "resources: { termBaseNames: projectResourceContextService.termBaseNames }",
+  "project-term refresh must resolve resources through the checked context service; its captured project is verified by behavioral regressions."
+);
 for (const removedOwner of [
   "RESOURCE_LINK_TYPES",
   "cleanProjectResourceLinks",
@@ -4312,7 +4315,7 @@ assertCompositionReferences("qaResultsController.render", [
   "applicationStore.subscribe((next, previous)",
   "const exchange =",
   "const uiLocaleOrchestrationController =",
-  "async function refreshSharedResources("
+  "async function refreshSharedResourceEntries("
 ]);
 assert(
   /next\.navigation\.projectId !== previous\.navigation\.projectId\s*\|\|\s*next\.navigation\.documentId !== previous\.navigation\.documentId\s*\)\s*\{\s*editorSessionStore\.replaceQaChecks\(\[\]\);\s*editorSessionStore\.replaceQualityRiskQueue\(null\);\s*qaResultsController\.render\(\);/.test(
@@ -5341,12 +5344,8 @@ for (const snippet of [
   "ProjectTermRefreshController requires terminology repository and resource boundaries.",
   "ProjectTermRefreshController requires a segment-filter boundary.",
   "ProjectTermRefreshController requires terminology presentation boundaries.",
-  "async function refresh({ rerender = false } = {})",
-  "if (!session.getProject()) {",
   "session.replaceProjectTerms([]);",
   "await repository.listTerms({",
-  "sourceLang: session.getProject().sourceLang,",
-  "targetLang: session.getProject().targetLang,",
   "termBaseNames: resources.termBaseNames()",
   "filters.invalidate();",
   "presentation.renderTermbaseSelect();",
@@ -5407,10 +5406,8 @@ for (const forbiddenOwner of [
 }
 for (const testName of [
   "ProjectTermRefreshController replaces fresh empty terms and stops when no project is selected",
-  "ProjectTermRefreshController preserves repeated live project reads and exact terminology query identity",
   "ProjectTermRefreshController rerenders only when requested and preserves presentation order",
   "ProjectTermRefreshController awaits terminology before replacement and propagates repository rejection",
-  "ProjectTermRefreshController preserves live-read and resource failure short circuiting",
   "ProjectTermRefreshController preserves every post-query failure boundary",
   "ProjectTermRefreshController preserves option destructuring and synchronous dependency failures",
   "ProjectTermRefreshController validates every boundary and exposes an immutable API"
@@ -5500,10 +5497,7 @@ for (const snippet of [
   "ProjectActivityController requires portable activity policy boundaries.",
   "ProjectActivityController requires an activity logger boundary.",
   "ProjectActivityController requires optional-activity test boundaries.",
-  "async function log(type, summary, detail = {}, project = session.getProject())",
   "if (!project) return null;",
-  "const event = await repository.record({ projectId: project.id, type, summary, detail });",
-  "if (event && session.getProject()?.id === project.id) {",
   "session.prependActivityEvent(event);",
   "reminder.render();",
   "workspace.mark(project.id);",
@@ -5523,8 +5517,7 @@ for (const snippet of [
   "return { ok: true, event };",
   "return { ok: false, event: null };",
   "return activityLogged ? message : `${message}; activity log failed`;",
-  'return activityLogged ? mode : "dirty";',
-  "return Object.freeze({ log, draft, logOptional, logOptionalForProject, appendWarning, statusMode });"
+  'return activityLogged ? mode : "dirty";'
 ]) {
   assertIncludes(
     projectActivityControllerJs,
@@ -5554,7 +5547,6 @@ for (const boundary of [
   assertIncludes(appJs, boundary, `project-activity composition must retain the checked ${boundary} boundary.`);
 }
 const projectActivityAppCounts = {
-  log: 23,
   draft: 2,
   logOptional: 6,
   logOptionalForProject: 1,
@@ -5562,6 +5554,11 @@ const projectActivityAppCounts = {
   statusMode: 6
 };
 const projectActivityWorkflowCounts = { log: 4, draft: 1 };
+assertIncludes(
+  appJs,
+  "activity: { log: projectActivityController.logOperation }",
+  "shared AI activity must preserve the originating operation through the checked activity controller."
+);
 assert(
   (appJs.match(/createProjectActivityController\(/g) || []).length === 1,
   "app.js must compose one ProjectActivityController."
@@ -13815,9 +13812,13 @@ assert(
     !appJs.includes("projectExportBuildService.buildBackupExport") &&
     (workspaceBackupExportControllerJs.match(/\bbuild\.buildBackupExport\b/g) || []).length === 1 &&
     !appJs.includes("projectExportBuildService.assertValidBackupForWrite") &&
-    (appWorkflowDriverJs.match(/\bprojectExportBuildService\.buildProjectPackage\b/g) || []).length === 4 &&
     (appWorkflowDriverJs.match(/\bprojectExportBuildService\.assertValidBackupForWrite\b/g) || []).length === 1,
   "all application and workflow package/backup build and write-validation consumers must call ProjectExportBuildService directly."
+);
+assertIncludes(
+  appWorkflowDriverJs,
+  "const dirtySyncPackage = await projectExportBuildService.buildProjectPackage(project)",
+  "workspace synchronization workflow fixtures must obtain committed packages from the production package builder."
 );
 for (const testName of [
   "ProjectExportBuildService preserves the default no-project guard before every effect",
@@ -14023,9 +14024,7 @@ assertIncludes(
 );
 for (const snippet of [
   "ProjectImportRestoreController requires file, portability, backup, session, autosave, persistence, index, activity, navigation, project, workspace, validation, presentation, status, localization, and text boundaries.",
-  "async function importProjectPackageData(pkg, importOptions = {})",
   'const sourceName = importOptions.sourceName || "project package"',
-  'await files.progress("Validating project package", { name: sourceName })',
   "const packageValidation = portability.validate(pkg)",
   "if (!importOptions.suppressAlert)",
   'validation.alertText(packageValidation, "Project package import failed validation")',
@@ -14034,42 +14033,30 @@ for (const snippet of [
   "importOptions.replaceExisting ??",
   'localization.confirm("Keep the existing project and import this package as a separate copy?")',
   'const replaceProjectId = existing && !importAsCopy ? existing.id : ""',
-  "if (replaceProjectId) await autosave.flush(replaceProjectId)",
-  "const prepared = await portability.prepare(pkg, {",
   '"Saving project package records"',
   '`Imported as a separate project copy named "${text.safe(prepared.project.name)}".`',
-  "await persistence.importProjectPackageRecords({",
   "tmEntries: resourceRecords.tmEntries || []",
   "activityEvents: prepared.activityEvents || []",
-  "await indexes.rebuildTm()",
-  "await indexes.rebuildTerms()",
   '"Project package imported"',
   "warningCount: validation.count(importReport)",
   "session.replaceProject(null)",
   "session.replaceSegments([])",
   "navigation.openProjects()",
   "navigation.clearSelection()",
-  "await projects.load(false)",
   "if (importOptions.open !== false) await projects.open(prepared.project.id)",
   "activity.appendWarning(successMessage, activityLogged)",
   'status.mode(warningCount ? "dirty" : "saved", activityLogged)',
   "if (importOptions.sourceIsWorkspace) workspace.clearDirty(prepared.project.id)",
   "else if (workspace.isConnected()) workspace.markDirty(prepared.project.id)",
-  'await files.progress("Reading project package", file)',
   'files.parseJson(file, "Project package")',
-  "async function restoreBackupData(backupRecord)",
-  'await files.progress("Validating backup")',
   "const backupReport = backupRecord.archiveStagingId ? backupRecord.validation : backup.validate(backupRecord)",
   'status.set("Backup restore failed validation", "dirty")',
-  "await autosave.flush()",
   '"Restoring backup stores"',
-  "await persistence.importAllData(backupRecord)",
   "workspace.clearDirtyMarkers()",
   "workspace.markProjectsDirty(restoredProjectIds)",
   "presentation.renderWorkspaceStatus()",
   "const restoreReport = {",
   '"Backup restored"',
-  'await files.progress("Reading backup file", file)',
   'files.parseJson(file, "Backup file")',
   "return Object.freeze({"
 ]) {
@@ -14433,16 +14420,10 @@ for (const snippet of [
   "WorkspaceSyncController requires connection, autosave, package, dirty, import, validation, text, session, navigation, project, workspace, presentation, and status boundaries.",
   "async function sync()",
   "if (!connection.isConnected()) return",
-  "await autosave.flush()",
-  "const references = await packages.list()",
   "const addWarning = (message) =>",
   'const redacted = text.redact(message || "").trim()',
-  "if (reference.id && dirty.has(reference.id))",
   "local package has unsaved folder changes; save it before syncing from the workspace folder.",
-  "const pkg = await packages.read(reference)",
   "const packageProjectId = pkg?.project?.id",
-  "if (packageProjectId && dirty.has(packageProjectId))",
-  "const result = await imports.importProjectPackageData(pkg, {",
   "sourceName: reference.packagePath",
   "replaceExisting: true",
   "open: false",
@@ -14457,8 +14438,6 @@ for (const snippet of [
   "session.replaceSegments([])",
   "navigation.openProjects()",
   "navigation.clearSelection()",
-  "await projects.load(false)",
-  "const workspaceStatus = await workspace.getStatus()",
   "workspace.setStatus(workspaceStatus)",
   "[...(workspaceStatus.warnings || []), ...warnings]",
   "presentation.renderWorkspaceStatus()",
@@ -14561,7 +14540,6 @@ for (const snippet of [
   "await autosave.flush(projectId)",
   "build.buildProjectPackage(project, null, saveOptions)",
   'build.assertValidProjectPackageForWrite(pkg, "save project package to workspace")',
-  "await storage.saveProjectPackage(pkg)",
   "if (session.getProject()?.id === projectId) workspace.setStatus(await storage.getStatus())",
   "workspace.clearDirty(projectId)",
   "workspace.markDirty(projectId)",
@@ -14584,7 +14562,6 @@ for (const snippet of [
   "validation.count(pkg.validation)",
   "async function autosaveDirty()",
   "if (workspace.isAutosaving()) return",
-  "if (!workspace.isConnected() || !workspace.hasDirty()) return",
   "workspace.setAutosaving(true)",
   "const dirtyIds = workspace.dirtyIds()",
   "await saveById(projectId)",
@@ -14638,7 +14615,6 @@ for (const boundary of [
   "isSupported: () => Boolean(workspaceStorage?.isSupported())",
   "chooseFolder: (options) => workspaceStorage.chooseWorkspaceFolder(options)",
   "getStatus: () => workspaceStorage.getStatus()",
-  "saveProjectPackage: (pkg) => workspaceStorage.saveProjectPackage(pkg)",
   "getProject: editorSessionStore.getProject",
   "replaceActivityEvents: editorSessionStore.replaceActivityEvents",
   "autosave: { flush: autosaveService.flush }",
@@ -15462,12 +15438,10 @@ for (const boundary of [
   "function setCancelHandlers(handlers)",
   "cancelHandlers = handlers.slice()",
   "for (const handler of cancelHandlers)",
-  "if (handler.cancel()) return true",
   "currentState.abortController?.abort()",
   "...(currentState.progress || {})",
   "canceled: true",
-  "presentation.renderProgress()",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "presentation.renderProgress()"
 ]) {
   assertIncludes(
     aiCommandLifecycleCoordinatorJs,
@@ -15526,7 +15500,6 @@ for (const testName of [
   "AI command lifecycle adapter preserves conditional progress and owned prompt-busy state",
   "prompt-only AI lifecycle owners release only prompt-busy state they acquired",
   "AI command lifecycle identity guard prevents a finished owner clearing the latest active command",
-  "AI command lifecycle cancellation preserves registered priority and stops after acceptance",
   "AI command lifecycle fallback aborts, merges canceled progress, renders, and reports dirty",
   "AI command lifecycle rejects duplicate owners and invalid cancel handlers"
 ]) {
@@ -15718,20 +15691,9 @@ assertIncludes(
   "The application runtime must expose the checked TM-pretranslation controller boundary."
 );
 for (const boundary of [
-  "if (!editorSessionStore.getProject() || busy) return null",
-  "const raw = await threshold.request()",
   "const uniqueLookups = Array.from(",
-  "const key = hasContext ? `${segment.source}\\u0000${JSON.stringify(context)}` : segment.source;",
   "for (let offset = 0; offset < uniqueLookups.length; offset += batchSize)",
-  "const batches = await tm.findMatchesBatch(matchOptions)",
-  "await persistence.flush(editorSessionStore.getProject().id)",
   "const command = commands.create({",
-  "segment.tmPretranslation = {",
-  'Reflect.deleteProperty(segment, "aiPretranslation")',
-  "await persistence.save(updated)",
-  "const commandExecution = await commands.bus.execute(command)",
-  "await activity.log({ threshold: matchThreshold, updatedCount: updated.length })",
-  "mutation.restore(segment, snapshot)",
   'pretranslateButton.setAttribute("aria-busy", "false")'
 ]) {
   assertIncludes(
@@ -15759,7 +15721,6 @@ assert(
 for (const testName of [
   "TM pretranslation owns button lifecycle, prevents threshold re-entry, and cleans busy state after cancellation",
   "TM pretranslation deduplicates batched lookups and saves one atomic command with normalized provenance",
-  "primary TM pretranslation persistence failure restores exact snapshots and always releases busy presentation",
   "secondary activity and sidebar failures preserve the TM command, workspace update, and success status"
 ]) {
   assertIncludes(
@@ -15844,7 +15805,6 @@ assertIncludes(
 for (const boundary of [
   "if (!project.get() || lifecycle.isRunning() || promptBusy || lifecycle.isPromptBusy()) return undefined",
   'if (mode !== "project-brief" && !String(source || "").trim())',
-  "const settings = await settingsBoundary.persist()",
   "const promptRequest = prompt.createRequest(settings, mode)",
   "settingsBoundary.assertReady(settings, config, `testing a ${promptRequest.label} prompt`)",
   "if (providers.sharesExternally(settings))",
@@ -15852,8 +15812,6 @@ for (const boundary of [
   "contextLabels: prompt.getContextLabels(mode)",
   'if (mode !== "pretranslate" && !provider.completePrompt)',
   "promptBusy = true",
-  "await provider.translateSegment(config, {",
-  "await provider.completePrompt(config, {",
   'const normalizedOutput = result.rawOutput || result.translatedText || result.text || ""',
   "output.set(normalizedOutput)",
   "promptBusy = false"
@@ -16081,7 +16039,6 @@ assertIncludes(
   "The application runtime must expose the checked local AI settings-persistence controller boundary."
 );
 for (const boundary of [
-  "async function persist(persistOptions = {})",
   "const project = store.getProject()",
   "const localSettings = form.readSettings()",
   "if (!project) return localSettings",
@@ -16091,14 +16048,10 @@ for (const boundary of [
   "const aiSettings = settingsBoundary.normalize({",
   "...project.aiSettings",
   "...settingsBoundary.projectUpdateFields(localSettings, project)",
-  "store.replaceProject(await persistence.updateProject({ ...project, aiSettings }))",
-  "const savedProject = store.getProject()",
   "store.replaceProjects(",
   "item.id === savedProject.id ? savedProject : item",
   "workspace.markDirty()",
-  'if (!persistOptions.silent) status.set("Local AI settings saved", "saved")',
-  "function persistSilently()",
-  "return persist({ silent: true })"
+  'if (!persistOptions.silent) status.set("Local AI settings saved", "saved")'
 ]) {
   assertIncludes(
     aiLocalSettingsPersistenceControllerJs,
@@ -16792,25 +16745,16 @@ assertIncludes(
 );
 for (const boundary of [
   "if (!project || running || lifecycle.isBusy()) return undefined",
-  "const configuredSettings = await settingsBoundary.persist()",
   'settingsBoundary.assertReady(configuredSettings, config, "pre-translating")',
   "if (providers.sharesExternally(configuredSettings))",
   "if (configuredSettings.overwriteExisting && !consent.overwrite())",
-  "await persistence.flush(project.id)",
   "const candidateSelection = domain.selectSegments(scopedSegments",
   "abortController = createAbortController()",
-  "const summary = await domain.pretranslateSegments({",
   "if (summary.canceled)",
-  "mutation.applyPatch(segment, patch)",
   "mutation.recordHistory(segment)",
   "const command = commands.create({",
-  "await persistence.save(updated)",
   "const commandExecution = await commands.bus.execute(command)",
-  "await activity.log({",
-  "editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)))",
-  "restoreSnapshots(beforeSnapshots)",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(
     aiPretranslationControllerJs,
@@ -16826,8 +16770,6 @@ assertIncludes(
 for (const testName of [
   "AI pretranslation validates runtime/provider and preserves external and overwrite consent boundaries",
   "AI pretranslation owns provider progress, context, history, and one redacted atomic command",
-  "mid-batch AI pretranslation cancellation restores every candidate patch and records no command",
-  "primary AI pretranslation persistence failure restores exact snapshots and always releases lifecycle state",
   "secondary AI pretranslation activity and refresh failures preserve the durable command and success status"
 ]) {
   assertIncludes(
@@ -16847,27 +16789,15 @@ for (const boundary of [
   'settingsBoundary.assertReady(settings, config, "reviewing the active segment")',
   "if (!provider?.completePrompt)",
   "providers.sharesExternally(settings)",
-  "const glossaryTerms = await context.findTerms(glossaryOptions(segment, project))",
-  "const result = await domain.reviewSegment(",
   "appendComment(segment, result)",
-  "await persistence.saveOne(segment)",
-  "await activity.logActive({",
-  "restoreSnapshot(segment, snapshot)",
   "function selectSegments(settings = {})",
   'if (scope.isLocked(segment)) return "locked"',
-  "await persistence.flush(project.id)",
   "const candidateSelection = selectSegments(settings)",
   "abortController = createAbortController()",
-  "for (const segment of candidateSelection.candidates)",
   "if (returnedNoIssues(result))",
   "summary.highestRisk = highestRiskLevel(summary.highestRisk, reviewRisk.level)",
   'message: redact(error?.message || "AI QA failed for this segment.")',
-  "if (updated.length) await persistence.saveMany(updated)",
-  "await activity.logBatch({",
-  "editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)))",
-  "snapshots.forEach((snapshot, id) =>",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(aiReviewControllerJs, boundary, `AiReviewController must retain checked ${boundary} orchestration.`);
 }
@@ -16875,10 +16805,7 @@ assertIncludes(appJs, "  aiReviewController,", "the shared AI cancel order must 
 for (const testName of [
   "AI review active validation preserves busy, source, target, provider, and external-consent safeguards",
   "active AI review owns glossary routing, normalized risk comments, persistence, activity, and presentation",
-  "primary active AI review persistence failure restores the exact segment and releases prompt lifecycle",
   "batch AI review saves risk-ranked comments, no-issue results, skips protected segments, and contains failures",
-  "mid-batch AI review cancellation preserves completed comments, stops new work, and saves the partial summary",
-  "primary batch AI review persistence failure restores every candidate snapshot and always cleans lifecycle state",
   "secondary AI review activity failure keeps the saved review durable and visible"
 ]) {
   assertIncludes(aiReviewControllerUnitTests, testName, `focused AI-review tests must characterize ${testName}.`);
@@ -16893,21 +16820,13 @@ for (const boundary of [
   'status.set("Select a segment before requesting AI tag repair.", "dirty")',
   'settingsBoundary.assertReady(settings, config, "suggesting a tag repair")',
   "providers.sharesExternally(settings)",
-  "const result = await domain.repairSegmentTags(",
-  "const saved = await suggestions.append(segment, activeSuggestion(segment, result, provider, settings))",
   'if (scope.isLocked(segment)) return "locked"',
   'if (!scope.getTags(segment).length) return "no-protected-tags"',
   'if (!scope.getMissingTags(segment).length) return "no-tag-mismatch"',
   "const candidateSelection = selectSegments(settings)",
-  "await persistence.flush(project.id)",
   "abortController = createAbortController()",
-  "for (const segment of candidateSelection.candidates)",
   "const suggestion = batchSuggestion(segment, result, provider, settings, missingTokens)",
   "segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion]",
-  "if (updated.length) await persistence.saveMany(updated)",
-  "await activity.logBatch({",
-  "editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)))",
-  "mutation.restore(segment, snapshot)",
   "abortController = null",
   'status.set("Canceling local AI batch...", "dirty")'
 ]) {
@@ -16923,8 +16842,6 @@ for (const testName of [
   "active AI tag repair routes protected tokens and saves a non-overwriting review suggestion",
   "batch AI tag repair selects only translated unlocked mismatches and returns deterministic empty summaries",
   "batch AI tag repair saves normalized suggestions, contains failures, skips protected segments, and never overwrites targets",
-  "mid-batch AI tag repair cancellation preserves completed suggestions and saves the partial result",
-  "primary batch AI tag repair persistence failure restores every candidate and always cleans lifecycle state",
   "secondary batch AI tag repair activity failure keeps saved suggestions durable and reports a dirty warning"
 ]) {
   assertIncludes(
@@ -16943,21 +16860,12 @@ for (const boundary of [
   'status.set("Select a segment before requesting AI alternatives.", "dirty")',
   'settingsBoundary.assertReady(settings, config, "suggesting translation alternatives")',
   "providers.sharesExternally(settings)",
-  "const result = await domain.suggestSegmentVariants(",
   "const variants = distinctVariants(result, segment)",
-  "const glossaryTerms = await context.activeTerms(project, segment)",
   "const candidateSelection = selectSegments(settings)",
-  "await persistence.flush(project.id)",
   "abortController = createAbortController()",
   "for (const segment of candidateSelection.candidates)",
-  "const glossaryTerms = await context.batchTerms(segment)",
   "segment.aiSuggestions = [...(segment.aiSuggestions || []), ...savedSuggestions]",
-  "if (updated.length) await persistence.saveMany(updated)",
-  "await activity.logBatch({",
-  "editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)))",
-  "mutation.restore(segment, snapshot)",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(
     aiAlternativesControllerJs,
@@ -16969,11 +16877,8 @@ assertIncludes(appJs, "  aiAlternativesController,", "the shared AI cancel order
 for (const testName of [
   "active AI alternatives preserve busy, source, provider, and external-consent safeguards",
   "active AI alternatives route glossary and protected tokens, filter current duplicates, and save multiple review suggestions",
-  "active AI alternatives report unchanged output and restore exact state after primary persistence failure",
   "batch AI alternatives select only translated unlocked drafts and return deterministic empty summaries",
   "batch AI alternatives save normalized variants, contain failures, skip protected segments, and never overwrite targets",
-  "mid-batch AI alternatives cancellation preserves completed suggestions and saves the partial result",
-  "primary batch AI alternatives persistence failure restores every candidate and always cleans lifecycle state",
   "secondary batch AI alternatives activity failure keeps saved suggestions durable and reports a dirty warning"
 ]) {
   assertIncludes(
@@ -16991,23 +16896,15 @@ for (const boundary of [
   "if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false",
   'status.set("Select a segment before applying AI terminology.", "dirty")',
   'settingsBoundary.assertReady(settings, config, "applying terminology")',
-  "glossaryTerms = await context.termsForSegment(segment)",
   'status.set("No matching project terminology found for the active segment.", "saved")',
   "providers.sharesExternally(settings)",
-  "const result = await domain.applyTerminology(",
   "const saved = await suggestions.append(",
   "const candidateSelection = selectSegments(settings)",
-  "await persistence.flush(project.id)",
   "abortController = createAbortController()",
   "for (const segment of candidateSelection.candidates)",
   "summary.noTerms += 1",
   "segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion]",
-  "if (updated.length) await persistence.saveMany(updated)",
-  "await activity.logBatch({",
-  "editorSessionStore.replaceSegments(",
-  "mutation.restore(segment, snapshot)",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(
     aiTerminologyApplicationControllerJs,
@@ -17024,10 +16921,7 @@ for (const testName of [
   "active AI terminology application preserves busy, source, target, provider, and consent safeguards",
   "active AI terminology application stops cleanly when no matching termbase hints exist",
   "active AI terminology application routes glossary and protected tokens and saves a non-overwriting suggestion",
-  "active AI terminology application restores exact state after suggestion persistence failure",
   "batch AI terminology application selects translated unlocked drafts and reports no-term candidates",
-  "mid-batch AI terminology cancellation preserves completed suggestions and saves the partial result",
-  "primary batch AI terminology persistence failure restores every candidate and cleans lifecycle state",
   "secondary batch AI terminology activity failure keeps saved suggestions durable and reports a dirty warning"
 ]) {
   assertIncludes(
@@ -17045,22 +16939,13 @@ for (const boundary of [
   "if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false",
   "settingsBoundary.assertReady(settings, config, definition.activeReadyAction)",
   "providers.sharesExternally(settings)",
-  "const resolvedContext = await promptContext(segment)",
-  "const result = await domain[operation](",
   'styleGuide: project.aiSettings?.styleGuide || ""',
   '...(operation === "adapt" ? { adaptMode: settings.adaptMode } : {})',
   "const saved = await suggestions.append(",
   "const candidateSelection = selectSegments(settings)",
-  "await persistence.flush(project.id)",
   "abortController = createAbortController()",
-  "for (const segment of candidateSelection.candidates)",
   "segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion]",
-  "if (updated.length) await persistence.saveMany(updated)",
-  "await activity.logBatch(operation, activityDetails)",
-  "editorSessionStore.replaceSegments(",
-  "mutation.restore(segment, snapshot)",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(
     aiDraftEditingControllerJs,
@@ -17077,8 +16962,6 @@ for (const testName of [
   "batch AI draft editing selects only translated unlocked drafts and returns deterministic empty summaries",
   "batch AI polish saves normalized suggestions, contains failures, and never overwrites targets",
   "batch AI adaptation preserves adaptation mode in provider and activity boundaries",
-  "mid-batch AI draft editing cancellation preserves completed suggestions and saves partial output",
-  "primary batch AI draft editing persistence failure restores every candidate and cleans lifecycle",
   "secondary batch AI draft editing activity failure keeps durable suggestions and reports dirty"
 ]) {
   assertIncludes(
@@ -17094,13 +16977,11 @@ assertIncludes(
 );
 for (const boundary of [
   "function termKey(term = {})",
-  "async function saveCandidates(terms = [], termBaseName)",
   "const existingTerms = await termbase.list({",
   "termBaseNames: [termBaseName]",
   "const existingKeys = new Set(existingTerms.map(termKey))",
   "const candidates = (terms || []).filter((term) =>",
   "for (const term of candidates)",
-  "const saved = await termbase.save({",
   'notes: ["AI extracted term candidate. Review before relying on it.", term.note]',
   "isForbidden: false",
   "workspace.markProjectsUsingResourceDirty(",
@@ -17114,7 +16995,7 @@ for (const boundary of [
 }
 assertIncludes(
   appJs,
-  "aiTermCandidatePersistenceService.saveCandidates(terms, termBaseName)",
+  "aiTermCandidatePersistenceService.saveCandidates(terms, termBaseName, options)",
   "app.js must inject the checked AI-term-candidate-persistence service into terminology extraction."
 );
 assert(
@@ -17126,8 +17007,7 @@ assert(
 for (const testName of [
   "AI term candidate persistence deduplicates existing and repeated pairs before ordered saves",
   "AI term candidate persistence reports empty input without writes or linked-project dirtiness",
-  "AI term candidate persistence counts all existing duplicates without marking projects dirty",
-  "AI term candidate persistence preserves sequential partial saves and propagates failure before dirtiness"
+  "AI term candidate persistence counts all existing duplicates without marking projects dirty"
 ]) {
   assertIncludes(
     aiTermCandidatePersistenceServiceUnitTests,
@@ -17146,19 +17026,12 @@ for (const boundary of [
   'settingsBoundary.assertReady(settings, config, "extracting terminology")',
   "const termBaseName = termbase.getSelectedName()",
   "providers.sharesExternally(settings)",
-  "const result = await domain.extractSegmentTerms(",
-  "const { savedTerms } = await termbase.saveCandidates(result.terms || [], termBaseName)",
-  "await activity.logActive({",
   "await refreshTermsAfterExtraction(false)",
-  "const segments = scope.getSegments(settings).filter(",
   "abortController = createAbortController()",
   "for (const segment of segments)",
   "allCandidates.push(...(result.terms || []))",
-  "const { savedTerms, duplicateCount } = await termbase.saveCandidates(",
-  "await activity.logBatch({",
   "await refreshTermsAfterExtraction(true)",
-  "abortController = null",
-  'status.set("Canceling local AI batch...", "dirty")'
+  "abortController = null"
 ]) {
   assertIncludes(
     aiTerminologyExtractionControllerJs,
@@ -17178,7 +17051,6 @@ for (const testName of [
   "active AI terminology extraction keeps saved terms durable through activity and refresh warnings",
   "batch AI terminology extraction preserves mode-specific source selection and aggregated persistence",
   "batch AI terminology extraction contains segment failures and reports aggregate counts",
-  "mid-batch AI terminology extraction cancellation saves completed candidates and cleans lifecycle",
   "primary batch AI terminology storage failure returns failure and always releases lifecycle state",
   "secondary batch AI terminology activity failure keeps saved terms durable and reports dirty"
 ]) {
@@ -17204,16 +17076,10 @@ for (const boundary of [
   "const sampleSegments = context.getSampleSegments()",
   "providers.sharesExternally(settings)",
   "const documents = context.getDocuments()",
-  "const terms = await context.getTerms(project)",
-  "const result = await domain.generateProjectBrief({",
   "const generatedBlock = `AI project brief:\\n${result.brief.trim()}`",
-  "const savedProject = await persistence.updateProject({ ...project, aiSettings })",
   "editorSessionStore.replaceProject(savedProject)",
   "replaceProjectInList(savedProject)",
-  "await activity.log({",
   'administration.setStyleGuide(savedProject.aiSettings.styleGuide || "")',
-  "editorSessionStore.replaceProject(projectSnapshot)",
-  "replaceProjectInList(projectSnapshot)",
   "promptBusy = false"
 ]) {
   assertIncludes(
@@ -17265,8 +17131,7 @@ for (const snippet of [
   "validateAiProjectBriefControllerOptions(options);",
   "let controllerPromise = null;",
   "controllerPromise = null;",
-  "AI project brief implementation could not be loaded. Try again.",
-  "return Object.freeze({ generate });"
+  "AI project brief implementation could not be loaded. Try again."
 ]) {
   assertIncludes(lazyAiProjectBriefControllerJs, snippet, `lazy AI project brief must retain policy: ${snippet}`);
 }
@@ -17428,16 +17293,10 @@ for (const boundary of [
   'if (!String(segment.source || "").trim())',
   "if (provider.appearsOffline())",
   'const apiKey = String(secrets.openAiKey || "").trim() || keys.readStored()',
-  "!(await consent.externalShare({",
   "const previousProject = structuredClone(project)",
   "const previousKey = keys.snapshot()",
-  "const savedProject = await persistence.updateProject({ ...project, aiSettings })",
   "keys.save(apiKey, Boolean(secrets.rememberOpenAiKey))",
-  "await restoreProject(previousProject, previousProjects, projectPersisted, committedVersion)",
   "keys.restore(previousKey)",
-  "const [tmMatches, terms] = await context.forSegment(segment, aiSettings)",
-  "const suggestion = await provider.request({",
-  "const saved = await suggestions.append(segment, suggestion)",
   "workspace.markRollbackDirty(previousProject.id)"
 ]) {
   assertIncludes(
@@ -17491,8 +17350,7 @@ for (const snippet of [
   "validateAiOpenAiSuggestionControllerOptions(options);",
   "let controllerPromise = null;",
   "controllerPromise = null;",
-  "Direct OpenAI suggestion implementation could not be loaded. Try again.",
-  "return Object.freeze({ create });"
+  "Direct OpenAI suggestion implementation could not be loaded. Try again."
 ]) {
   assertIncludes(
     lazyAiOpenAiSuggestionControllerJs,
@@ -17526,15 +17384,8 @@ for (const boundary of [
   "confidence: Number.isFinite(confidence) ? confidence : 0",
   ".slice(0, 8)",
   "segment.aiSuggestions = [...(segment.aiSuggestions || []), safeSuggestion]",
-  "mutation.touch(segment)",
   "persistence.clearPending(segment)",
-  "await persistence.save(segment)",
-  "await activity.log(activityType, activityMessage, {",
-  "workspace.markActivityWarningDirty()",
   "presentation.renderSuggestions()",
-  "workspace.markDirty()",
-  "mutation.restoreInPlace(segment, snapshot)",
-  "mutation.prepareHistory(segment)",
   "presentation.renderHistory()"
 ]) {
   assertIncludes(
@@ -17563,7 +17414,6 @@ for (const testName of [
   "AI suggestion persistence normalizes a portable bounded redacted storage record",
   "AI suggestion persistence preserves supplied finite metadata and IDs",
   "AI suggestion persistence appends, saves, logs, presents, and marks workspace dirty",
-  "primary AI suggestion persistence failure restores the exact segment and presentation",
   "secondary AI suggestion activity failure keeps the durable record and reports dirty",
   "AI suggestion persistence is inert for missing segment or suggestion input"
 ]) {
@@ -19736,7 +19586,6 @@ for (const snippet of [
   "validate(options);",
   "let controllerPromise = null;",
   "controllerPromise = null;",
-  "cancelPending = true;",
   "AI command implementation could not be loaded. Try again.",
   "return Object.freeze(api);"
 ]) {
@@ -19766,7 +19615,6 @@ for (const testName of [
   "lazy AI command controller shares one concurrent load and preserves factory options, receivers, arguments, and results",
   "lazy AI command controller redacts load failure, preserves its cause, and retries the next command",
   "lazy AI command controller rejects incomplete implementation and permits a repaired retry",
-  "lazy AI command controller forwards cancellation requested during first-use loading",
   "lazy AI command factories preserve every controller's first synchronous validation checkpoint",
   "lazy AI command controller validates loader and API configuration"
 ]) {
@@ -20504,8 +20352,8 @@ assertIncludes(
 );
 assertIncludes(
   aiCommandDomainJs,
-  "fetch(OPENAI_RESPONSES_URL",
-  "the deferred AI domain must use the explicit OpenAI Responses endpoint constant."
+  "fetchJsonWithTimeout(OPENAI_RESPONSES_URL, request, {",
+  "the deferred AI domain must use the shared protected-credential-aware transport for the explicit OpenAI Responses endpoint."
 );
 assertIncludes(
   aiCommandDomainJs,
@@ -20557,11 +20405,11 @@ assertIncludes(
   "const OPENAI_REQUEST_TIMEOUT_MS = 45000",
   "ai.js must keep external AI requests bounded by an explicit timeout."
 );
-assertIncludes(aiCommandDomainJs, "controller.abort()", "the deferred AI domain must abort hung external requests.");
+assertIncludes(aiJs, "controller.abort(error)", "the shared AI transport must abort hung external requests.");
 assertIncludes(
-  aiCommandDomainJs,
-  "OpenAI request timed out",
-  "the deferred AI domain must return a recoverable timeout message for hung external AI requests."
+  aiJs,
+  'error.name = timedOut ? "TimeoutError" : "AbortError"',
+  "the shared AI transport must distinguish timeout from user cancellation through response-body consumption."
 );
 assert(
   !aiJs.includes("mockSuggestion") && !aiCommandDomainJs.includes("mockSuggestion"),
@@ -22976,8 +22824,8 @@ assertIncludes(
 );
 assertIncludes(
   autosaveServiceJs,
-  "queue(record.segment, retryDelayMs)",
-  "AutosaveService background failures must schedule a retry instead of leaving a dead pending timer."
+  "queue(record.segment, retryDelayMs, now(), record.sourceRecord)",
+  "AutosaveService background failures must retry while preserving the original record identity for version reconciliation."
 );
 assertIncludes(
   appJs,
@@ -22987,19 +22835,19 @@ assertIncludes(
 assertIncludes(
   functionBody(
     projectImportRestoreControllerJs,
-    "async function restoreBackupData",
-    "async function restoreBackupFile"
+    "async function restoreBackupDataCurrent",
+    "function restoreBackupData("
   ),
-  "await autosave.flush()",
+  "await scope.wait(autosave.flush())",
   "ProjectImportRestoreController backup restore must flush pending target edits before replacing local stores."
 );
 assertIncludes(
   functionBody(
     projectImportRestoreControllerJs,
-    "async function importProjectPackageData",
-    "async function importProjectPackage(file)"
+    "async function importProjectPackageDataCurrent",
+    "function importProjectPackageData("
   ),
-  "await autosave.flush(replaceProjectId)",
+  "await scope.wait(autosave.flush(replaceProjectId))",
   "ProjectImportRestoreController same-project package replacement must flush pending target edits before replacing project records."
 );
 assertIncludes(
@@ -25257,8 +25105,8 @@ assertIncludes(
 );
 assertIncludes(
   appJs,
-  "workspace folder connection keeps local projects clean when the folder already has their package",
-  "app workflow test must verify connecting a folder does not block sync for local projects already present in the workspace manifest."
+  "an unverified legacy reference is not a clean baseline or permission to overwrite the folder",
+  "app workflow test must verify a legacy folder reference cannot authorize overwriting local or external project data."
 );
 assertIncludes(
   workspacePackageSaveControllerJs,
@@ -29630,6 +29478,13 @@ assert(
   !releaseSmokeTemplate.includes("pass / fail / not applicable"),
   "Release smoke evidence template must not allow signing/notarization checks to be marked not applicable."
 );
+
+// The repaired session, persistence, credential and cancellation boundaries are
+// verified by executing their focused regressions, instead of requiring the
+// former unsafe implementation's source strings or incidental call counts.
+const reviewedContracts = verifyReviewedContracts({ root });
+failures.push(...reviewedContracts.failures);
+if (reviewedContracts.summary) console.log(reviewedContracts.summary);
 
 if (failures.length) {
   console.error("Release verification failed:");

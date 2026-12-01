@@ -108,6 +108,52 @@ async function proAssignment(engine) {
     resourceLinks: []
   });
 }
+
+test("LoopCAT assignment-native XLIFF bytes have a truthful encoding declaration", async (t) => {
+  const h = await profile(t, "encoding");
+  const source =
+    '<?xml version="1.0" encoding="UTF-16"?><xliff version="1.2"><file original="a" source-language="en" target-language="tr"><body><trans-unit id="u"><source>Hello</source><target state="translated">Original</target></trans-unit></body></file></xliff>';
+  await h.storage.put("projects", {
+    id: "p",
+    name: "Encoding",
+    sourceLang: "en",
+    targetLang: "tr",
+    documents: [{ id: "d", name: "a.xlf", type: "xlf", sourceVersionId: "v1" }],
+    resourceLinks: [],
+    docxStructures: {},
+    localizationStructures: {
+      d: {
+        format: "xliff",
+        version: "1.2",
+        source,
+        sourceEncoding: { encoding: "utf-16le", bom: true, canPreserve: true }
+      }
+    }
+  });
+  await h.storage.put("segments", {
+    id: "s",
+    projectId: "p",
+    documentId: "d",
+    source: "Hello",
+    target: "Original",
+    status: "confirmed",
+    reviewState: "",
+    revision: 0,
+    index: 0,
+    structure: { format: "xliff", version: "1.2", unitIndex: 0, unitId: "u", fileIndex: 0, fileOriginal: "a" },
+    tags: [],
+    comments: []
+  });
+  const assignment = await h.service.prepareAssignment({ projectId: "p", documentIds: ["d"], assignee: "Recipient" });
+  const file = assignment.wirePackage.files[0];
+  const row = { ...(await h.storage.get("segments", "s")), originId: file.segments[0].id, target: "日本語 😀" };
+  const result = await h.job("export", { file, segments: [row], project: assignment.wirePackage.project });
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(result.bytes);
+  assert.match(text, /^<\?xml version="1.0" encoding="UTF-8"/);
+  assert.match(text, /日本語 😀/);
+  assert.equal(result.digest, h.engine.digestBytes(result.bytes));
+  assert.ok(result.warnings.some((warning) => warning.includes("UTF-8")));
+});
 test("Pro packages open in Loopcat, export with Pro mappings, return completed files and survive stored reopening", async (t) => {
   const h = await profile(t, "receiver"),
     pack = await proAssignment(h.engine);

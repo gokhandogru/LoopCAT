@@ -45,6 +45,56 @@ export function createAiCredentialStorageService(options) {
   const logger = options.logger || console;
   const secure = options.secure;
   const keyGenerations = new Map();
+  const protectedQueues = new Map();
+
+  function queueProtected(scope, action) {
+    const operation = (protectedQueues.get(scope) || Promise.resolve()).then(action);
+    const tail = operation.catch(() => {});
+    protectedQueues.set(scope, tail);
+    void tail.then(() => {
+      if (protectedQueues.get(scope) === tail) protectedQueues.delete(scope);
+    });
+    return operation;
+  }
+
+  function saveProtected({ scope, baseUrl, value, remember, snapshot, restore, beforeSave = () => {} }) {
+    return queueProtected(scope, async () => {
+      const previous = snapshot();
+      const key = String(value || "").trim();
+      try {
+        beforeSave();
+        let next = key;
+        if (!key || remember || key.startsWith("loopcat-credential:")) {
+          const result = await secure.saveCredential({
+            scope,
+            baseUrl,
+            ...(key.startsWith("loopcat-credential:") ? { reference: key } : { secret: key })
+          });
+          if (
+            !result?.verified ||
+            (key && (!result.stored || !/^loopcat-credential:[a-f0-9]{64}$/.test(result.reference)))
+          ) {
+            throw new Error("Protected credential storage is unavailable; the previous key was kept.");
+          }
+          if (key) next = result.reference;
+        }
+        restore({
+          ...previous,
+          local: key && remember ? next : null,
+          session: key && !remember ? next : null,
+          legacyLocal: null,
+          legacySession: null
+        });
+      } catch (error) {
+        try {
+          restore(previous);
+        } catch (restoreError) {
+          logger.warn?.("AI credential storage restore failed.", restoreError);
+        }
+        throw error;
+      }
+    });
+  }
 
   async function protect(scope, baseUrl, secret) {
     const generation = (keyGenerations.get(scope) || 0) + 1;
@@ -149,6 +199,20 @@ export function createAiCredentialStorageService(options) {
   }
 
   function saveOpenAiKey(value, remember) {
+    if (secure) {
+      return saveProtected({
+        scope: AI_CREDENTIAL_STORAGE_KEYS.openAi,
+        baseUrl: defaults.openAiBaseUrl,
+        value,
+        remember,
+        snapshot: openAiSnapshot,
+        restore: restoreOpenAiSnapshot,
+        beforeSave() {
+          const failure = failures.beforeOpenAiSave?.();
+          if (failure) throw new Error(typeof failure === "string" ? failure : "Simulated OpenAI key storage failure");
+        }
+      });
+    }
     keyGenerations.set(
       AI_CREDENTIAL_STORAGE_KEYS.openAi,
       (keyGenerations.get(AI_CREDENTIAL_STORAGE_KEYS.openAi) || 0) + 1
@@ -266,6 +330,16 @@ export function createAiCredentialStorageService(options) {
 
   function saveLocalAiKey(value, remember, settings = settingsBoundary.readLocal()) {
     const scope = localAiStorageKey(settings);
+    if (secure) {
+      return saveProtected({
+        scope,
+        baseUrl: settings.baseUrl || defaults.ollamaBaseUrl,
+        value,
+        remember,
+        snapshot: () => localAiSnapshot(settings),
+        restore: restoreLocalAiSnapshot
+      });
+    }
     keyGenerations.set(scope, (keyGenerations.get(scope) || 0) + 1);
     const key = String(value || "").trim();
     const previousKey = localAiSnapshot(settings);
@@ -310,11 +384,12 @@ export function createAiCredentialStorageService(options) {
     for (const key of keys) {
       const value = local.getItem(key);
       if (!value || value.startsWith("loopcat-credential:")) continue;
-      if (key === AI_CREDENTIAL_STORAGE_KEYS.openAi) await protect(key, defaults.openAiBaseUrl, value);
-      else if (key.startsWith(`${AI_CREDENTIAL_STORAGE_KEYS.localAiLegacy}:`)) {
+      if (key === AI_CREDENTIAL_STORAGE_KEYS.openAi) {
+        await queueProtected(key, () => protect(key, defaults.openAiBaseUrl, value));
+      } else if (key.startsWith(`${AI_CREDENTIAL_STORAGE_KEYS.localAiLegacy}:`)) {
         const scoped = key.slice(AI_CREDENTIAL_STORAGE_KEYS.localAiLegacy.length + 1);
         const baseUrl = scoped.slice(scoped.indexOf(":") + 1);
-        await protect(key, baseUrl, value);
+        await queueProtected(key, () => protect(key, baseUrl, value));
       }
     }
   }

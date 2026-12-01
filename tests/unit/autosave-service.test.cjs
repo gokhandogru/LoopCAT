@@ -5,6 +5,71 @@ const test = require("node:test");
 
 const root = path.resolve(__dirname, "../..");
 
+test("a committed autosave rebases only the token of newer queued typing before its write starts", async () => {
+  const { createAutosaveService } = await loadFactory();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const original = { id: "s", projectId: "p", target: "First", revision: 1, storageVersion: 1 };
+  let stored = structuredClone(original);
+  const writes = [];
+  const h = createHarness(createAutosaveService, {
+    segments: [original],
+    async saveMany(rows) {
+      writes.push(structuredClone(rows[0]));
+      assert.equal(rows[0].storageVersion, stored.storageVersion);
+      stored = { ...structuredClone(rows[0]), storageVersion: stored.storageVersion + 1 };
+      if (writes.length === 1) await gate;
+      return [structuredClone(stored)];
+    }
+  });
+  h.service.debounce(original);
+  const first = h.service.flush("p");
+  await Promise.resolve();
+  Object.assign(original, { target: "Second human draft", revision: 2 });
+  h.service.debounce(original);
+  const second = h.service.flush("p");
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(
+    writes.map((row) => [row.target, row.revision, row.storageVersion]),
+    [
+      ["First", 1, 1],
+      ["Second human draft", 2, 2]
+    ]
+  );
+  assert.equal(original.target, "Second human draft");
+  assert.equal(original.storageVersion, 3);
+  assert.equal(h.service.size(), 0);
+});
+
+test("a completed write cannot transfer its token to queued typing on a replacement row", async () => {
+  const { createAutosaveService } = await loadFactory();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const original = { id: "s", projectId: "p", target: "First", revision: 1, storageVersion: 1 };
+  const h = createHarness(createAutosaveService, {
+    segments: [original],
+    async saveMany(rows) {
+      await gate;
+      return rows.map((row) => ({ ...row, storageVersion: 2 }));
+    }
+  });
+  h.service.debounce(original);
+  const first = h.service.flush("p");
+  await Promise.resolve();
+  const replacement = { ...original, target: "Replacement", revision: 2 };
+  h.state.segments = [replacement];
+  h.service.debounce(replacement);
+  release();
+  await first;
+  assert.equal(replacement.storageVersion, 1);
+  assert.equal(h.service.pendingRecords("p")[0].segment.storageVersion, 1);
+});
+
 function fakeScheduler() {
   let nextId = 1;
   const tasks = [];

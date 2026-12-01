@@ -1,3 +1,4 @@
+import { projectOperationCanceled } from "../editor/project-operation.js";
 /**
  * Owns AI term-candidate lookup, stable deduplication, record construction,
  * sequential persistence, aggregation, and linked-project dirtiness. Term
@@ -6,7 +7,7 @@
  *
  * @param {{
  *   project: { get: () => any },
- *   termbase: { list: (query: object) => Promise<any[]>, save: (term: object) => Promise<any> },
+ *   termbase: { list: (query: object) => Promise<any[]>, save: (term: object, options?: any) => Promise<any> },
  *   normalize: { stableLower: (value: unknown) => string },
  *   workspace: { markProjectsUsingResourceDirty: (type: string, name: string, sourceLang: string, targetLang: string) => void }
  * }} options
@@ -34,12 +35,25 @@ export function createAiTermCandidatePersistenceService(options) {
     return `${normalize.stableLower(term.sourceTerm)}::${normalize.stableLower(term.targetTerm)}`;
   }
 
-  async function saveCandidates(terms = [], termBaseName) {
+  async function saveCandidates(terms = [], termBaseName, options = {}) {
+    const origin = options.project || project.get();
+    const sourceLang = origin?.sourceLang;
+    const targetLang = origin?.targetLang;
+    const resourceId = origin?.resourceLinks?.find(
+      (link) => link.type === "termbase" && link.name === termBaseName
+    )?.resourceId;
+    const assertCurrent = () => {
+      options.operation?.assertCurrent();
+      if (options.signal?.aborted || (!options.operation && project.get()?.id !== origin?.id))
+        throw projectOperationCanceled();
+    };
+    assertCurrent();
     const existingTerms = await termbase.list({
-      sourceLang: project.get().sourceLang,
-      targetLang: project.get().targetLang,
+      sourceLang: sourceLang,
+      targetLang: targetLang,
       termBaseNames: [termBaseName]
     });
+    assertCurrent();
     const existingKeys = new Set(existingTerms.map(termKey));
     const candidates = (terms || []).filter((term) => {
       const key = termKey(term);
@@ -48,25 +62,27 @@ export function createAiTermCandidatePersistenceService(options) {
       return true;
     });
     const savedTerms = [];
-    for (const term of candidates) {
-      const saved = await termbase.save({
-        sourceTerm: term.sourceTerm,
-        targetTerm: term.targetTerm,
-        notes: ["AI extracted term candidate. Review before relying on it.", term.note].filter(Boolean).join(" "),
-        sourceLang: project.get().sourceLang,
-        targetLang: project.get().targetLang,
-        termBaseName,
-        isForbidden: false
-      });
-      savedTerms.push(saved);
-    }
-    if (savedTerms.length) {
-      workspace.markProjectsUsingResourceDirty(
-        "termbase",
-        termBaseName,
-        project.get().sourceLang,
-        project.get().targetLang
-      );
+    try {
+      for (const term of candidates) {
+        assertCurrent();
+        const record = {
+          sourceTerm: term.sourceTerm,
+          targetTerm: term.targetTerm,
+          notes: ["AI extracted term candidate. Review before relying on it.", term.note].filter(Boolean).join(" "),
+          sourceLang: sourceLang,
+          targetLang: targetLang,
+          termBaseName,
+          ...(resourceId ? { resourceId } : {}),
+          isForbidden: false
+        };
+        const save = (writeOptions) => termbase.save(record, { ...writeOptions, assertCurrent });
+        const saved = options.operation ? await options.operation.commit(save) : await save({ signal: options.signal });
+        savedTerms.push(saved);
+      }
+    } finally {
+      if (savedTerms.length) {
+        workspace.markProjectsUsingResourceDirty("termbase", termBaseName, sourceLang, targetLang);
+      }
     }
     return {
       savedTerms,

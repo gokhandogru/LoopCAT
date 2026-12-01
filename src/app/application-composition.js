@@ -1,3 +1,4 @@
+import { buildTmBatchContexts } from "../features/editor/tm-batch-contexts.js";
 // eslint-disable-next-line no-unused-vars -- LANGUAGE_CODES is consumed by the isolated workflow driver injected during its test build.
 import { LANGUAGE_ENTRIES, LANGUAGE_CODES, LANGUAGE_ALIAS_CODES } from "../i18n/language-catalog.js";
 import { createExchangeHost } from "../features/exchange/host.js";
@@ -1187,7 +1188,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
 
   const segmentFilterService = appRuntime.featureFactories.createSegmentFilterService({
-    onResults: () => segmentGridPresentationController.render({ preserveScroll: true }),
+    onResults: () => segmentGridPresentationController.render({ preserveScroll: true, preserveFocus: true }),
     onError: (error) => applicationSaveStatusController.set(error.message, "dirty"),
     getSegments: () => editorSessionStore.getSegments(),
     getFilters: () => editorFilterStore.getState(),
@@ -1230,6 +1231,11 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
 
   const projectDeletionController = appRuntime.featureFactories.createProjectDeletionController({
     session: {
+      beginNavigation: () => {
+        const transition = editorSessionStore.beginNavigation();
+        aiCommandLifecycleCoordinator.reset();
+        return transition;
+      },
       getProject: editorSessionStore.getProject,
       getProjects: editorSessionStore.getProjects,
       getSegments: editorSessionStore.getSegments,
@@ -1562,9 +1568,22 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   window.addEventListener("loopcat-committed", () => recentProjectCache.invalidate());
   const projectOpenController = appRuntime.featureFactories.createProjectOpenController({
     preload: recentProjectCache,
-    ownership: { open: (id) => reliabilityControls.open(id) },
+    ownership: { open: (id, options) => reliabilityControls.open(id, options) },
     autosave: { flush: (...args) => autosaveService.flush(...args) },
     session: {
+      beginNavigation: () => {
+        const transition = editorSessionStore.beginNavigation();
+        aiCommandLifecycleCoordinator.reset();
+        const resumeEditing = reliabilityControls.pauseEditing();
+        return {
+          ...transition,
+          complete: () => {
+            transition.complete();
+            resumeEditing();
+          }
+        };
+      },
+      replace: editorSessionStore.replace,
       getProject: editorSessionStore.getProject,
       getProjects: editorSessionStore.getProjects,
       getSegments: editorSessionStore.getSegments,
@@ -1583,10 +1602,20 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       listActivity: listActivityEvents
     },
     histories: { prepare: (...args) => segmentTargetStateService.prepareHistories(...args) },
-    terms: { refresh: projectTermRefreshController.refresh },
+    terms: {
+      refresh: projectTermRefreshController.refresh,
+      load: (project) =>
+        project
+          ? listTerms({
+              sourceLang: project.sourceLang,
+              targetLang: project.targetLang,
+              termBaseNames: projectResourceContextService.termBaseNames(project)
+            })
+          : []
+    },
     filters: {
       ready: () => filterPresetReady,
-      restore: (projectId) => filterPresetController?.restoreForProject?.(projectId)
+      restore: (projectId, options) => filterPresetController?.restoreForProject?.(projectId, options)
     },
     navigation: {
       open: (...args) => applicationNavigation?.openProject?.(...args)
@@ -2327,6 +2356,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     grid: verticalFeatureState.segmentGrid,
     rows: segmentRowPresentationService,
     localization: uiLocalizationService,
+    focusFilteredOut: () => els.segmentSearchInput.focus(),
     rowHeight: SEGMENT_ROW_HEIGHT
   });
 
@@ -2376,11 +2406,11 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     repository: { save: saveSegmentRecord, saveMany: saveSegmentRecords },
     setTimer: setTimeout
   });
-  function saveSegment(segment) {
-    return commandPersistence.save(segment);
+  function saveSegment(segment, options) {
+    return commandPersistence.save(segment, options);
   }
-  function saveSegments(segments) {
-    return commandPersistence.saveMany(segments);
+  function saveSegments(segments, options) {
+    return commandPersistence.saveMany(segments, options);
   }
   const segmentCommandRestorationController = appRuntime.featureFactories.createSegmentCommandRestorationController({
     onPresentationError: (error) =>
@@ -2711,7 +2741,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       missingTags: protectedTagInspectionService.missing,
       tagLabel: protectedTagInspectionService.displayText
     },
-    filters: { matches: segmentFilterService.matches },
+    filters: { matches: segmentFilterService.matches, invalidateText: segmentFilterService.invalidateText },
     mutation: {
       confirm: segmentConfirmationStateService.confirm,
       restore: segmentConfirmationStateService.restore,
@@ -2776,7 +2806,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       touch: segmentTargetStateService.touch,
       capturePatch: segmentTargetStateService.capturePatch
     },
-    filters: { matches: segmentFilterService.matches },
+    filters: { matches: segmentFilterService.matches, invalidateText: segmentFilterService.invalidateText },
     presentation: {
       renderSegments: segmentGridPresentationController.render,
       scheduleRowUpdate: segmentGridPresentationController.scheduleRowUpdate,
@@ -3077,17 +3107,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     tm: {
       getNames: projectResourceContextService.tmNames,
       getLinks: projectResourceContextService.lookupTmLinks,
-      context: (segment) => {
-        const segments = editorSessionStore.getSegments().filter((item) => item.documentId === segment.documentId);
-        const index = segments.findIndex((item) => item.id === segment.id);
-        return {
-          ...linguistics.contextFor(segment, editorSessionStore.getSegments()),
-          documentKey: tmDocumentContextKey(segment, index),
-          previousSource: segments[index - 1]?.source || "",
-          nextSource: segments[index + 1]?.source || "",
-          domain: editorSessionStore.getProject()?.domain || ""
-        };
-      },
+      contexts: buildTmBatchContexts,
       findMatchesBatch: projectTmMatchService.findBatch
     },
     commands: {
@@ -3122,14 +3142,16 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      log: (details) => projectActivityController.log("pretranslate", "TM pretranslation applied", details)
+      log: (details, operation) =>
+        projectActivityController.logOperation("pretranslate", "TM pretranslation applied", details, operation)
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
     batchSize: TM_PRETRANSLATE_BATCH_SIZE,
     testHooks: {
-      beforeSave: (segments) => {
-        if (LOOPCAT_TEST_BUILD && segments.some((segment) => segment[PRETRANSLATE_SAVE_FAILURE_TEST_FLAG])) {
+      beforeSave: (segments, originals = segments) => {
+        if (LOOPCAT_TEST_BUILD && originals.some((segment) => segment[PRETRANSLATE_SAVE_FAILURE_TEST_FLAG])) {
+          originals.forEach((segment) => Reflect.deleteProperty(segment, PRETRANSLATE_SAVE_FAILURE_TEST_FLAG));
           throw new Error("Simulated pretranslation save failure");
         }
       }
@@ -3497,13 +3519,15 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      log: (details) => projectActivityController.log("ai-pretranslate", "Local AI pretranslation applied", details)
+      log: (details, operation) =>
+        projectActivityController.logOperation("ai-pretranslate", "Local AI pretranslation applied", details, operation)
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
     testHooks: {
-      beforeSave: (segments) => {
-        if (LOOPCAT_TEST_BUILD && segments.some((segment) => segment[PRETRANSLATE_SAVE_FAILURE_TEST_FLAG])) {
+      beforeSave: (segments, originals = segments) => {
+        if (LOOPCAT_TEST_BUILD && originals.some((segment) => segment[PRETRANSLATE_SAVE_FAILURE_TEST_FLAG])) {
+          originals.forEach((segment) => Reflect.deleteProperty(segment, PRETRANSLATE_SAVE_FAILURE_TEST_FLAG));
           throw new Error("Simulated pretranslation save failure");
         }
       }
@@ -3580,8 +3604,10 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       renderHistory: revisionHistoryPresentationService.render
     },
     activity: {
-      logActive: (details) => projectActivityController.log("ai-review", "AI segment review created", details),
-      logBatch: (details) => projectActivityController.log("ai-batch-review", "Batch AI QA completed", details)
+      logActive: (details, operation) =>
+        projectActivityController.logOperation("ai-review", "AI segment review created", details, operation),
+      logBatch: (details, operation) =>
+        projectActivityController.logOperation("ai-batch-review", "Batch AI QA completed", details, operation)
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -3622,12 +3648,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       trackPromptBusy: true
     }),
     suggestions: {
-      append: (segment, suggestion) =>
+      append: (segment, suggestion, operation) =>
         aiSuggestionPersistenceController.append(
           segment,
           suggestion,
           "ai-tag-repair",
-          "AI tag repair suggestion created"
+          "AI tag repair suggestion created",
+          operation
         ),
       normalize: (...args) => aiSuggestionPersistenceController.normalize(...args),
       nextId: () => makeId("ai-suggestion")
@@ -3655,8 +3682,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      logBatch: (details) =>
-        projectActivityController.log("ai-tag-repair-batch", "Batch AI tag repair suggestions created", details)
+      logBatch: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-tag-repair-batch",
+          "Batch AI tag repair suggestions created",
+          details,
+          operation
+        )
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -3736,10 +3768,20 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      logActive: (details) =>
-        projectActivityController.log("ai-target-variants", "AI target alternatives created", details),
-      logBatch: (details) =>
-        projectActivityController.log("ai-target-variants-batch", "Batch AI target alternatives created", details)
+      logActive: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-target-variants",
+          "AI target alternatives created",
+          details,
+          operation
+        ),
+      logBatch: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-target-variants-batch",
+          "Batch AI target alternatives created",
+          details,
+          operation
+        )
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -3779,12 +3821,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       trackPromptBusy: true
     }),
     suggestions: {
-      append: (segment, suggestion) =>
+      append: (segment, suggestion, operation) =>
         aiSuggestionPersistenceController.append(
           segment,
           suggestion,
           "ai-apply-terminology",
-          "AI terminology suggestion created"
+          "AI terminology suggestion created",
+          operation
         ),
       normalize: (...args) => aiSuggestionPersistenceController.normalize(...args),
       nextId: () => makeId("ai-suggestion")
@@ -3814,8 +3857,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      logBatch: (details) =>
-        projectActivityController.log("ai-apply-terminology-batch", "Batch AI terminology suggestions created", details)
+      logBatch: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-apply-terminology-batch",
+          "Batch AI terminology suggestions created",
+          details,
+          operation
+        )
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -3858,12 +3906,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       trackPromptBusy: true
     }),
     suggestions: {
-      append: (operation, segment, suggestion) =>
+      append: (kind, segment, suggestion, job) =>
         aiSuggestionPersistenceController.append(
           segment,
           suggestion,
-          operation === "adapt" ? "ai-adapt-draft" : "ai-polish-draft",
-          operation === "adapt" ? "AI draft adaptation suggestion created" : "AI draft polish suggestion created"
+          kind === "adapt" ? "ai-adapt-draft" : "ai-polish-draft",
+          kind === "adapt" ? "AI draft adaptation suggestion created" : "AI draft polish suggestion created",
+          job
         ),
       normalize: (...args) => aiSuggestionPersistenceController.normalize(...args),
       nextId: () => makeId("ai-suggestion")
@@ -3891,10 +3940,20 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshSidebar: () => editorContextController.refresh()
     },
     activity: {
-      logBatch: (operation, details) =>
-        operation === "adapt"
-          ? projectActivityController.log("ai-adapt-batch", "Batch AI adaptation suggestions created", details)
-          : projectActivityController.log("ai-polish-batch", "Batch AI polish suggestions created", details)
+      logBatch: (kind, details, operation) =>
+        kind === "adapt"
+          ? projectActivityController.logOperation(
+              "ai-adapt-batch",
+              "Batch AI adaptation suggestions created",
+              details,
+              operation
+            )
+          : projectActivityController.logOperation(
+              "ai-polish-batch",
+              "Batch AI polish suggestions created",
+              details,
+              operation
+            )
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -3918,7 +3977,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     termbase: {
       getSelectedName: () => els.termBaseSelect?.value || projectResourceContextService.primaryTermBase(),
-      saveCandidates: (terms, termBaseName) => aiTermCandidatePersistenceService.saveCandidates(terms, termBaseName)
+      saveCandidates: (terms, termBaseName, options) =>
+        aiTermCandidatePersistenceService.saveCandidates(terms, termBaseName, options)
     },
     settings: {
       persist: aiLocalSettingsPersistenceController.persistSilently,
@@ -3945,24 +4005,25 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       refreshTerms: termSuggestionsController.refresh
     },
     activity: {
-      logActive: (details) =>
-        projectActivityController.log("ai-term-extraction", "AI term candidates extracted", details),
-      logBatch: (details) =>
-        projectActivityController.log("ai-term-extraction-batch", "Batch AI term candidates extracted", details)
+      logActive: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-term-extraction",
+          "AI term candidates extracted",
+          details,
+          operation
+        ),
+      logBatch: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-term-extraction-batch",
+          "Batch AI term candidates extracted",
+          details,
+          operation
+        )
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
     logger: console
   });
-  aiCommandLifecycleCoordinator.setCancelHandlers([
-    aiPretranslationController,
-    aiReviewController,
-    aiTagRepairController,
-    aiAlternativesController,
-    aiTerminologyApplicationController,
-    aiDraftEditingController,
-    aiTerminologyExtractionController
-  ]);
   const aiProjectBriefController = appRuntime.featureFactories.createAiProjectBriefController({
     editorSessionStore,
     settings: {
@@ -4002,7 +4063,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       renderOutput: aiProviderFormController.renderOutput
     },
     activity: {
-      log: (details) => projectActivityController.log("ai-project-brief", "AI project brief generated", details)
+      log: (details, operation) =>
+        projectActivityController.logOperation("ai-project-brief", "AI project brief generated", details, operation)
     },
     workspace: { markDirty: workspaceDirtyStateController.mark },
     status: { set: applicationSaveStatusController.set },
@@ -4035,7 +4097,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       save: saveSegment
     },
     activity: {
-      log: (details) => projectActivityController.log("ai-apply-suggestion", "AI suggestion applied to target", details)
+      log: (details, operation) =>
+        projectActivityController.logOperation(
+          "ai-apply-suggestion",
+          "AI suggestion applied to target",
+          details,
+          operation
+        )
     },
     presentation: {
       renderSegments: segmentGridPresentationController.render,
@@ -4080,7 +4148,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       clearPending: commandPersistence.clear,
       save: saveSegment
     },
-    activity: { log: projectActivityController.log },
+    activity: { log: projectActivityController.logOperation },
     presentation: {
       renderSuggestions: aiSuggestionListController.render,
       renderHistory: revisionHistoryPresentationService.render
@@ -4095,13 +4163,14 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     redact: applicationTextSafetyService.redactSensitiveText,
     ids: { suggestion: () => makeId("ai-suggestion") },
     testHooks: {
-      beforeSave: (segment) => {
-        if (LOOPCAT_TEST_BUILD && segment[AI_APPEND_SAVE_FAILURE_TEST_FLAG]) {
+      beforeSave: (segment, original = segment) => {
+        if (LOOPCAT_TEST_BUILD && original[AI_APPEND_SAVE_FAILURE_TEST_FLAG]) {
+          Reflect.deleteProperty(original, AI_APPEND_SAVE_FAILURE_TEST_FLAG);
           throw new Error("Simulated AI suggestion save failure");
         }
       },
-      beforeActivity: (segment) => {
-        if (LOOPCAT_TEST_BUILD && segment[AI_SUGGESTION_ACTIVITY_FAILURE_TEST_FLAG]) {
+      beforeActivity: (segment, originalDescriptors = Object.getOwnPropertyDescriptors(segment)) => {
+        if (LOOPCAT_TEST_BUILD && Reflect.get(originalDescriptors, AI_SUGGESTION_ACTIVITY_FAILURE_TEST_FLAG)?.value) {
           throw new Error("Simulated AI suggestion activity failure");
         }
       }
@@ -4131,12 +4200,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     persistence: { updateProject },
     context: { forSegment: aiSegmentContextService.resourceContextForSegment },
     suggestions: {
-      append: (segment, suggestion) =>
+      append: (segment, suggestion, operation) =>
         aiSuggestionPersistenceController.append(
           segment,
           suggestion,
           "ai-openai-suggestion",
-          "OpenAI suggestion created"
+          "OpenAI suggestion created",
+          operation
         )
     },
     presentation: { renderEditor: editorShellPresentationController.render },
@@ -4291,7 +4361,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     normalize: { stableLower: applicationTextSafetyService.stableLower }
   });
   const aiPromptTestController = appRuntime.featureFactories.createAiPromptTestController({
-    project: { get: editorSessionStore.getProject },
+    project: { get: editorSessionStore.getProject, beginOperation: editorSessionStore.beginOperation },
     settings: {
       persist: aiLocalSettingsPersistenceController.persistSilently,
       runtimeConfig: aiRuntimeSettingsService.runtimeConfig,
@@ -4325,6 +4395,19 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     status: { set: applicationSaveStatusController.set }
   });
+  aiCommandLifecycleCoordinator.setCancelHandlers([
+    aiPretranslationController,
+    aiReviewController,
+    aiTagRepairController,
+    aiAlternativesController,
+    aiTerminologyApplicationController,
+    aiDraftEditingController,
+    aiTerminologyExtractionController,
+    aiProjectBriefController,
+    aiOpenAiSuggestionController,
+    aiPromptTestController
+  ]);
+
   const structuralSegmentController = appRuntime.featureFactories.createStructuralSegmentController({
     beforeSourceChange: async (projectId, documentId) => {
       const records = await storageApi.getAllByIndex("assignmentRecords", "projectId", projectId);
@@ -5219,7 +5302,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       isSupported: () => Boolean(workspaceStorage?.isSupported()),
       chooseFolder: (options) => workspaceStorage.chooseWorkspaceFolder(options),
       getStatus: () => workspaceStorage.getStatus(),
-      saveProjectPackage: (pkg) => workspaceStorage.saveProjectPackage(pkg)
+      saveProjectPackage: (pkg, options) => workspaceStorage.saveProjectPackage(pkg, options)
     },
     session: {
       getProject: editorSessionStore.getProject,
@@ -5243,6 +5326,16 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       },
       markMissingLocalDirty: workspaceProjectCoverageService.markMissingLocalDirty,
       generation: workspaceDirtyStateController.generation,
+      checkWrite: async (projectId) => {
+        const references = await workspaceStorage.listProjectPackages();
+        return storageApi.checkProjectPackageFreshness(
+          projectId,
+          references.find((reference) => reference.id === projectId)
+        );
+      },
+      captureSnapshot: (projectId) => storageApi.getProjectPackageSnapshot(projectId),
+      acknowledgeSnapshot: (snapshot, reference) => storageApi.acknowledgeProjectPackage(snapshot, reference),
+      refreshDirty: refreshWorkspaceFreshness,
       resourceGeneration: (projectId) => storageApi.getProjectResourceGeneration(projectId),
       acknowledgeResourceGeneration: (projectId, generation) =>
         storageApi.acknowledgeProjectResourceGeneration(projectId, generation),
@@ -5287,7 +5380,14 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     portability: projectPackagePortabilityService,
     backup: { validate: validateBackupFile },
-    session: editorSessionStore,
+    session: {
+      ...editorSessionStore,
+      beginNavigation: () => {
+        const transition = editorSessionStore.beginNavigation();
+        aiCommandLifecycleCoordinator.reset();
+        return transition;
+      }
+    },
     autosave: { flush: autosaveService.flush },
     persistence: {
       importProjectPackageRecords,
@@ -5343,10 +5443,18 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       read: (reference) => workspaceStorage.readProjectPackage(reference)
     },
     dirty: { has: (projectId) => state.workspaceDirtyProjectIds.has(projectId) },
+    freshness: { check: (projectId, reference) => storageApi.checkProjectPackageFreshness(projectId, reference) },
     imports: { importProjectPackageData: projectImportRestoreController.importProjectPackageData },
     validation: { count: reportCount },
     text: { redact: applicationTextSafetyService.redactSensitiveText },
-    session: editorSessionStore,
+    session: {
+      ...editorSessionStore,
+      beginNavigation: () => {
+        const transition = editorSessionStore.beginNavigation();
+        aiCommandLifecycleCoordinator.reset();
+        return transition;
+      }
+    },
     navigation: {
       openProjects: applicationNavigation.openProjects,
       clearSelection: applicationNavigation.clearSelection
@@ -6751,7 +6859,22 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   let resourceChangeTimer;
   const knownResourceGenerations = new Map();
+  async function refreshWorkspaceFreshness() {
+    if (!workspaceStorage || !state.workspaceStatus?.connected) return;
+    const references = await workspaceStorage.listProjectPackages();
+    const dirty = await storageApi.listProjectPackageDirtyProjects(references);
+    workspaceDirtyStateController.markProjects(dirty.filter((id) => !state.workspaceDirtyProjectIds.has(id)));
+  }
+  window.addEventListener("loopcat-workspace-connected", () => void refreshWorkspaceFreshness().catch(console.warn));
   async function refreshSharedResources() {
+    await Promise.all([
+      refreshWorkspaceFreshness().catch((error) =>
+        console.warn("Workspace freshness refresh failed; local resources remain available.", error)
+      ),
+      refreshSharedResourceEntries()
+    ]);
+  }
+  async function refreshSharedResourceEntries() {
     const dirty = await storageApi.listResourceDirtyProjects();
     const changed = dirty.filter(({ projectId, generation }) => knownResourceGenerations.get(projectId) !== generation);
     for (const { projectId, generation } of changed) knownResourceGenerations.set(projectId, generation);

@@ -116,6 +116,58 @@ export function createAutosaveService(options) {
     latestGenerations.clear();
   }
 
+  // Queued drafts are immutable text snapshots. A successful preceding write
+  // advances only their optimistic token, before the write barrier is released.
+  function reconcileQueuedVersions(commits) {
+    const current = new Map(editorSessionStore.getSegments().map((segment) => [segment.id, segment]));
+    const versions = new Map();
+    for (const { before, committed, sourceRecord } of commits) {
+      const live = current.get(before.id);
+      const expected = Number(before.storageVersion || 0);
+      const next = Number(committed?.storageVersion);
+      if (
+        !live ||
+        live !== sourceRecord ||
+        live.projectId !== before.projectId ||
+        committed?.id !== before.id ||
+        committed.projectId !== before.projectId ||
+        !Number.isFinite(next) ||
+        next <= expected ||
+        ![expected, next].includes(Number(live.storageVersion || 0))
+      )
+        continue;
+      versions.set(before.id, { live, expected, next, committed, rebased: false });
+    }
+    const queued = [
+      ...pending.values(),
+      ...Array.from(inFlight)
+        .filter((operation) => !operation.started)
+        .flatMap((operation) => operation.records)
+    ];
+    for (const record of queued) {
+      const version = versions.get(record.id);
+      if (
+        !version ||
+        record.cancelled ||
+        record.sourceRecord !== version.live ||
+        record.segment.projectId !== version.committed.projectId ||
+        Number(record.segment.storageVersion || 0) !== version.expected ||
+        Number(record.segment.revision || 0) < Number(version.committed.revision || 0)
+      )
+        continue;
+      record.segment.storageVersion = version.committed.storageVersion;
+      version.rebased = true;
+    }
+    for (const version of versions.values()) {
+      if (
+        version.rebased &&
+        Number(version.live.storageVersion || 0) === version.expected &&
+        Number(version.live.revision || 0) >= Number(version.committed.revision || 0)
+      )
+        version.live.storageVersion = version.committed.storageVersion;
+    }
+  }
+
   function persistRecords(records, single = false) {
     records.forEach((record) => {
       clearTimer(record.timer);
@@ -143,6 +195,13 @@ export function createAutosaveService(options) {
           committed = await repository.saveMany(segments);
         }
         try {
+          reconcileQueuedVersions(
+            segments.map((segment, index) => ({
+              before: { ...segment, storageVersion: expectedVersions[index] },
+              committed: committed?.[index] || segment,
+              sourceRecord: records[index].sourceRecord
+            }))
+          );
           let currentById;
           segments.forEach((segment, index) => {
             const saved = committed?.[index] || segment;
@@ -153,6 +212,7 @@ export function createAutosaveService(options) {
               ? currentById.get(segment.id)
               : editorSessionStore.getSegments().find((value) => value.id === segment.id);
             if (
+              current === records[index].sourceRecord &&
               current?.projectId === segment.projectId &&
               Number(current.storageVersion || 0) === expectedVersions[index] &&
               Number(current.revision || 0) >= Number(segment.revision || 0)
@@ -167,7 +227,7 @@ export function createAutosaveService(options) {
         records.forEach((record) => {
           // A failed older write must never replace a newer queued edit or resurrect a deletion.
           if (!pending.has(record.id) && latestGenerations.get(record.id) === record.generation) {
-            queue(record.segment, retryDelayMs);
+            queue(record.segment, retryDelayMs, now(), record.sourceRecord);
           }
         });
         publish(`${error?.message || "Save failed"}; retrying autosave`, "dirty");
@@ -190,13 +250,14 @@ export function createAutosaveService(options) {
     return operation.promise;
   }
 
-  function queue(segment, delay = saveDelayMs, firstQueuedAt = now()) {
+  function queue(segment, delay = saveDelayMs, firstQueuedAt = now(), sourceRecord = segment) {
     if (!segment?.id) return false;
     const previous = pending.get(segment.id);
     if (previous) clearTimer(previous.timer);
     const record = {
       id: segment.id,
       segment: structuredClone(segment),
+      sourceRecord,
       generation: ++generation,
       firstQueuedAt,
       timer: null
@@ -225,14 +286,30 @@ export function createAutosaveService(options) {
   }
 
   function trackCommand(segments, command) {
+    const current = new Map(editorSessionStore.getSegments().map((segment) => [segment.id, segment]));
     const operation = {
-      records: segments.map((segment) => ({ id: segment.id, segment: structuredClone(segment), generation })),
+      records: segments.map((segment) => ({
+        id: segment.id,
+        segment: structuredClone(segment),
+        sourceRecord: current.get(segment.id),
+        generation
+      })),
       started: true,
       promise: null
     };
     inFlight.add(operation);
     operation.promise = Promise.resolve(command)
-      .then(() => [])
+      .then((result) => {
+        const values = Array.isArray(result) ? result : segments.length === 1 ? [result] : [];
+        reconcileQueuedVersions(
+          operation.records.map((record, index) => ({
+            before: record.segment,
+            committed: values[index]?.storageVersion === undefined ? segments[index] : values[index],
+            sourceRecord: record.sourceRecord
+          }))
+        );
+        return [];
+      })
       .finally(() => inFlight.delete(operation));
     // A confirmation includes asynchronous resource reads before its atomic
     // commit. New typing must wait for that commit, and close/flush must wait too.

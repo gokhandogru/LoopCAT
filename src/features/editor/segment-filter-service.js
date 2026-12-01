@@ -52,6 +52,14 @@ export function createSegmentFilterService(options) {
     cache = { key: "", indexes: [], positions: new Map() };
   }
 
+  function invalidateText() {
+    if (!getFilters().regex || !getFilters().query) return;
+    invalidate();
+    // Start the replacement worker query even when the cached membership did
+    // not change. Keep the editing row mounted until the new result arrives.
+    queryMatcher();
+  }
+
   function isOpen(segment) {
     return segment.status !== "confirmed";
   }
@@ -185,6 +193,7 @@ export function createSegmentFilterService(options) {
 
   return Object.freeze({
     invalidate,
+    invalidateText,
     isOpen,
     passesAiFilter,
     queryMatcher,

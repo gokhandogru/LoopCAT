@@ -1,0 +1,552 @@
+Built production and test renderer entries in .cache\renderer.
+Renderer build verification passed (production graph 11539859 bytes across 70 modules; test graph 7348495 bytes across 64 modules).
+
+LoopCAT Browser Test Runner
+LoopCAT Browser Test Runner - RUN Reliability
+LoopCAT Browser Test Runner - RUN Reliability
+LoopCAT Browser Test Runner - PASS Reliability
+LoopCAT Browser Test Runner - RUN Security policy
+LoopCAT Browser Test Runner - PASS Security policy
+LoopCAT Browser Test Runner - RUN Offline shell
+LoopCAT Browser Test Runner - PASS Offline shell
+LoopCAT Browser Test Runner - RUN Smoke
+LoopCAT Browser Test Runner - PASS Smoke
+LoopCAT Browser Test Runner - RUN Regression
+LoopCAT Browser Test Runner - PASS Regression
+LoopCAT Browser Test Runner - RUN App workflow
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS installable app manifest linked
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS declared schema preserves assignments, shared resources, resource drafts, and file history while portable schemas remain versioned independently
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS production UI does not expose mock AI suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource library search and terminology controls keep assistive labels
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS persistent storage status is visible in workspace health
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS best-effort and nearly-full storage states warn before long offline projects grow
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked import/export controller owns shared busy state while an import task runs
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS active import progress reports phase, file name, and file size
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS overlapping import task is blocked before it mutates project data
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS overlapping workspace sync is blocked before it reads package data
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS active import task warns before closing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked import/export controller restores import controls after an import task finishes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segment split maps target cursor to safe source boundary
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked project dialog controller prepares create mode before opening
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project dialog moves focus to its first required field
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS language pair dropdowns expose bundled locale labels while normalizing to codes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS frequent language pair chips update project language fields as normalized codes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project dialog blocks missing required fields before creation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project dialog restores focus to its opener
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller opens About with contained initial focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller restores Workspace after About closes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller opens Diagnostics without taking ownership of feature data
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller restores the visible Diagnostics menu trigger after close
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller prepares Trash before opening with contained focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dialog lifecycle controller restores the visible Workspace trigger after closing Trash
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS command opens Trash without expanding Workspace
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Projects opens with the most recently created project first, even after an older project was updated
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project order oldest updates both lists
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project order name-asc updates both lists
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project order name-desc updates both lists
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS clearing a project search restores all results in the chosen order
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS real app project creation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS local AI language dropdowns keep language names and codes synchronized for prompts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS local project resource summaries tolerate malformed legacy links
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource keys preserve names containing double-colon delimiters
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS local project document manifests tolerate malformed legacy entries
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project file views tolerate malformed legacy document manifests
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project domain save failure reports visible status without changing project metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project domain save persists metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked project dialog controller prepares edit mode from current project state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OPUS-CAT help opens through the shared lifecycle with initial focus above Project settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OPUS-CAT help close restores focus to the visible connection-help entry point
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project settings dialog tolerates malformed legacy resource links
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project settings activity log failure reports warning after successful settings save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS real app HTML file import
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS localization export normalizes stored document type casing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS SDLXLIFF import preserves document type
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS SDLXLIFF target export updates original XLIFF structure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.xhtml other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.txml other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.resx other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.ts other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.properties other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.vtt other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.txt other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.dtd other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.php other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow.mif other format round-trip
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS text import encoding override offers Arabic and Japanese legacy encodings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Windows-1254 Turkish text import preserves dotted and dotless Turkish characters
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS text export preserves single-byte legacy encoding when every target character is encodable
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Windows-1256 Arabic text import decodes Arabic script
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Windows-1251 Cyrillic text import decodes Cyrillic script
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Shift_JIS Japanese text import decodes Japanese script
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS UTF-16 BOM text import detects encoding before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TMX import decodes Windows-1254 translation memory text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX import decodes Windows-1254 termbase text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TMX import accepts regional and missing locale metadata while storing project languages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TMX import refreshes sidebar matches with match rates
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX import accepts regional and missing locale metadata while storing project languages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX import refreshes termbase sidebar suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS CSV term list import uses manual Windows-1254 override for terminology text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS DOCM OpenXML package round-trips translated text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS metadata-only project documents remain visible without segment rows
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS metadata-only project documents can be deleted without orphan segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS file import metadata failure leaves no orphan segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS localization import activity log failure reports warning after successful import
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS duplicate file detection is stable under Turkish locale casing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS DOCX import selects newly imported document
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS provider settings exclude the project form
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings restores the opener after close
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS responsive editor toolbar keeps every action above the progress panel
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS nested editor Import menu opens fully inside the viewport
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Projects view exposes one non-duplicated New project action
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS operation notices float without displacing the workspace or taking focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS dismissing operation notices preserves workspace layout and focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS save and operation status exposes one polite atomic live region
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segmentSearchOptionsMenu exposes its controls to keyboard focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segmentSearchOptionsMenu closes with Escape and restores focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segmentFiltersMenu exposes its controls to keyboard focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segmentFiltersMenu closes with Escape and restores focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS command palette moves focus to command search
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS command palette contains forward Tab focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS command palette restores focus to its opener
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS LoopCAT brand navigates to the Projects view
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Project analysis can be collapsed
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Project analysis can be expanded
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segment target editors expose a segment-specific accessible name
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project switcher names wrap inside the Workspace menu
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS focus view controls are available in the editor
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS focus view switches the editor into a noise-free segment layout
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS focus view returns to the full editor layout
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target composition input updates the draft, caret, coalesced command, and autosave queue without waiting for compositionend
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target composition completion leaves one durable target edit with the caret lifecycle released
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS timed autosave failure stays queued for retry
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS timed autosave retry persists target after transient failure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS continuous target typing keeps one in-memory EditTarget session
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending-save flush finalizes the coalesced EditTarget session
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS one coalesced EditTarget Undo restores target state, history, provenance, persistence, and selection
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS EditTarget Redo reapplies the coalesced patch with a monotonic revision
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Ctrl/Cmd+Z inside the target editor uses coalesced EditTarget Undo and restores focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Ctrl/Cmd+Shift+Z inside the target editor redoes the coalesced EditTarget command
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save created
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segment edit records target revision history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS failed pending save flush keeps autosave queued
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS recovered pending save flush clears autosave queue
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS backup restore stops before destructive restore when pending save flush fails (error=Simulated pending save flush failure; active=true; pending=true; validation=[])
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package replacement stops before destructive import when pending save flush fails
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save recreated before backup export
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS browser backup flushes pending segment edits
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS browser backup preserves segment revision history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS replace records target revision history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS visible target replace updates matching segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target replace saves immediately
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Undo restores target replacement atomically and preserves selection ({"visible":"Aninda yedeklenen hedef 1796158796793","stored":"Aninda yedeklenen hedef 1796158796793","expected":"Aninda yedeklenen hedef 1796158796793","activeIndex":0,"segmentIndex":0,"commandId":"replace-targets"})
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Redo reapplies target replacement atomically
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target replace marks workspace package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target replace records project activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target replace save failure restores visible and persisted target text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target replace skips protected tag and placeholder tokens
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS case-insensitive target replace is stable under Turkish locale casing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS review panel and review filter are available in the editor
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS review metadata save failure restores visible and persisted review fields
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked quality/review controller owns review submit, persistence delegation, and form refresh
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quick review state failure restores visible and persisted review state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quick review state saves selected review state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Undo restores quick review state and active segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Redo reapplies quick review state and active segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI review command sends review prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI review active segment saves risk-ranked review comment and marks segment needs-review
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow fixture has enough segments for batch AI QA
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch QA sends review prompts instead of translation prompts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch QA saves risk-ranked review comments, skips locked segments, and records segment failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI tag repair command sends repair prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI tag repair active segment saves review suggestion without overwriting target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow fixture has enough segments for batch AI tag repair
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair sends repair prompts instead of translation prompts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair creates one review suggestion
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair records one segment failure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair skips the locked segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair does not overwrite the repaired segment target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair persists the repaired segment suggestion
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair stores the corrected protected-token suggestion
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair does not save suggestions for failed segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair does not save suggestions for locked segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair reports segment-level failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch tag repair saves review suggestions, skips locked segments, and records failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI alternatives command sends selected variant style prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI alternatives active segment saves selected-style review suggestions without overwriting target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI alternatives command sends selected variant style prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives creates six review suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives records one segment failure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives skips the locked segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives does not overwrite draft targets
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives persists successful suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives does not save suggestions for failed segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives does not save suggestions for locked segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives reports saved suggestion count
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives reports segment-level failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch alternatives saves review suggestions without overwriting drafts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI terminology application command sends termbase application prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI terminology application active segment saves review suggestion without overwriting target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workflow fixture has enough segments for batch AI terminology application
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch terminology application sends termbase application prompts instead of translation prompts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch terminology application saves review suggestions, skips locked segments, and records failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI polish command sends style, TM, and termbase context
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI polish active command sends matched TM and termbase hints
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI polish active segment saves review suggestion without overwriting target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI polish command sends style, TM, and termbase context
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch polish saves review suggestions without overwriting drafts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI draft adaptation command sends adaptation prompt with style, TM, and termbase context
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI draft adaptation active segment saves review suggestion without overwriting target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch draft adaptation sends adaptation prompts with mode and draft context
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation selects eligible draft segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation creates two review suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation records one segment failure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation skips the locked segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation does not overwrite draft targets
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation persists successful suggestions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation does not save suggestions for failed segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation does not save suggestions for locked segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation reports saved suggestion count
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation reports segment-level failures
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch adaptation saves review suggestions without overwriting drafts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI term extraction command sends terminology prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI term extraction active segment saves candidates to the project termbase
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI term extraction command sends terminology prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI batch term extraction saves candidates from visible segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI project brief command sends project context prompt instead of translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI project brief saves generated instructions without replacing existing style guide
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion save failure restores visible and persisted suggestion list
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion save persists suggestion list
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion save strips provider trace metadata before local storage
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS draft project activity events strip provider trace metadata before direct package or workspace storage
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion activity log failure reports warning after successful suggestion save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion apply failure restores visible and persisted target text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion apply activity log failure reports warning after successful target save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI suggestion apply persists target text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS QA run failure reports visible status and preserves previous QA results
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS QA activity log failure still renders fresh QA results
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS QA run reports visible result status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings save failure reports visible status without storing API key
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OpenAI key storage failure restores previous key and project settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS browser OpenAI key storage method failure restores previous key and project settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings save persists project settings after storing API key
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings save with blank key field preserves existing browser key
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings save redacts credential-looking provider and model metadata without storing typed OpenAI keys
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings save does not store typed OpenAI key or report OpenAI key storage when provider is not OpenAI
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project updates normalize AI settings and strip secret-shaped metadata and style instructions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI settings activity log failure reports warning after successful settings save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS blocked OpenAI suggestion does not save typed key when AI helpers are disabled
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS blocked OpenAI suggestion does not save typed key when source sharing is disabled
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS blocked OpenAI suggestion does not save typed key when a different provider is selected
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS blocked OpenAI suggestion does not save typed key or changed project settings when source text is empty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS offline OpenAI suggestion reports offline before API key requirement or settings save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS offline OpenAI suggestion fails before source sharing confirmation or key/settings save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OpenAI suggestion confirmation names optional local context before key or project settings are saved
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OpenAI suggestion setup failure does not store typed key or changed project settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OpenAI suggestion key storage failure restores previous key and project settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS OpenAI provider connection failure keeps saved settings and does not create a suggestion
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS non-typing target producer starts with a pending EditTarget session
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS copy source finalizes pending typing, records a redacted command, and marks the workspace dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS first Undo after copy source restores the pending typed target and persistence
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS second Undo after copy source restores the state before pending typing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS copy-source Redo restores target history and persistence with a monotonic revision
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM match insertion records a redacted reversible command and marks the workspace dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM target insertion records target revision history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM target Undo restores target state and persistence
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM target Redo persists the insertion with a monotonic revision
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS concordance insertion uses the same reversible target command with distinct provenance
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export gate blocks forbidden terminology
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export gate permits empty target source fallback
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS direct TM save failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS direct TM save reports visible success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM threshold cancellation restores focus to the visible Segment tools or overflow control
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation uses the shared in-app threshold dialog with initial focus instead of a browser prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation transaction failure restores every visible and persisted target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation uses the shared in-app threshold dialog with initial focus instead of a browser prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation saves one redacted atomic command for every matched target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation Undo restores every target, history provenance, persistence, and selection
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM pretranslation Redo restores every target patch with monotonic revisions
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pretranslation success shows TM match rate badge near segment status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre groups provider and preset choices by local, hosted, router, and managed workflows
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre explains selected provider locality, best-fit use, available tools, and endpoints
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked AI administration controller owns provider form values and safe summary rendering
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre prompt test sends the selected review prompt instead of the translation prompt
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked AI administration controller owns prompt preview events and output disclosure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation sends matched termbase hints to provider requests
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation sends matched TM hints to provider requests
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation sends nearby segment context to provider requests
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation records redacted provider provenance and target history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation Undo restores target, history, AI provenance, review state, and persistence
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation Redo restores review/provenance patches with a monotonic revision
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI pretranslation uses project TM and termbase hints and saves AI initiated metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI segment filter shows AI-pretranslated rows with AI initiated row badges
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS confirmed AI-pretranslated segments show AI initiated row badge without needs-review
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS mid-batch AI cancellation rolls back provider output and records no partial command
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre hosted Ollama quick button selects direct hosted Ollama
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre distinguishes local Ollama cloud-offload models from direct hosted Ollama
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Ollama local cloud-offload pretranslation asks before sending source text and honors cancellation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Ollama local cloud-offload pretranslation runs after confirmation and stores cloud model metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre direct hosted Ollama summary requires a key and disables local pull
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation asks before sending source text and honors cancellation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation calls the provider once after confirmation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation passes the hosted API key
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation uses the hosted Ollama base URL
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation uses the hosted Ollama model
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation sends the selected segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation writes the hosted draft target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation marks the hosted draft for review
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation stores the hosted model metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Direct hosted Ollama pretranslation runs after confirmation with hosted key and stores hosted model metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Local AI hosted provider keys are scoped by provider and base URL
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI Command Centre blocks unsupported hosted OpenAI-compatible endpoints before saving keys or settings
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS confirming reviewed AI-pretranslated segment clears needs-review and shows AI initiated
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Undo restores confirmed segment status, review state, persistence, and selection
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Redo reapplies confirmed segment state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS confirm segment failure restores draft state and reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS confirm segment post-save failure restores persisted draft state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS atomic confirm TM failure preserves the persisted draft
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS confirm activity log failure keeps segment confirmed and reports warning (Saved; activity log failed; Undo is available; live=confirmed; stored=confirmed)
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality workbench controls are available
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked quality/review controller owns profile submit while domain persistence keeps the review contract
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked quality/review controller owns workbench rendering and redacted view state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked quality/review controller delegates quality decision save
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality decision marks active segment needs-review
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality decision persists one structured comment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality decision persists category and severity metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality decision contributes to category risk aggregation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality decision renders active segment category evidence
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked import/export controller delegates project report export
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report export includes restrictive CSP
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report includes count-only AI triage metrics
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report includes quality passport metrics
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report redacts credential-looking project domain metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report redacts credential-looking project file resource and validation labels
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report omits academic metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report includes terminology status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report redacts credential-looking termbase notes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report omits segment target text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report redacts AI activity summaries and provider trace metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report redacts credential-looking activity summaries and types
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report export records project activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project report export marks workspace package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality passport export creates evidence HTML
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality passport export includes restrictive CSP
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality passport omits segment target text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS quality passport export records project activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report redacts project name
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report includes restrictive CSP
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report redacts credential-looking project domain metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report omits academic metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report redacts terminology and resource names
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS anonymized project report export records project activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS downloads sanitize reserved names path separators unsafe characters and credential-looking labels
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS save status redacts credential-looking text
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS AI connection status redacts credential-looking key-storage errors
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS validation report display redacts credential-looking app-added messages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked import/export controller owns safe validation rendering
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked import/export controller restores validation focus after dismissal
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package validation alert redacts credential-looking errors
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project and document labels redact credential-looking text in visible UI and prompts
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource labels redact credential-looking text in visible UI
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target TXT export reports success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS bilingual DOCX export reports success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS localization export reports success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS XLIFF export reports success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS XLIFF 2.2 export reports success with the registered MIME type
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS incomplete delivery export confirmations describe the scoped warning
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project TMX export reports success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project TMX export redacts credential-looking origin metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS standalone TMX resource export redacts credential-looking origin metadata
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project TBX export redacts credential-looking termbase notes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS standalone TBX resource export redacts credential-looking termbase notes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target TXT export activity log failure reports warning after successful download
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target TXT export click failure cleans up temporary download link and URL
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target TXT export failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS XLIFF export failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project TMX export failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project TBX export failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource export failure reports visible status
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS compact resource library launches the stable resource ID in a dedicated editor while preserving library navigation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource catalog uses a compact table without appending entry forms below the library
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Resources tabs expose one keyboard-operated tab state and matching panel
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource row edit fixtures remain available through on-demand reads
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row save failure reports visible status without changing stored entry
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row save persists entry and marks linked project dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row delete failure reports visible status without deleting stored entry
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row delete moves the exact entry to persistent Trash and marks linked project dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row Undo restores exact content, rebuildable search indexes, and removes its Trash token
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM resource row Redo returns the entry to Trash with a fresh recovery token
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row save failure reports visible status without changing stored term
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row save persists term and marks linked project dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row delete failure reports visible status without deleting stored term
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row delete moves the exact term to persistent Trash and marks linked project dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row Undo restores exact metadata, rebuildable search indexes, and removes its Trash token
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term resource row Redo returns the term to Trash with a fresh recovery token
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource Trash transaction conflict rolls back every live record and preserves the existing Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS no-op retry preserves the unresolved resource conflict
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM whole resource delete failure preserves every live entry and creates no Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM whole resource deletion moves every entry to one persistent Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM whole resource Undo atomically restores every entry
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TM whole resource restore conflict preserves both the Trash item and live resource
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS termbase whole resource delete failure preserves every live term and creates no Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS termbase whole resource deletion moves every term to one persistent Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS termbase whole resource Undo atomically restores every term
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS termbase whole resource Redo returns every term to one fresh Trash item
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS current backup schema preserves resource Trash while project-package schema remains independent
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package source-asset fixtures imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS long-running project without package export shows backup reminder
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS backup reminder can be dismissed temporarily
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS backup reminder returns after dismissal window is cleared
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package export reports pending save flush failure without download or activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package download failure does not record export success
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save exists before project package export
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package export flushes pending segment edits
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package export preserves pending segment revision history
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package export includes export history entry
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package export includes export activity event
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package source assets report JSON and CSV reconstruction data
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS unverified anchor download preserves the backup reminder
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save exists before project switch
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project switch flushes pending segment edits
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project creation activity log failure reports warning after successful project creation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save exists before project delete
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project delete failure reports visible status without deleting stored project
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project delete moves records to persistent Trash after recovered failure
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Undo restores a trashed project and its segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Redo returns a restored project to Trash
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project delete clears pending saves without orphan segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending save exists before file delete
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS file delete failure reports visible status without deleting file segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS file delete activity log failure reports warning while preserving the file in Trash
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Undo restores a trashed file and its segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS Redo returns a restored file to Trash
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS file delete clears pending saves without orphan segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS browser-cache dirty recovery marker does not imply unsaved local edits or pending connected-folder copies
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace folder connection reports pending external copies inside Workspace without renaming navigation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace folder coverage does not invent a missing-copy marker for an existing legacy package
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS an unverified legacy reference is not a clean baseline or permission to overwrite the folder
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace dirty package marker persists for reload recovery
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace dirty package marker restores after reload
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace dirty recovery prunes missing projects
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace dirty packages warn before closing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked recovery/workspace controller renders startup recovery state without owning dirty markers
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked recovery/workspace controller owns recovery dismissal and visible focus restoration
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS checked recovery/workspace controller opens the workspace menu without document-click cancellation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace recovery panel hides after saved packages are written
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS background workspace autosave saves dirty inactive project packages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace autosave clears persisted dirty marker
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS pending active workspace autosave save created
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS background workspace autosave flushes pending active segment edits before saving package
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS clean workspace does not warn before closing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace package save activity log failure still writes package and reports warning
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS failed workspace package save keeps project dirty without recording successful workspace-save activity
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS activity events mark linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace package save rejects invalid generated packages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS invalid workspace package is not written or marked clean
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS background workspace autosave continues after an invalid dirty package
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS background workspace autosave records expected invalid package warning
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS backup export write guard rejects invalid backup payloads
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace backup export reports validation failure before writing folder backup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS manual backup restore marks connected workspace packages dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource refresh fixture exercises an unavailable workspace folder
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TMX resource import marks linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS linked TM resource import normalizes friendly language labels before memory lookup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource repository TM edit marks linked project package dirty through committed-change propagation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX resource import marks linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS CSV term resource import marks linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS linked TB resource imports normalize friendly language labels before terminology lookup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX resource import preserves termbase notes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS TBX resource import redacts credential-looking termbase notes
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS CSV term resource import creates editable approved and forbidden terms
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS resource repository term edit marks linked project package dirty through committed-change propagation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion regression has source segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term form save failure reports visible status without changing stored terms
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term form save marks linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion delete failure fixture exists
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion delete failure reports visible status without deleting stored term
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion card renders
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion context menu offers deletion
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS term suggestion delete marks linked project package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS malformed backup JSON fails with validation report
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS invalid backup shape is rejected without restore
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized backup JSON fails before restore
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS malformed project package JSON fails with validation report
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized project package JSON fails before import
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS invalid project package shape reports failed import status (Project package import failed validation)
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync reports skipped invalid packages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync reports unreadable workspace packages
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync warnings redact credential-looking external labels
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync warnings redact credential-looking external labels and errors
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync reports validation notes from imported packages ({"ok":true,"errors":[],"warnings":["Workspace Warning 1796158866726: imported with 1 validation note."],"preserved":["1 project package synced from the workspace folder."],"simplified":[],"skipped":[],"risky":[]}; Workspace sync completed with warnings)
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace writer receives the exact preflight reference
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS workspace sync preserves newer durable local work even when its UI dirty marker is missing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package import activity log failure reports warning after successful package import
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS manual project package import marks connected workspace package dirty
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package copy remaps project-scoped segment ids
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package copy preserves every exported segment source and target
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package import remaps colliding TM resource ids
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package import remaps colliding termbase ids
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package import remaps colliding activity event ids
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS project package import activity belongs to the imported project
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS damaged project file import reports failure without changing project documents
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized project file import is rejected before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS direct DOCX import helper rejects oversized files before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS direct XLIFF import helper rejects oversized files before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS direct localization import helper rejects oversized files before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS damaged TMX import reports failure through validation panel
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized TMX import is rejected before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized TBX import is rejected before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS damaged term list import reports failure through validation panel
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS oversized term list import is rejected before parsing
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS plain structural edit fixture has three segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS split save failure restores visible and persisted segment list
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS segment split saves one redacted structural command with contiguous order and stable focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS SplitSegment Undo atomically restores the original segment, order, persistence, and focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS SplitSegment Redo recreates the stable segment, order, targets, monotonic revisions, persistence, and focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS MergeSegment transaction failure leaves no missing, duplicate, reordered, or partially persisted segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS MergeSegment persists one redacted atomic command with contiguous order, history, and focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS MergeSegment Undo atomically restores both stable segment IDs, order, history, persistence, and focus
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS MergeSegment Redo recreates the merge with monotonic revisions and deletes only the merged-away segment
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS tagged HTML fixture imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS editor displays semantic inline tag labels for HTML formatting
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS protected-tag insertion records one redacted command, history, caret placement, and workspace dirtiness
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS protected-tag Undo restores target state, persistence, selection, and the original caret
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS protected-tag Redo restores the target patch and post-insert caret with a monotonic revision
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS split is blocked for structure-preserving localization segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS DOCX export blocks non-DOCX selected document instead of silently exporting another file
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS target TXT export blocks missing protected tags
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export blocks missing protected tags
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export blocks unbalanced inline markup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS HTML delivery export blocks unsafe target markup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS HTML delivery export blocks scriptable style markup
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export runs after protected tags are restored
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS bilingual DOCX export blocks XML-invalid target characters
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS XLIFF export blocks XML-invalid target characters
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS structured merge fixture imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS structured merge fixture has two segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS merge is blocked across structure-preserving localization segments
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS duplicate tagged HTML fixture imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export blocks incomplete duplicate protected tags
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export runs after duplicate protected tags are restored
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS scoped export completed fixture imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS scoped export unfinished fixture imported
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS selected target TXT export ignores unfinished unselected files
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS selected XLIFF export ignores unfinished unselected files
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS cancelled incomplete export creates no download or activity record
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS incomplete localization export uses source fallback without mutating editor state
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS incomplete XLIFF export preserves an explicit empty target after confirmation
+LoopCAT Browser Test Runner - APP WORKFLOW PROGRESS delivery export awaits activity event and marks workspace package dirty
+LoopCAT Browser Test Runner - PASS App workflow
+LoopCAT Browser Test Runner - RUN Workspace storage
+LoopCAT Browser Test Runner - PASS Workspace storage
+LoopCAT Browser Test Runner - RUN Package round trip
+LoopCAT Browser Test Runner - PASS Package round trip
+LoopCAT Browser Test Runner - RUN Large project
+LoopCAT Browser Test Runner - PASS Large project
+LoopCAT Browser Test Runner - ALL TESTS PASS
+Browser runner verification passed.

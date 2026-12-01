@@ -392,3 +392,192 @@ test("WorkspaceSyncController validates boundaries and exposes an immutable API"
   assert.equal(Object.isFrozen(harness.controller), true);
   assert.deepEqual(Object.keys(harness.controller), ["sync"]);
 });
+
+test("workspace sync cancels provider work and drains committed writes even with zero or all-skipped imports", async () => {
+  const { createWorkspaceSyncController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  for (const skipped of [false, true]) {
+    const registry = createProjectOperationRegistry(() => ({ id: "current" }));
+    let completed = 0;
+    const harness = createHarness(createWorkspaceSyncController, {
+      references: skipped ? [{ id: "dirty", packagePath: "dirty.json" }] : [],
+      dirtyIds: ["dirty"],
+      boundaries: {
+        session: {
+          beginNavigation: () => {
+            const transition = registry.beginNavigation();
+            return {
+              ...transition,
+              complete: () => {
+                completed++;
+                transition.complete();
+              }
+            };
+          }
+        }
+      }
+    });
+    const operation = registry.begin();
+    let release;
+    const write = operation.commit(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    await new Promise(setImmediate);
+    const pending = harness.controller.sync();
+    try {
+      assert.equal(operation.signal.aborted, true);
+      assert.equal(
+        harness.calls.some(([name]) => name === "flush"),
+        false
+      );
+    } finally {
+      release();
+      await write;
+      await pending;
+    }
+    assert.equal(
+      harness.calls.some(([name]) => name === "importPackage"),
+      false
+    );
+    assert.equal(completed, 1);
+    assert.equal(registry.begin().isCurrent(), true);
+  }
+});
+
+test("workspace sync cannot clear or present into a later session after any awaited stage", async () => {
+  const { createWorkspaceSyncController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  for (const stage of ["flush", "list", "read", "freshness", "import", "projects", "status"]) {
+    let currentProject = { id: "a" };
+    const registry = createProjectOperationRegistry(() => currentProject);
+    let release, reached;
+    const ready = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const deferred = (value) => {
+      reached();
+      return new Promise((resolve) => {
+        release = () => resolve(value);
+      });
+    };
+    const reference = { id: "a", name: "A", packagePath: "a.json" };
+    const pkg = { project: { id: "a", name: "A" } };
+    const harness = createHarness(
+      (options) => {
+        options.session.beginNavigation = registry.beginNavigation;
+        const replace = options.session.replaceProject;
+        options.session.replaceProject = (value) => {
+          currentProject = value;
+          return replace(value);
+        };
+        if (stage === "flush") options.autosave.flush = () => deferred();
+        if (stage === "list") options.packages.list = () => deferred([reference]);
+        if (stage === "read") options.packages.read = () => deferred(pkg);
+        if (stage === "freshness") options.freshness = { check: () => deferred({ allowed: true }) };
+        if (stage === "import") options.imports.importProjectPackageData = () => deferred({ pkg, validation: {} });
+        if (stage === "projects") options.projects.load = () => deferred();
+        if (stage === "status") options.workspace.getStatus = () => deferred({ connected: true, warnings: [] });
+        return createWorkspaceSyncController(options);
+      },
+      { references: [reference], packages: [["a", pkg]], importResults: [["a", { pkg, validation: {} }]] }
+    );
+    const pending = harness.controller.sync();
+    await ready;
+    registry.beginNavigation().complete();
+    currentProject = { id: "b" };
+    const callsBefore = harness.calls.length;
+    release();
+    await pending;
+    assert.equal(currentProject.id, "b", stage);
+    assert.equal(harness.calls.length, callsBefore, `${stage}: no late mutation or presentation`);
+  }
+});
+
+test("workspace sync reuses one transition across real nested imports and completes only after all imports", async () => {
+  const { createWorkspaceSyncController } = await loadFactory();
+  const { createProjectImportRestoreController } =
+    await import("../../src/features/import-export/project-import-restore-controller.js");
+  const { createProjectOperationRegistry } = await import("../../src/features/editor/project-operation.js");
+  let project = { id: "original" };
+  const registry = createProjectOperationRegistry(() => project);
+  let begins = 0,
+    completes = 0;
+  const beginNavigation = () => {
+    begins++;
+    const transition = registry.beginNavigation();
+    return {
+      ...transition,
+      complete: () => {
+        completes++;
+        transition.complete();
+      }
+    };
+  };
+  const report = { ok: true, errors: [], warnings: [], preserved: [], risky: [] };
+  const saved = [];
+  const resolve = (value) => Promise.resolve(value);
+  const importer = createProjectImportRestoreController({
+    files: { progress: () => resolve(), parseJson: resolve },
+    portability: { validate: () => report, prepare: (pkg) => resolve({ ...pkg, segments: [] }) },
+    backup: { validate: () => report },
+    session: {
+      beginNavigation,
+      getProjects: () => [],
+      replaceProject: (value) => {
+        project = value;
+      },
+      replaceSegments() {}
+    },
+    autosave: { flush: () => resolve() },
+    persistence: {
+      importProjectPackageRecords: (records) => {
+        assert.equal(completes, 0, "nested import must not complete the parent's transition");
+        const blocked = registry.begin();
+        assert.equal(blocked.isCurrent(), false, "AI cannot start between package imports");
+        blocked.finish();
+        saved.push(records.project.id);
+        return resolve();
+      },
+      importAllData: resolve
+    },
+    indexes: { rebuildTm: () => resolve(), rebuildTerms: () => resolve() },
+    activity: { logForProject: () => resolve({ ok: true }), appendWarning: (message) => message },
+    navigation: { openProjects() {}, clearSelection() {} },
+    projects: {
+      load: () => resolve(),
+      open: () => {
+        throw new Error("Workspace imports must not open a project");
+      }
+    },
+    workspace: {
+      isConnected: () => true,
+      clearDirty() {},
+      markDirty() {},
+      clearDirtyMarkers() {},
+      markProjectsDirty() {}
+    },
+    validation: { count: () => 0, alertText: () => "" },
+    presentation: { renderValidation() {}, renderWorkspaceStatus() {} },
+    status: { set() {}, mode: (mode) => mode },
+    localization: { alert() {}, confirm: () => true },
+    text: { safe: String }
+  });
+  const packages = ["one", "two"].map((id) => ({ project: { id, name: id } }));
+  const harness = createHarness(createWorkspaceSyncController, {
+    references: packages.map((pkg) => ({ id: pkg.project.id, packagePath: `${pkg.project.id}.json` })),
+    packages: packages.map((pkg) => [pkg.project.id, pkg]),
+    boundaries: {
+      session: { beginNavigation },
+      imports: { importProjectPackageData: importer.importProjectPackageData }
+    }
+  });
+  await harness.controller.sync();
+  assert.deepEqual(saved, ["one", "two"]);
+  assert.equal(begins, 1);
+  assert.equal(completes, 1);
+  assert.equal(registry.begin().isCurrent(), true);
+  assert.deepEqual(harness.getValidationReport().preserved, ["2 project packages synced from the workspace folder."]);
+});

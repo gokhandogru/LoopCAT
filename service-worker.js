@@ -1,6 +1,6 @@
-const APP_VERSION = "0.0.4-dev.20261130.2";
+const APP_VERSION = "0.0.4-dev.20261201.1";
 // Bump when a cached UI asset changes so installed PWAs refresh their shell.
-const STATIC_ASSET_REVISION = "tutorial-feedback-20261130-2";
+const STATIC_ASSET_REVISION = "codebase-repair-20261201-1";
 const CACHE_PREFIX = "loopcat-offline-";
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}-${STATIC_ASSET_REVISION}`;
 

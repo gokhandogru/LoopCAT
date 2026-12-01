@@ -11,6 +11,79 @@ function loadFactory() {
   );
 }
 
+test("import and restore entry points cancel AI immediately and drain writes before reading or mutating", async () => {
+  const { createProjectImportRestoreController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(rootPath, "src/features/editor/project-operation.js")).href
+  );
+  for (const method of ["importProjectPackageData", "importProjectPackage", "restoreBackupData", "restoreBackupFile"]) {
+    const registry = createProjectOperationRegistry(() => ({ id: "current" }));
+    const pkg = { project: { id: "imported" }, projects: [] };
+    const harness = createHarness(
+      (options) => {
+        options.session.beginNavigation = registry.beginNavigation;
+        return createProjectImportRestoreController(options);
+      },
+      { parsedJson: pkg }
+    );
+    const operation = registry.begin();
+    let release;
+    const write = operation.commit(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    await new Promise(setImmediate);
+    const pending = harness.service[method](
+      method.endsWith("File") || method === "importProjectPackage" ? { name: "synthetic.json" } : pkg
+    );
+    try {
+      assert.equal(operation.signal.aborted, true, method);
+      assert.equal(harness.calls.length, 0, "first stage waits for outstanding project writes");
+    } finally {
+      release();
+      await write;
+      await pending;
+    }
+    assert.equal(registry.begin().isCurrent(), true, "editing resumes after the transition");
+  }
+});
+
+test("superseded import and restore preparation cannot write or reset a newly opened session", async () => {
+  const { createProjectImportRestoreController } = await loadFactory();
+  const { createProjectOperationRegistry } = await import(
+    pathToFileURL(path.join(rootPath, "src/features/editor/project-operation.js")).href
+  );
+  for (const method of ["importProjectPackageData", "restoreBackupData"]) {
+    const registry = createProjectOperationRegistry(() => ({ id: "current" }));
+    let release;
+    const harness = createHarness((options) => {
+      options.session.beginNavigation = registry.beginNavigation;
+      let first = true;
+      options.files.progress = () => {
+        if (!first) return Promise.resolve();
+        first = false;
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      };
+      return createProjectImportRestoreController(options);
+    });
+    const pending = harness.service[method]({ project: { id: "imported" }, projects: [] });
+    await new Promise(setImmediate);
+    registry.beginNavigation().complete();
+    release();
+    assert.equal(await pending, null);
+    assert.equal(
+      harness.calls.some(
+        ([name]) => name === "importProjectPackageRecords" || name === "importAllData" || name === "replaceProject"
+      ),
+      false
+    );
+  }
+});
+
 function createHarness(createProjectImportRestoreController, overrides = {}) {
   const calls = [];
   let sessionProjects = overrides.projects || [];
@@ -359,8 +432,9 @@ test("ProjectImportRestoreController replaces an existing project with exact imp
       ["openProject", "project-imported"]
     ]
   );
-  assert.deepEqual(harness.calls.at(-1), ["isWorkspaceConnected"]);
-  assert.deepEqual(harness.calls.slice(-6, -1), [
+  assert.deepEqual(harness.calls.at(-1), ["openProject", "project-imported"]);
+  assert.deepEqual(harness.calls.at(-2), ["isWorkspaceConnected"]);
+  assert.deepEqual(harness.calls.slice(-7, -2), [
     ["renderValidation", harness.packageValidation],
     ["reportCount", harness.packageValidation],
     ["appendActivityWarning", "Imported with 1 validation note", true],
@@ -405,8 +479,9 @@ test("ProjectImportRestoreController imports a copy with preserved note and conn
     "Package preserved",
     'Imported as a separate project copy named "safe:Original (copy)".'
   ]);
-  assert.deepEqual(harness.calls.at(-2), ["isWorkspaceConnected"]);
-  assert.deepEqual(harness.calls.at(-1), ["markWorkspaceDirty", "project-copy"]);
+  assert.deepEqual(harness.calls.at(-3), ["isWorkspaceConnected"]);
+  assert.deepEqual(harness.calls.at(-2), ["markWorkspaceDirty", "project-copy"]);
+  assert.deepEqual(harness.calls.at(-1), ["openProject", "project-copy"]);
 });
 
 test("ProjectImportRestoreController preserves workspace-source and open-false outcomes", async () => {

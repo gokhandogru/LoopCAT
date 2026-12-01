@@ -166,13 +166,13 @@ function createHarness(createAiPretranslationController, overrides = {}) {
       pretranslateSegments(options) {
         domainOptions = options;
         calls.push(["pretranslateSegments", options.mode, options.selectedSegmentIds, options.visibleSegmentIds]);
-        if (overrides.domainImplementation) return overrides.domainImplementation(options, segments, calls);
+        if (overrides.domainImplementation) return overrides.domainImplementation(options, options.segments, calls);
         options.onProgress({ total: 1, completed: 0, failed: 0, skipped: 1, updatedSegmentIds: [] });
-        segments[0].target = "AI target";
-        segments[0].status = "draft";
-        segments[0].reviewState = "needs-review";
-        segments[0].aiPretranslation = { provider: "Ollama", model: "llama3.2" };
-        Reflect.deleteProperty(segments[0], "tmPretranslation");
+        options.segments[0].target = "AI target";
+        options.segments[0].status = "draft";
+        options.segments[0].reviewState = "needs-review";
+        options.segments[0].aiPretranslation = { provider: "Ollama", model: "llama3.2" };
+        Reflect.deleteProperty(options.segments[0], "tmPretranslation");
         options.onProgress({ total: 1, completed: 1, failed: 1, skipped: 1, updatedSegmentIds: ["s1"] });
         return Promise.resolve({
           total: 1,
@@ -225,6 +225,7 @@ function createHarness(createAiPretranslationController, overrides = {}) {
       },
       save(updated) {
         calls.push(["save", updated.map((segment) => segment.id)]);
+        if (overrides.saveImplementation) return overrides.saveImplementation(updated);
         return overrides.saveError ? Promise.reject(overrides.saveError) : Promise.resolve();
       },
       load(projectId) {
@@ -257,7 +258,8 @@ function createHarness(createAiPretranslationController, overrides = {}) {
       prepareHistories(nextSegments) {
         calls.push(["prepareHistories", nextSegments.map((segment) => segment.id)]);
         return nextSegments;
-      }
+      },
+      ...(overrides.mutation || {})
     },
     restoration: {
       restorePatches(patches, restoreContext) {
@@ -414,13 +416,9 @@ test("AI pretranslation owns provider progress, context, history, and one redact
   assert.equal(segment.revision, 4);
   assert.deepEqual(
     harness.calls
-      .filter(([name]) =>
-        ["flush", "execute", "save", "activity", "load", "replaceSegments", "refreshSidebar", "markDirty"].includes(
-          name
-        )
-      )
+      .filter(([name]) => ["flush", "execute", "save", "activity", "refreshSidebar", "markDirty"].includes(name))
       .map(([name]) => name),
-    ["flush", "execute", "save", "activity", "load", "replaceSegments", "refreshSidebar", "markDirty"]
+    ["flush", "execute", "save", "activity", "refreshSidebar", "markDirty"]
   );
   assert.equal(
     harness.lifecycleStates.some((state) => state.running && state.hasAbortController),
@@ -437,7 +435,7 @@ test("AI pretranslation owns provider progress, context, history, and one redact
   ]);
 });
 
-test("mid-batch AI pretranslation cancellation restores every candidate patch and records no command", async () => {
+test("mid-batch AI pretranslation cancellation leaves every live candidate unchanged and records no command", async () => {
   const { createAiPretranslationController } = await loadFactory();
   const harness = createHarness(createAiPretranslationController, {
     domainImplementation(options, segments) {
@@ -458,7 +456,7 @@ test("mid-batch AI pretranslation cancellation restores every candidate patch an
   await waitForTurn();
   assert.equal(await harness.controller.pretranslate(), undefined);
   assert.equal(harness.controller.cancel(), true);
-  assert.equal(harness.controller.cancel(), true);
+  assert.equal(harness.controller.cancel(), false);
   assert.equal(await pending, null);
 
   assert.deepEqual(harness.getSegments()[0], before);
@@ -474,20 +472,20 @@ test("mid-batch AI pretranslation cancellation restores every candidate patch an
     harness.calls
       .filter(([name]) => ["applyPatch", "invalidateFilters", "renderAll"].includes(name))
       .map(([name]) => name),
-    ["applyPatch", "invalidateFilters", "renderAll"]
+    []
   );
   assert.equal(
     harness.lifecycleStates.some((state) => state.progress.canceled),
     true
   );
   assert.deepEqual(harness.statuses.at(-1), [
-    "Local AI pre-translation canceled; no target changes were applied",
+    "Local AI pre-translation canceled; no unsaved target changes were applied",
     "saved"
   ]);
   assert.equal(harness.controller.cancel(), false);
 });
 
-test("primary AI pretranslation persistence failure restores exact snapshots and always releases lifecycle state", async () => {
+test("primary AI pretranslation persistence failure leaves live snapshots unchanged and always releases lifecycle state", async () => {
   const { createAiPretranslationController } = await loadFactory();
   const saveError = new Error("Atomic AI batch save failed");
   const harness = createHarness(createAiPretranslationController, { saveError });
@@ -508,7 +506,7 @@ test("primary AI pretranslation persistence failure restores exact snapshots and
         ].includes(name)
       )
       .map(([name]) => name),
-    ["restore", "prepareHistory", "invalidateFilters", "renderSegments", "renderProjectProgress", "renderHistory"]
+    ["invalidateFilters", "renderSegments", "renderProjectProgress", "renderHistory"]
   );
   assert.equal(
     harness.calls.some(([name]) => name === "commandsChanged"),
@@ -530,7 +528,7 @@ test("secondary AI pretranslation activity and refresh failures preserve the dur
   const { createAiPretranslationController } = await loadFactory();
   const harness = createHarness(createAiPretranslationController, {
     activityError: new Error("Activity unavailable"),
-    loadError: new Error("Reload unavailable")
+    sidebarError: new Error("Sidebar unavailable")
   });
 
   const result = await harness.controller.pretranslate();
@@ -538,7 +536,7 @@ test("secondary AI pretranslation activity and refresh failures preserve the dur
   assert.equal(harness.warnings.length, 2);
   assert.equal(harness.warnings[0][0], "Local AI pretranslation activity log failed.");
   assert.equal(harness.warnings[1][0], "Local AI pretranslation refresh failed.");
-  assert.equal(harness.calls.filter(([name]) => name === "renderAll").length, 1);
+  assert.equal(harness.calls.filter(([name]) => name === "renderAll").length, 2);
   assert.equal(
     harness.calls.some(([name]) => name === "markDirty"),
     true
@@ -547,4 +545,42 @@ test("secondary AI pretranslation activity and refresh failures preserve the dur
     "Local AI pre-translation: 1 segment updated; 1 failed; 1 skipped; Undo is available",
     "dirty"
   ]);
+});
+
+test("detached pretranslation initializes real history before the provider changes its target", async () => {
+  const { createAiPretranslationController } = await loadFactory();
+  const { createSegmentTargetStateService } = await import("../../src/features/editor/segment-target-state-service.js");
+  let harness;
+  let saved;
+  const targetState = createSegmentTargetStateService({
+    getSegments: () => harness.getSegments(),
+    createId: () => "history-entry",
+    nowIso: () => "2026-12-01T10:00:00.000Z",
+    nowMs: () => 1,
+    clone: structuredClone,
+    invalidateFilters() {}
+  });
+  harness = createHarness(createAiPretranslationController, {
+    mutation: {
+      prepareHistories: targetState.prepareHistories,
+      recordHistory: (segment) => targetState.recordHistory(segment, segment.target, segment.status, "ai-pretranslate")
+    },
+    saveImplementation: (rows) => {
+      saved = structuredClone(rows);
+      return Promise.resolve();
+    }
+  });
+  const original = harness.getSegments()[0];
+  original.target = "Original human draft";
+  original.status = "draft";
+  targetState.prepareHistory(original);
+  assert.equal(Object.getOwnPropertyDescriptor(original, "__historyTarget").enumerable, false);
+  const execution = await harness.controller.pretranslate();
+  assert.equal(execution.receipt.commandId, "ai-pretranslate");
+  const history = harness.getSegments()[0].targetHistory;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].reason, "ai-pretranslate");
+  assert.equal(history[0].fromTarget, "Original human draft");
+  assert.equal(history[0].toTarget, "AI target");
+  assert.deepEqual(saved[0].targetHistory, history);
 });

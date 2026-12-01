@@ -472,7 +472,7 @@ function projectReadRecord(project) {
   };
 }
 
-async function updateProject(project) {
+async function updateProject(project, options = {}) {
   const existingProject = project?.id ? await get("projects", project.id) : null;
   const plan = await normalizeResourcePlan(project, project.resourcePlan || project, existingProject);
   const plannedMainTm = plan.resourceLinks.find((link) => link.type === "tm" && link.role === "main")?.name;
@@ -486,7 +486,7 @@ async function updateProject(project) {
     termBaseNames: plan.resourceLinks.filter((link) => link.type === "termbase").map((link) => link.name)
   }, { existingProject });
   if (typeof writeStoresAtomically !== "function") throw new Error("Atomic project resource storage is unavailable.");
-  const committed = await writeStoresAtomically({ resources: plan.newResources, projects: [updated] });
+  const committed = await writeStoresAtomically({ resources: plan.newResources, projects: [updated] }, options);
   return projectReadRecord(committed.projects[0]);
 }
 
@@ -766,7 +766,7 @@ async function appendProjectSegmentsAndUpdateProject(project, sourceSegments, op
   return { project: updated, segments };
 }
 
-async function saveSegments(segments) {
+async function saveSegments(segments, options = {}) {
   const now = new Date().toISOString();
   const next = segments.map((segment) => ({
     ...segment,
@@ -775,8 +775,8 @@ async function saveSegments(segments) {
     updatedAt: now
   }));
   const result = bulkPutIfRevisionNotOlder
-    ? await bulkPutIfRevisionNotOlder("segments", next, "revision")
-    : { values: await Promise.all(next.map((segment) => saveSegment(segment))) };
+    ? await bulkPutIfRevisionNotOlder("segments", next, "revision", options)
+    : { values: await Promise.all(next.map((segment) => saveSegment(segment, options))) };
   if (result.staleIndexes?.length) throw new Error("Save conflict: one or more targets have a newer stored version.");
   result.values.forEach((value, index) => {
     if (value?.storageVersion !== undefined) segments[index].storageVersion = value.storageVersion;
@@ -801,14 +801,14 @@ async function saveSegmentStructure(segments = [], deleteSegmentIds = []) {
   return saved;
 }
 
-async function saveSegment(segment) {
+async function saveSegment(segment, options = {}) {
   const next = {
     ...segment,
     revision: segmentRevision(segment),
     updatedBy: LOCAL_USER_ID,
     updatedAt: new Date().toISOString()
   };
-  const result = await putIfRevisionNotOlder("segments", next, "revision");
+  const result = await putIfRevisionNotOlder("segments", next, "revision", options);
   if (result.stale) throw new Error("Save conflict: this target has a newer stored version.");
   if (result.value?.storageVersion !== undefined) segment.storageVersion = result.value.storageVersion;
   return result.value;

@@ -16,10 +16,46 @@ export function retainedGenerations(backups, now = Date.now()) {
   return backups.filter((item) => keep.has(item.id) || !item.verified);
 }
 
-export function createWorkspaceArchiveStore(root) {
+export function createWorkspaceArchiveStore(root, { read = readPackage, write = writePackage } = {}) {
+  const HISTORY_LIMIT = 64;
   let current;
   let divergent = false;
   let tail = Promise.resolve();
+  let identity;
+  const packageIdentity = (reference, workspaceId) =>
+    reference
+      ? {
+          workspaceId,
+          packagePath: reference.packagePath,
+          digest: reference.digest
+        }
+      : null;
+  function verifiedLineage(reference, workspaceId) {
+    if (!Array.isArray(reference.ancestors) || reference.ancestors.length > HISTORY_LIMIT) return [];
+    const entries = reference.ancestors;
+    if (
+      entries.some(
+        (entry) =>
+          !entry ||
+          entry.workspaceId !== workspaceId ||
+          typeof entry.digest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(entry.digest) ||
+          typeof entry.packagePath !== "string" ||
+          !/^loopcat-v2\/projects\/[a-f0-9]{64}\/[a-f0-9-]+\.loopcat\.zip$/.test(entry.packagePath)
+      )
+    )
+      return [];
+    return entries.map((entry) => packageIdentity(entry, workspaceId));
+  }
+  function provenReference(reference, workspaceId) {
+    return {
+      ...reference,
+      workspaceId,
+      ancestors: verifiedLineage(reference, workspaceId),
+      lineageVerified: !divergent,
+      historyDiverged: divergent
+    };
+  }
   const safe = (parts) => {
     if (
       !Array.isArray(parts) ||
@@ -64,31 +100,113 @@ export function createWorkspaceArchiveStore(root) {
       throw error;
     }
   }
+  async function workspaceIdentity(create = false) {
+    if (identity) return identity;
+    try {
+      const value = await readJson(["loopcat-v2", "workspace.json"]);
+      if (value.version !== 1 || typeof value.id !== "string" || !/^[a-f0-9-]+$/.test(value.id))
+        throw new Error("Workspace identity is damaged. Existing packages were preserved.");
+      return (identity = value.id);
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+      if (!create) return "";
+      const value = { version: 1, id: crypto.randomUUID() };
+      await writeJson(["loopcat-v2", "workspace.json"], value);
+      return (identity = value.id);
+    }
+  }
+  const metadataDigest = (value) => sha256(new TextEncoder().encode(JSON.stringify(value)));
+  async function ancestryCheckpoint() {
+    try {
+      const value = await readJson(["loopcat-v2", "history", "ancestry.json"]);
+      if (
+        value.proof?.version !== 1 ||
+        value.digest !== (await metadataDigest(value.proof)) ||
+        value.proof.headDigest !== (await metadataDigest(value.proof.manifest)) ||
+        value.proof.headId !== value.proof.manifest.id
+      )
+        throw new Error("Workspace ancestry checkpoint is damaged. Existing generations were preserved.");
+      return value;
+    } catch (error) {
+      if (error.name === "NotFoundError") return null;
+      throw error;
+    }
+  }
   async function generationHeads() {
     let directory;
     try {
       directory = await (await root.getDirectoryHandle("loopcat-v2")).getDirectoryHandle("generations");
     } catch (error) {
-      if (error.name === "NotFoundError") return [];
+      if (error.name === "NotFoundError") return { rows: [], heads: [] };
       throw error;
     }
     const rows = [];
     const parents = new Set();
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind !== "file" || !/^[a-f0-9-]+\.json$/.test(name)) continue;
-      if (rows.length >= 50000)
-        throw new Error("Workspace history exceeds the discovery limit; recover a selected backup into a new folder.");
       const generation = await readJson(["loopcat-v2", "generations", name]);
       if (generation.version !== 1 || name !== `${generation.id}.json`)
         throw new Error("Unsupported workspace history.");
-      rows.push({ id: generation.id, parentId: generation.parentId });
+      rows.push(generation);
       if (generation.parentId) parents.add(generation.parentId);
     }
-    return rows.filter((row) => !parents.has(row.id));
+    return { rows, heads: rows.filter((row) => !parents.has(row.id)) };
+  }
+  async function compactHistory(pointer, history) {
+    const checkpoint = await ancestryCheckpoint();
+    if (history.heads.length !== 1 || history.heads[0].id !== pointer.id) return;
+    const byId = new Map(history.rows.map((row) => [row.id, row]));
+    const chain = [];
+    const seen = new Set();
+    let node = byId.get(pointer.id);
+    while (node && !seen.has(node.id)) {
+      seen.add(node.id);
+      chain.push(node);
+      node = byId.get(node.parentId);
+    }
+    const anchor = checkpoint && chain.find((row) => row.id === checkpoint.proof.headId);
+    if (
+      chain.length !== history.rows.length ||
+      node ||
+      (chain.at(-1)?.parentId && !anchor) ||
+      (anchor && (await metadataDigest(anchor)) !== checkpoint.proof.headDigest)
+    )
+      throw new Error("Workspace ancestry is incomplete. Recover a retained package before changing this folder.");
+    if (history.rows.length <= HISTORY_LIMIT) return;
+    const unchanged = async () => {
+      const latest = await head();
+      return latest?.id === pointer.id && latest?.digest === pointer.digest;
+    };
+    if (!(await unchanged())) return;
+    const proof = {
+      version: 1,
+      headId: pointer.id,
+      headDigest: pointer.digest,
+      manifest: chain[0],
+      ancestorCount: chain.length - 1 + (checkpoint?.proof.ancestorCount || 0),
+      previousCheckpointDigest: checkpoint?.digest || null,
+      chainDigest: await metadataDigest(chain),
+      createdAt: new Date().toISOString()
+    };
+    await writeJson(["loopcat-v2", "history", "ancestry.json"], { proof, digest: await metadataDigest(proof) });
+    const verified = await ancestryCheckpoint();
+    if (verified.proof.headId !== pointer.id || !(await unchanged())) return;
+    const directory = await (await root.getDirectoryHandle("loopcat-v2")).getDirectoryHandle("generations");
+    // Oldest first is essential: interruption leaves one contiguous suffix and one head.
+    // v1 readers/writers already work with that suffix; no active/branch manifest is removed.
+    for (const obsolete of chain.slice(1).reverse()) {
+      if (!(await unchanged())) break;
+      try {
+        await directory.removeEntry(`${obsolete.id}.json`);
+      } catch {
+        break; /* Retain the remaining ancestry after a failed cleanup. */
+      }
+    }
   }
   async function discoverBackups() {
+    await load();
     const refs = new Map();
-    for (const branch of await generationHeads()) {
+    for (const branch of (await generationHeads()).heads) {
       const generation = await readJson(["loopcat-v2", "generations", `${branch.id}.json`]);
       for (const backup of generation.backups || []) {
         safe(backup.path.split("/"));
@@ -97,11 +215,11 @@ export function createWorkspaceArchiveStore(root) {
     }
     return [...refs.values()];
   }
-  async function load() {
-    if (current) return current;
+  async function load({ writing = false, refresh = false } = {}) {
+    if (current && !refresh) return current;
     const pointer = await head();
     if (!pointer) {
-      divergent = (await generationHeads()).length > 0;
+      divergent = (await generationHeads()).rows.length > 0;
       return (current = {
         version: 1,
         id: null,
@@ -124,10 +242,19 @@ export function createWorkspaceArchiveStore(root) {
       (await sha256(new TextEncoder().encode(JSON.stringify(generation)))) !== pointer.digest
     )
       throw new Error("Workspace generation integrity check failed. Existing packages have been preserved.");
-    const heads = await generationHeads();
-    divergent = heads.length !== 1 || heads[0]?.id !== pointer.id;
+    const history = await generationHeads();
+    divergent = history.heads.length !== 1 || history.heads[0]?.id !== pointer.id;
+    if (!divergent) {
+      if (writing) await compactHistory(pointer, history);
+      else await serialized(() => compactHistory(pointer, history));
+    }
+    const workspaceId = await workspaceIdentity();
+    const latestPointer = await head();
+    if (latestPointer?.id !== pointer.id || latestPointer?.digest !== pointer.digest)
+      return load({ writing, refresh: true });
     current = {
       ...generation,
+      projects: generation.projects.map((reference) => provenReference(reference, workspaceId)),
       ...(divergent
         ? {
             recoveryWarning:
@@ -140,12 +267,12 @@ export function createWorkspaceArchiveStore(root) {
   async function writeArchive(parts, value, previous, generationOnly = false) {
     const handle = await file(parts, true);
     const writable = await handle.createWritable();
-    const result = await writePackage(value, writable, {
+    const result = await write(value, writable, {
       generation: value.generation ?? (previous.generation || 0) + 1,
       parentGeneration: previous.id,
       ...(generationOnly ? { externalRoot: root } : {})
     });
-    const checked = await readPackage(await handle.getFile(), {
+    const checked = await read(await handle.getFile(), {
       verifyOnly: true,
       ...(generationOnly ? { externalRoot: root } : {})
     });
@@ -164,6 +291,10 @@ export function createWorkspaceArchiveStore(root) {
     const pointer = await head();
     if ((pointer?.id || null) !== previous.id)
       throw new Error("Workspace folder histories diverged. Reconnect and review the generations or import as copies.");
+    const history = await generationHeads();
+    if (previous.id && (history.heads.length !== 1 || history.heads[0]?.id !== previous.id))
+      throw new Error("Folder histories diverged. Both generations were retained for recovery.");
+    if (pointer) await compactHistory(pointer, history);
     const generation = {
       ...next,
       version: 1,
@@ -183,9 +314,21 @@ export function createWorkspaceArchiveStore(root) {
     current = generation;
     return generation;
   }
-  function saveProjectPackage(pkg) {
+  /** @param {any} pkg @param {{expectedReference?: any}} options */
+  function saveProjectPackage(pkg, options = {}) {
     return serialized(async () => {
-      const previous = await load();
+      const previous = await load({ writing: true, refresh: true });
+      const workspaceId = await workspaceIdentity(true);
+      if (divergent) throw new Error(previous.recoveryWarning);
+      const priorPackage = previous.projects.find((reference) => reference.id === pkg.project.id);
+      if (
+        Object.prototype.hasOwnProperty.call(options, "expectedReference") &&
+        JSON.stringify(packageIdentity(priorPackage, workspaceId)) !==
+          JSON.stringify(packageIdentity(options.expectedReference, options.expectedReference?.workspaceId))
+      )
+        throw new Error(
+          "The folder package changed before this save. Sync or review the newer package; both copies were preserved."
+        );
       const id = crypto.randomUUID();
       const projectKey = await sha256(new TextEncoder().encode(pkg.project.id));
       const parts = ["loopcat-v2", "projects", projectKey, `${id}.loopcat.zip`];
@@ -197,18 +340,29 @@ export function createWorkspaceArchiveStore(root) {
         packagePath: parts.join("/"),
         lastSavedAt: savedAt,
         segmentCount: pkg.segments.length,
+        workspaceId,
+        ancestors: priorPackage?.verified
+          ? [packageIdentity(priorPackage, workspaceId), ...verifiedLineage(priorPackage, workspaceId)].slice(
+              0,
+              HISTORY_LIMIT
+            )
+          : [],
         ...checked
       };
       const manifest = await advance(previous, {
         ...previous,
         projects: [...previous.projects.filter((item) => item.id !== ref.id), ref]
       });
-      return { ...checked, manifest, packagePath: ref.packagePath, savedAt, validationReportSaved: true };
+      current = {
+        ...manifest,
+        projects: manifest.projects.map((reference) => provenReference(reference, workspaceId))
+      };
+      return { ...provenReference(ref, workspaceId), manifest: current, savedAt, validationReportSaved: true };
     });
   }
   function exportFullBackup(value, { generationOnly = false } = {}) {
     return serialized(async () => {
-      const previous = await load();
+      const previous = await load({ writing: true });
       const id = crypto.randomUUID();
       const parts = [
         "loopcat-v2",
@@ -261,7 +415,11 @@ export function createWorkspaceArchiveStore(root) {
     discoverBackups,
     file: async (path) => (await file(path.split("/"))).getFile(),
     root,
-    read: async (path) =>
-      (await readPackage(await (await file(path.split("/"))).getFile(), { externalRoot: root })).value
+    read: async (path, expectedDigest) => {
+      const checked = await read(await (await file(path.split("/"))).getFile(), { externalRoot: root });
+      if (expectedDigest && checked.digest !== expectedDigest)
+        throw new Error("Workspace package does not match its verified manifest. Existing local work was preserved.");
+      return checked.value;
+    }
   });
 }

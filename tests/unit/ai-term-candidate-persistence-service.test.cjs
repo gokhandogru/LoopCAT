@@ -130,7 +130,7 @@ test("AI term candidate persistence counts all existing duplicates without marki
   );
 });
 
-test("AI term candidate persistence preserves sequential partial saves and propagates failure before dirtiness", async () => {
+test("AI term candidate persistence preserves sequential partial saves and marks committed partial writes dirty despite failure", async () => {
   const { createAiTermCandidatePersistenceService } = await loadFactory();
   const harness = createHarness(createAiTermCandidatePersistenceService, { failAt: 2 });
   await assert.rejects(
@@ -148,6 +148,6 @@ test("AI term candidate persistence preserves sequential partial saves and propa
   assert.equal(harness.calls.filter(([name]) => name === "save").length, 2);
   assert.equal(
     harness.calls.some(([name]) => name === "markDirty"),
-    false
+    true
   );
 });

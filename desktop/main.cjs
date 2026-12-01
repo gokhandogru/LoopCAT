@@ -5,6 +5,7 @@ const { spawn } = require("node:child_process");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { loadRuntimeSettings, saveRuntimeSettings } = require("./runtime-settings.cjs");
 const { createProtectedCredentials } = require("./protected-credentials.cjs");
+const { registerProviderCredentialIpc } = require("./provider-ipc.cjs");
 const { attachPersistenceClose } = require("./persistence-close.cjs");
 const { createResourceEditorWindows, createQuitCoordinator } = require("./resource-editor-windows.cjs");
 const { createVerifiedExports } = require("./verified-export.cjs");
@@ -749,13 +750,10 @@ function configureDesktopBridge() {
     fetchImpl: (...args) => net.fetch(...args),
     isAllowedUrl: isAllowedNetworkRequest
   });
-  ipcMain.handle("loopcat:save-credential", (event, request) => {
-    if (!isAllowedDesktopBridgeRequest(event)) throw new Error("Credential request rejected.");
-    return credentials.save(request);
-  });
-  ipcMain.handle("loopcat:provider-operation", (event, request) => {
-    if (!isAllowedDesktopBridgeRequest(event)) throw new Error("Provider request rejected.");
-    return credentials.perform(request);
+  registerProviderCredentialIpc({
+    ipcMain,
+    credentials,
+    isAllowedRequest: isAllowedDesktopBridgeRequest
   });
   ipcMain.handle("loopcat:start-lm-studio-server", async (event) => {
     if (!isAllowedDesktopBridgeRequest(event)) {

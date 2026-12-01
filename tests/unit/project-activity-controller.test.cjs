@@ -384,6 +384,7 @@ test("ProjectActivityController validates every boundary and exposes an immutabl
   assert.equal(Object.isFrozen(valid.controller), true);
   assert.deepEqual(Object.keys(valid.controller), [
     "log",
+    "logOperation",
     "draft",
     "logOptional",
     "logOptionalForProject",

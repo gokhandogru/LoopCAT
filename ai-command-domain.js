@@ -24,6 +24,7 @@
     defaultLocalAiSettings,
     externalAiSourceSharingAllowed,
     extractResponseText,
+    fetchJsonWithTimeout,
     filteredAiContext,
     isLockedSegment,
     isOpenAiProvider,
@@ -51,23 +52,20 @@
     return Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : OPENAI_REQUEST_TIMEOUT_MS;
   }
 
-  async function fetchOpenAiResponse(request, timeoutMs) {
+  async function fetchOpenAiResponse(request, timeoutMs, signal) {
     if (browserAppearsOffline()) {
       throw new Error("OpenAI suggestions need an internet connection. LoopCAT appears to be offline.");
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), normalizedOpenAiTimeoutMs(timeoutMs));
     try {
-      return await fetch(OPENAI_RESPONSES_URL, { ...request, signal: controller.signal });
+      return await fetchJsonWithTimeout(OPENAI_RESPONSES_URL, request, {
+        timeoutMs: normalizedOpenAiTimeoutMs(timeoutMs),
+        signal
+      });
     } catch (error) {
-      if (error?.name === "AbortError") {
-        throw new Error("OpenAI request timed out. Check your connection or try again later.");
-      }
+      if (["AbortError", "TimeoutError"].includes(error?.name) || /malformed|size limit|Protected credential|Saved provider credential/i.test(error?.message || "")) throw error;
       throw new Error(
         "OpenAI request could not connect. Check your internet connection or provider access and try again."
       );
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -77,7 +75,8 @@
     tmMatches = [],
     terms = [],
     project = null,
-    timeoutMs = OPENAI_REQUEST_TIMEOUT_MS
+    timeoutMs = OPENAI_REQUEST_TIMEOUT_MS,
+    signal
   }) {
     if (!segment?.source?.trim()) throw new Error("The active segment has no source text.");
     if (!externalAiSourceSharingAllowed(project)) {
@@ -92,7 +91,7 @@
     if (!apiKey) throw new Error("Add your OpenAI API key first.");
     const context = filteredAiContext({ tmMatches, terms, project });
     const model = redactSensitiveText(project?.aiSettings?.model || "").trim() || OPENAI_DEFAULT_MODEL;
-    const response = await fetchOpenAiResponse(
+    const { response, data } = await fetchOpenAiResponse(
       {
         method: "POST",
         headers: {
@@ -108,9 +107,9 @@
           max_output_tokens: 900
         })
       },
-      timeoutMs
+      timeoutMs,
+      signal
     );
-    const data = await response.json().catch(() => null);
     if (!response.ok) {
       throw new Error(openAiProviderErrorMessage(data, response.status));
     }

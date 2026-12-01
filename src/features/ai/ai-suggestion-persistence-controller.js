@@ -1,3 +1,5 @@
+import { reconcileCommittedSegmentVersion } from "../editor/project-operation.js";
+
 /**
  * Owns the portable AI-suggestion storage shape and append/persistence flow,
  * including optional activity warnings and exact primary-failure recovery.
@@ -6,15 +8,15 @@
  *
  * @param {{
  *   mutation: { touch: (segment: any) => unknown, restoreInPlace: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => any },
- *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any) => Promise<unknown> },
- *   activity: { log: (type: string, message: string, details: object) => Promise<unknown> | unknown },
+ *   persistence: { clearPending: (segment: any) => unknown, save: (segment: any, options?: any) => Promise<unknown> },
+ *   activity: { log: (type: string, message: string, details: object, options?: any) => Promise<unknown> | unknown },
  *   presentation: { renderSuggestions: () => void, renderHistory: () => void },
- *   workspace: { markDirty: () => void, markActivityWarningDirty: () => void },
+ *   workspace: { markDirty: (projectId?: string) => void, markActivityWarningDirty: (projectId?: string) => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   redact: (value: string) => string,
  *   ids: { suggestion: () => string },
  *   clock?: { now: () => string },
- *   testHooks?: { beforeSave?: (segment: any) => void, beforeActivity?: (segment: any) => void },
+ *   testHooks?: { beforeSave?: (segment: any, original?: any) => void, beforeActivity?: (segment: any, originalDescriptors?: any) => void },
  *   logger?: { warn?: (...values: any[]) => void }
  * }} options
  */
@@ -89,36 +91,74 @@ export function createAiSuggestionPersistenceController(options) {
     };
   }
 
-  async function append(segment, suggestion, activityType, activityMessage) {
+  async function append(segment, suggestion, activityType, activityMessage, operation = null) {
     if (!segment || !suggestion) return false;
+    const isCurrent = () => !operation || operation.isCurrent();
+    const commit = (action) => (operation ? operation.commit(action) : action({}));
     const safeSuggestion = normalize(suggestion);
+    // Test-only metadata must survive publication for failure injection, while
+    // hidden history/caches must never be copied into a saved or live proposal.
+    const activityHookContext =
+      typeof options.testHooks?.beforeActivity === "function" ? Object.getOwnPropertyDescriptors(segment) : undefined;
     const snapshot = structuredClone(segment);
+    const staged = structuredClone(segment);
     let activityLogged = true;
+    let committed = false;
     try {
-      segment.aiSuggestions = [...(segment.aiSuggestions || []), safeSuggestion];
-      mutation.touch(segment);
-      persistence.clearPending(segment);
-      beforeSave(segment);
-      await persistence.save(segment);
+      operation?.assertCurrent();
+      staged.aiSuggestions = [...(staged.aiSuggestions || []), safeSuggestion];
+      mutation.touch(staged);
+      beforeSave(staged, segment);
+      const assertCurrent = () => {
+        operation?.assertCurrent();
+        if (JSON.stringify(segment) !== JSON.stringify(snapshot)) {
+          throw new Error("The segment changed while its AI suggestion was being saved. Retry with the current text.");
+        }
+      };
+      await commit((writeOptions) => {
+        assertCurrent();
+        return persistence.save(staged, { ...writeOptions, assertCurrent });
+      });
+      committed = true;
+      if (!isCurrent()) return { ok: true, activityLogged: false };
+      if (JSON.stringify(segment) === JSON.stringify(snapshot)) {
+        mutation.restoreInPlace(segment, staged);
+        persistence.clearPending(segment);
+      } else {
+        // A human edit that occurred during the write remains pending. Merge
+        // only the new suggestion and the committed optimistic-storage token.
+        segment.aiSuggestions = [...(segment.aiSuggestions || []), safeSuggestion];
+        reconcileCommittedSegmentVersion(segment, staged, segment, snapshot.storageVersion);
+      }
       try {
-        beforeActivity(segment);
-        await activity.log(activityType, activityMessage, {
-          segmentId: segment.id,
-          provider: safeSuggestion.provider,
-          model: safeSuggestion.model
-        });
+        beforeActivity(segment, activityHookContext);
+        await commit((writeOptions) =>
+          activity.log(
+            activityType,
+            activityMessage,
+            {
+              segmentId: segment.id,
+              provider: safeSuggestion.provider,
+              model: safeSuggestion.model
+            },
+            { ...writeOptions, projectId: operation?.projectId || segment.projectId }
+          )
+        );
       } catch (activityError) {
         activityLogged = false;
+        if (!isCurrent()) return { ok: true, activityLogged: false };
         warn("AI suggestion activity log failed.", activityError);
-        workspace.markActivityWarningDirty();
+        workspace.markActivityWarningDirty(operation?.projectId || segment.projectId);
       }
+      if (!isCurrent()) return { ok: true, activityLogged };
       presentation.renderSuggestions();
-      workspace.markDirty();
+      workspace.markDirty(operation?.projectId || segment.projectId);
       if (!activityLogged) status.set(`${activityMessage}; activity log failed`, "dirty");
       return { ok: true, activityLogged };
     } catch (error) {
-      mutation.restoreInPlace(segment, snapshot);
-      mutation.prepareHistory(segment);
+      if (committed) return { ok: true, activityLogged: false };
+      if (!isCurrent()) return false;
+      // Only the detached proposal changed; the original needs no rollback.
       presentation.renderSuggestions();
       presentation.renderHistory();
       status.set(error.message || "AI suggestion save failed", "dirty");

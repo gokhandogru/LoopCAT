@@ -1509,37 +1509,113 @@ function isAbortError(error) {
   return error?.name === "AbortError" || String(error?.message || "").toLowerCase().includes("abort");
 }
 
+let providerRequestSequence = 0;
+function providerRequestId() {
+  return globalThis.crypto?.randomUUID?.() || `ai-${Date.now()}-${++providerRequestSequence}-${Math.random().toString(16).slice(2)}`;
+}
+
+function aiTransportError(timedOut = false) {
+  const error = new Error(timedOut
+    ? "Local AI request timed out. Try a smaller model or increase the timeout."
+    : "Local AI request canceled.");
+  error.name = timedOut ? "TimeoutError" : "AbortError";
+  return error;
+}
+
+async function providerResponseJson(response, signal) {
+  if (!response.body?.getReader) return await response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks = [];
+  let size = 0;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 16 * 1024 * 1024) {
+        cancel();
+        throw new Error("Provider response exceeds its size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join(""));
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+}
+
 async function fetchJsonWithTimeout(url, options = {}, config = {}) {
   const fetchImpl = config.fetchImpl || fetch;
-  const timeoutMs = normalizedPositiveInteger(config.timeoutMs, DEFAULT_LOCAL_AI_TIMEOUT_MS, 5000, 600000);
+  const timeoutMs = normalizedPositiveInteger(config.timeoutMs, DEFAULT_LOCAL_AI_TIMEOUT_MS, 1, 600000);
+  if (config.signal?.aborted) throw aiTransportError();
   const controller = new AbortController();
   let externalAborted = false;
+  let timedOut = false;
+  let cancelDesktop = null;
+  let rejectAbort;
+  const aborted = new Promise((_resolve, reject) => { rejectAbort = reject; });
+  const abort = () => {
+    const error = aiTransportError(timedOut);
+    controller.abort(error);
+    cancelDesktop?.();
+    rejectAbort(error);
+  };
   const onAbort = () => {
     externalAborted = true;
-    controller.abort();
+    abort();
   };
-  if (config.signal) {
-    if (config.signal.aborted) onAbort();
-    else config.signal.addEventListener("abort", onAbort, { once: true });
-  }
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  config.signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => { timedOut = true; abort(); }, timeoutMs);
   let response = null;
   try {
     const reference = Object.values(options.headers || {}).map(String).join(" ").match(/loopcat-credential:[a-f0-9]{64}/)?.[0];
-    if (reference && window.LoopCATDesktop?.performProviderOperation && !config.fetchImpl) {
-      const result = await window.LoopCATDesktop.performProviderOperation({ reference, url, method: options.method || "GET", body: options.body, headers: options.headers || {}, timeoutMs });
+    if (reference) {
+      const bridge = window.LoopCATDesktop;
+      if (!bridge?.performProviderOperation) throw new Error("Protected credential is unavailable. Add the provider key again.");
+      const requestId = providerRequestId();
+      const pending = bridge.performProviderOperation({ requestId, reference, url, method: options.method || "GET", body: options.body, headers: options.headers || {}, timeoutMs });
+      let canceled = false;
+      cancelDesktop = () => {
+        if (canceled) return;
+        canceled = true;
+        try { Promise.resolve(bridge.cancelProviderOperation?.({ requestId })).catch(() => {}); } catch { /* The renderer can already be closing. */ }
+      };
+      if (controller.signal.aborted) cancelDesktop();
+      const result = await Promise.race([pending, aborted]);
+      if (result.error) {
+        const error = new Error(result.error.message || "Provider request failed.");
+        error.name = result.error.name || "Error";
+        throw error;
+      }
       response = new Response(result.text, { status: result.status, headers: { "Content-Type": "application/json" } });
-    } else response = await fetchImpl(url, { ...options, signal: controller.signal });
+    } else response = await Promise.race([fetchImpl(url, { ...options, signal: controller.signal }), aborted]);
+    controller.signal.throwIfAborted();
+    let data;
+    try {
+      data = await Promise.race([providerResponseJson(response, controller.signal), aborted]);
+    } catch (error) {
+      if (error?.name !== "SyntaxError") throw error;
+      if (response.ok) throw new Error("AI provider returned a malformed JSON response.");
+      data = null;
+    }
+    controller.signal.throwIfAborted();
+    return { response, data };
   } catch (error) {
-    if (externalAborted || config.signal?.aborted) throw new Error("Local AI request canceled.");
-    if (isAbortError(error)) throw new Error("Local AI request timed out. Try a smaller model or increase the timeout.");
+    if (externalAborted || config.signal?.aborted) throw aiTransportError();
+    if (timedOut || error?.name === "TimeoutError") throw aiTransportError(true);
+    if (isAbortError(error)) throw aiTransportError();
     throw error;
   } finally {
     clearTimeout(timer);
     if (config.signal) config.signal.removeEventListener?.("abort", onAbort);
   }
-  const data = await response.json().catch(() => null);
-  return { response, data };
 }
 
 function genericPromptSystem() {
@@ -1857,6 +1933,7 @@ const aiCommandDomainRuntime = Object.freeze({
   defaultLocalAiSettings,
   externalAiSourceSharingAllowed,
   extractResponseText,
+  fetchJsonWithTimeout,
   filteredAiContext,
   isLockedSegment,
   isOpenAiProvider,

@@ -1,3 +1,5 @@
+import { createProjectOperationRegistry } from "./project-operation.js";
+
 const ARRAY_FIELDS = new Set([
   "projects",
   "projectSummaries",
@@ -46,6 +48,7 @@ export function createEditorSessionStore(initialState = {}) {
     )
   });
   const listeners = new Set();
+  const operations = createProjectOperationRegistry(() => state.project);
 
   function replace(patch = {}) {
     const entries = Object.entries(patch).filter(([name]) => EDITOR_SESSION_FIELDS.includes(name));
@@ -63,6 +66,8 @@ export function createEditorSessionStore(initialState = {}) {
   }
 
   return Object.freeze({
+    beginOperation: operations.begin,
+    beginNavigation: operations.beginNavigation,
     getState: () => state,
     getActivityEvents: () => state.activityEvents,
     getProject: () => state.project,

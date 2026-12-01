@@ -1,3 +1,4 @@
+import { runProjectOperation, guardProjectSegments, guardProjectEffects } from "../editor/project-operation.js";
 import { validateAiTerminologyApplicationControllerOptions } from "./ai-command-controller-contracts.js";
 
 /**
@@ -11,14 +12,14 @@ import { validateAiTerminologyApplicationControllerOptions } from "./ai-command-
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
  *   selection: { getActiveSegment: () => any, getActiveIndex: () => number },
  *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[] },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   context: { termsForSegment: (segment: any) => Promise<any[]> },
  *   domain: { applyTerminology: (options: object) => Promise<any> },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { running: boolean, promptBusy: boolean, abortController: AbortController | null, progress?: any }) => void, createAbortController?: () => AbortController },
- *   suggestions: { append: (segment: any, suggestion: object) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   suggestions: { append: (segment: any, suggestion: object, operation?: any) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { touch: (segment: any) => unknown, clearPending: (segment: any) => void, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   presentation: { renderCommandCentre: () => void, renderAiProgress: () => void, renderOutput: (text: string, options?: object) => void, renderSuggestions: () => void, updateRow: (index: number) => void, renderAll: () => void, refreshSidebar: () => Promise<unknown> },
  *   activity: { logBatch: (details: object) => Promise<unknown> | unknown },
@@ -29,6 +30,7 @@ import { validateAiTerminologyApplicationControllerOptions } from "./ai-command-
  * }} options
  */
 export function createAiTerminologyApplicationController(options) {
+  let job = null;
   const editorSessionStore = options?.editorSessionStore;
   const selection = options?.selection;
   const scope = options?.scope;
@@ -41,10 +43,15 @@ export function createAiTerminologyApplicationController(options) {
   const suggestions = options?.suggestions;
   const persistence = options?.persistence;
   const mutation = options?.mutation;
-  const presentation = options?.presentation;
-  const activity = options?.activity;
-  const workspace = options?.workspace;
-  const status = options?.status;
+  const presentation = guardProjectEffects(options?.presentation, () => job);
+  const activity = Object.fromEntries(
+    Object.entries(options?.activity || {}).map(([key, action]) => [
+      key,
+      (...args) => Reflect.apply(action, options.activity, [...args, job])
+    ])
+  );
+  const workspace = guardProjectEffects(options?.workspace, () => job);
+  const status = guardProjectEffects(options?.status, () => job);
 
   validateAiTerminologyApplicationControllerOptions(options, {
     editorSessionStore,
@@ -77,6 +84,7 @@ export function createAiTerminologyApplicationController(options) {
   let progress;
 
   function syncLifecycle() {
+    if (job && !job.isCurrent()) return;
     lifecycle.sync({ running, promptBusy, abortController, progress });
   }
 
@@ -99,7 +107,7 @@ export function createAiTerminologyApplicationController(options) {
       targetCode: settings.targetCode,
       protectedTokens: tags.map((tag) => tag.text || tag.label || "").filter(Boolean),
       glossaryTerms,
-      ...(signal ? { signal } : {})
+      signal: signal || job?.signal
     };
   }
 
@@ -125,10 +133,12 @@ export function createAiTerminologyApplicationController(options) {
     };
   }
 
-  async function applyActive() {
+  async function applyActiveCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const segment = selection.getActiveSegment();
+    const liveSegment = selection.getActiveSegment();
+    const proposalGuard = guardProjectSegments(editorSessionStore, liveSegment ? [liveSegment] : []);
+    const segment = liveSegment ? structuredClone(liveSegment) : null;
     if (!segment) {
       status.set("Select a segment before applying AI terminology.", "dirty");
       return false;
@@ -141,12 +151,13 @@ export function createAiTerminologyApplicationController(options) {
       status.set("The active segment has no target draft to revise.", "dirty");
       return false;
     }
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
       settingsBoundary.assertReady(settings, config, "applying terminology");
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Local AI key setup failed.", "dirty");
       return false;
     }
@@ -157,8 +168,9 @@ export function createAiTerminologyApplicationController(options) {
     }
     let glossaryTerms = [];
     try {
-      glossaryTerms = await context.termsForSegment(segment);
+      glossaryTerms = await job.wait(context.termsForSegment(segment));
     } catch {
+      if (!job.isCurrent()) return false;
       glossaryTerms = [];
     }
     if (!glossaryTerms.length) {
@@ -170,24 +182,25 @@ export function createAiTerminologyApplicationController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: ["current target draft", "matching project terminology", "configured provider URL"]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: ["current target draft", "matching project terminology", "configured provider URL"]
+        })
+      ))
     ) {
       status.set("AI terminology application canceled", "dirty");
       return false;
     }
 
-    const snapshot = structuredClone(segment);
     promptBusy = true;
     syncLifecycle();
     presentation.renderCommandCentre();
     status.set("Applying project terminology with AI...");
     try {
-      const result = await domain.applyTerminology(
-        providerRequest({ provider, project, segment, settings, config, glossaryTerms })
+      const result = await job.wait(
+        domain.applyTerminology(providerRequest({ provider, project, segment, settings, config, glossaryTerms }))
       );
       if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
         presentation.renderOutput("AI did not propose a different terminology revision.", {
@@ -196,10 +209,13 @@ export function createAiTerminologyApplicationController(options) {
         status.set("AI did not propose a different terminology revision.", "saved");
         return true;
       }
+      proposalGuard.assertCurrent();
       const saved = await suggestions.append(
-        segment,
-        suggestionRecord({ segment, result, provider, settings, glossaryTerms })
+        liveSegment,
+        suggestionRecord({ segment, result, provider, settings, glossaryTerms }),
+        job
       );
+      if (!job.isCurrent()) return Boolean(saved?.ok);
       presentation.renderOutput(result.suggestedTarget);
       if (saved?.ok) {
         status.set(
@@ -213,8 +229,7 @@ export function createAiTerminologyApplicationController(options) {
       status.set("AI terminology suggestion could not be saved.", "dirty");
       return false;
     } catch (error) {
-      mutation.restore(segment, snapshot);
-      mutation.prepareHistory(segment);
+      if (!job.isCurrent()) return false;
       presentation.renderSuggestions();
       presentation.updateRow(selection.getActiveIndex());
       const message = error.message || "AI terminology application failed.";
@@ -258,15 +273,16 @@ export function createAiTerminologyApplicationController(options) {
     return { candidates, skipped, mode: settings.mode || "untranslated" };
   }
 
-  async function applyBatch() {
+  async function applyBatchCurrent() {
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
       settingsBoundary.assertReady(settings, config, "applying terminology in batches");
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Local AI key setup failed.", "dirty");
       return false;
     }
@@ -276,6 +292,8 @@ export function createAiTerminologyApplicationController(options) {
       return false;
     }
     const candidateSelection = selectSegments(settings);
+    const proposalGuard = guardProjectSegments(editorSessionStore, candidateSelection.candidates);
+    candidateSelection.candidates = structuredClone(candidateSelection.candidates);
     if (!candidateSelection.candidates.length) {
       status.set(
         candidateSelection.skipped.length
@@ -299,28 +317,30 @@ export function createAiTerminologyApplicationController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: [
-          `${candidateSelection.candidates.length} source/target draft segments`,
-          "matching project terminology",
-          "protected tags and placeholders",
-          "configured provider URL"
-        ]
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: [
+            `${candidateSelection.candidates.length} source/target draft segments`,
+            "matching project terminology",
+            "protected tags and placeholders",
+            "configured provider URL"
+          ]
+        })
+      ))
     ) {
       status.set("Batch AI terminology application canceled", "dirty");
       return false;
     }
     try {
-      await persistence.flush(project.id);
+      await job.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || "Save pending changes before batch AI terminology application failed", "dirty");
       return false;
     }
 
-    const snapshots = new Map(candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)]));
     const summary = {
       total: candidateSelection.candidates.length,
       completed: 0,
@@ -338,6 +358,7 @@ export function createAiTerminologyApplicationController(options) {
     running = true;
     promptBusy = true;
     abortController = createAbortController();
+    job.signal.addEventListener("abort", () => abortController?.abort(), { once: true });
     progress = {
       total: summary.total,
       completed: 0,
@@ -355,22 +376,24 @@ export function createAiTerminologyApplicationController(options) {
           break;
         }
         try {
-          const glossaryTerms = await context.termsForSegment(segment);
+          const glossaryTerms = await job.wait(context.termsForSegment(segment));
           if (!glossaryTerms.length) {
             summary.noTerms += 1;
             summary.completed += 1;
             continue;
           }
-          const result = await domain.applyTerminology(
-            providerRequest({
-              provider,
-              project,
-              segment,
-              settings,
-              config,
-              glossaryTerms,
-              signal: abortController.signal
-            })
+          const result = await job.wait(
+            domain.applyTerminology(
+              providerRequest({
+                provider,
+                project,
+                segment,
+                settings,
+                config,
+                glossaryTerms,
+                signal: abortController.signal
+              })
+            )
           );
           if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
             summary.unchanged += 1;
@@ -380,13 +403,13 @@ export function createAiTerminologyApplicationController(options) {
             );
             segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion];
             mutation.touch(segment);
-            mutation.clearPending(segment);
             updated.push(segment);
             summary.suggested += 1;
             summary.updatedSegmentIds.push(segment.id || "");
           }
           summary.completed += 1;
         } catch (error) {
+          if (!job.isCurrent()) return false;
           if (abortController.signal.aborted || String(error?.message || "").includes("canceled")) {
             summary.canceled = true;
             break;
@@ -401,30 +424,38 @@ export function createAiTerminologyApplicationController(options) {
           presentation.renderAiProgress();
         }
       }
-      if (updated.length) await persistence.saveMany(updated);
+      if (updated.length)
+        await job.commit((options) =>
+          persistence.saveMany(updated, { ...options, assertCurrent: proposalGuard.assertCurrent })
+        );
+      if (!job.isCurrent()) return summary;
+      proposalGuard.publish(updated).forEach(mutation.clearPending);
       let activityLogged = true;
       try {
-        await activity.logBatch({
-          provider: provider.name || settings.providerId,
-          model: settings.model,
-          mode: settings.mode,
-          appliedCount: summary.completed,
-          suggestionCount: summary.suggested,
-          unchangedCount: summary.unchanged,
-          noTermCount: summary.noTerms,
-          failedCount: summary.failed,
-          skippedCount: summary.skipped,
-          canceled: summary.canceled
-        });
+        await job.wait(
+          activity.logBatch({
+            provider: provider.name || settings.providerId,
+            model: settings.model,
+            mode: settings.mode,
+            appliedCount: summary.completed,
+            suggestionCount: summary.suggested,
+            unchangedCount: summary.unchanged,
+            noTermCount: summary.noTerms,
+            failedCount: summary.failed,
+            skippedCount: summary.skipped,
+            canceled: summary.canceled
+          })
+        );
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         activityLogged = false;
         logger.warn?.("Batch AI terminology application activity log failed.", activityError);
         if (updated.length) workspace.markDirty();
       }
       if (updated.length) {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
+        mutation.prepareHistories(editorSessionStore.getSegments());
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await job.wait(presentation.refreshSidebar());
         workspace.markDirty();
       } else {
         presentation.renderAiProgress();
@@ -453,12 +484,7 @@ export function createAiTerminologyApplicationController(options) {
       );
       return summary;
     } catch (error) {
-      snapshots.forEach((snapshot, id) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === id);
-        if (!segment) return;
-        mutation.restore(segment, snapshot);
-        mutation.prepareHistory(segment);
-      });
+      if (!job.isCurrent()) return false;
       presentation.renderAll();
       const message = error.message || "Batch AI terminology application failed.";
       presentation.renderOutput(message, { muted: false });
@@ -474,12 +500,34 @@ export function createAiTerminologyApplicationController(options) {
   }
 
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
-    setProgress({ ...(progress || {}), canceled: true });
-    status.set("Canceling local AI batch...", "dirty");
+    if (!job?.isCurrent()) return false;
+    job.cancel();
+    abortController?.abort();
+    running = false;
+    promptBusy = false;
+    abortController = null;
+    progress = { ...(progress || {}), canceled: true };
+    // Manual cancellation has no navigation reset to release the UI owner.
+    lifecycle.sync({ running, promptBusy, abortController, progress });
+    options.presentation.renderCommandCentre();
+    options.status.set("AI operation canceled; no unsaved changes were applied", "saved");
     return true;
   }
 
-  return Object.freeze({ applyActive, applyBatch, cancel });
+  function run(action) {
+    if (job) return false;
+    return runProjectOperation(editorSessionStore, async (operation) => {
+      job = operation;
+      try {
+        return await action();
+      } finally {
+        job = null;
+      }
+    });
+  }
+  return Object.freeze({
+    applyActive: () => run(applyActiveCurrent),
+    applyBatch: () => run(applyBatchCurrent),
+    cancel
+  });
 }

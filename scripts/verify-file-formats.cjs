@@ -5,6 +5,7 @@ const root = path.resolve(__dirname, "..");
 const checks = [
   ["--test", "tests/unit/bilingual-format-resources.test.cjs", "tests/unit/software-format-roundtrip.test.cjs", "tests/unit/po-placeholders.test.cjs", "tests/unit/po-export-placeholders.test.cjs", "tests/unit/tbx-concept-metadata.test.cjs", "tests/unit/localization-download-mime-type-service.test.cjs"],
   ["scripts/web-text-format-review.cjs"],
+  ["scripts/verify-native-export-integrity.cjs"],
   ["scripts/verify-office-formatting.cjs"],
   ["scripts/office-resource-format-review.cjs"],
   ["scripts/bilingual-format-roundtrip.cjs"],

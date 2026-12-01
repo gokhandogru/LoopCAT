@@ -55,7 +55,8 @@ export function createFilterPresetController({
     await preferencesRepository.patch({ filterPresetByProject: rememberedByProject });
   }
 
-  async function applyPreset(presetId, { remember = true } = {}) {
+  async function applyPreset(presetId, { remember = true, isCurrent = () => true } = {}) {
+    if (!isCurrent()) return null;
     const preset = filterPresetById(presetId);
     if (!preset) {
       select.value = "";
@@ -63,19 +64,21 @@ export function createFilterPresetController({
     }
     select.value = preset.id;
     await applyFilters(preset);
+    if (!isCurrent()) return null;
     setInspectorTab?.(preset.inspectorTab);
     const projectId = getProjectId?.() || "";
     if (remember) await persist(projectId, preset.id);
     return preset;
   }
 
-  async function restoreForProject(projectId = getProjectId?.() || "") {
+  async function restoreForProject(projectId = getProjectId?.() || "", { isCurrent = () => true } = {}) {
+    if (!isCurrent()) return null;
     const presetId = rememberedByProject[projectId] || "";
     if (!presetId) {
       select.value = "";
       return null;
     }
-    return await applyPreset(presetId, { remember: false });
+    return await applyPreset(presetId, { remember: false, isCurrent });
   }
 
   function markCustom() {

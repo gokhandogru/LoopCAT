@@ -275,3 +275,73 @@ test("AI credential storage safe local restoration preserves failure result and 
   );
   assert.equal(harness.warnings.at(-1)[0], "Local AI key storage restore failed.");
 });
+
+test("remembered protected references survive unchanged saves and restart for OpenAI and local providers", async () => {
+  const { createAiCredentialStorageService } = await loadModule();
+  const reference = `loopcat-credential:${"a".repeat(64)}`;
+  const secure = {
+    saveCredential: (request) =>
+      Promise.resolve({ stored: true, verified: true, reference: request.reference || reference })
+  };
+  const harness = createHarness(createAiCredentialStorageService, {
+    secure,
+    localValues: { "loopcat.openai.apiKey": reference }
+  });
+  await harness.service.saveOpenAiKey(reference, true);
+  assert.deepEqual(harness.service.openAiSnapshot(), { local: reference, session: null });
+  await harness.service.saveLocalAiKey(reference, true);
+  assert.equal(harness.service.localAiSnapshot().local, reference);
+  const restarted = createHarness(createAiCredentialStorageService, { secure, localStorage: harness.local });
+  assert.equal(restarted.service.storedOpenAiKey(), reference);
+  assert.equal(restarted.service.storedLocalAiKey(), reference);
+  await restarted.service.saveOpenAiKey(reference, false);
+  assert.deepEqual(restarted.service.openAiSnapshot(), { local: null, session: reference });
+  await restarted.service.saveOpenAiKey(reference, true);
+  assert.deepEqual(restarted.service.openAiSnapshot(), { local: reference, session: null });
+});
+
+test("failed or unavailable protected saves preserve previous valid references and do not downgrade remembered intent", async () => {
+  const { createAiCredentialStorageService } = await loadModule();
+  const reference = `loopcat-credential:${"b".repeat(64)}`;
+  for (const saveCredential of [
+    () => Promise.reject(new Error("OS write failed")),
+    () => Promise.resolve({ stored: false })
+  ]) {
+    const harness = createHarness(createAiCredentialStorageService, {
+      secure: { saveCredential },
+      localValues: { "loopcat.openai.apiKey": reference }
+    });
+    await assert.rejects(Promise.resolve().then(() => harness.service.saveOpenAiKey("new-key", true)));
+    assert.deepEqual(harness.service.openAiSnapshot(), { local: reference, session: null });
+    await assert.rejects(Promise.resolve().then(() => harness.service.saveOpenAiKey(reference, true)));
+    assert.deepEqual(harness.service.openAiSnapshot(), { local: reference, session: null });
+  }
+});
+
+test("overlapping protected saves settle in invocation order and a failed later save restores the settled predecessor", async () => {
+  const { createAiCredentialStorageService } = await loadModule();
+  const reference = `loopcat-credential:${"c".repeat(64)}`;
+  let release;
+  const calls = [];
+  const harness = createHarness(createAiCredentialStorageService, {
+    secure: {
+      saveCredential: (request) => {
+        calls.push(request);
+        return calls.length === 1
+          ? new Promise((resolve) => {
+              release = resolve;
+            })
+          : Promise.reject(new Error("second failed"));
+      }
+    }
+  });
+  const first = harness.service.saveOpenAiKey("first-key", true);
+  const second = harness.service.saveOpenAiKey("second-key", true);
+  const rejected = assert.rejects(second, /second failed/);
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1);
+  release({ stored: true, verified: true, reference });
+  await first;
+  await rejected;
+  assert.deepEqual(harness.service.openAiSnapshot(), { local: reference, session: null });
+});

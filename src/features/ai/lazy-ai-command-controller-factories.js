@@ -7,6 +7,7 @@ import {
   validateAiTerminologyApplicationControllerOptions,
   validateAiTerminologyExtractionControllerOptions
 } from "./ai-command-controller-contracts.js";
+import { runProjectOperation } from "../editor/project-operation.js";
 
 const REQUIRED_FACTORIES = Object.freeze([
   "createAiAlternativesController",
@@ -53,7 +54,8 @@ export function createLazyAiCommandController({
   validate(options);
   let controller = null;
   let controllerPromise = null;
-  let cancelPending = false;
+  const pendingOperations = new Set();
+  const session = options.editorSessionStore || { getProject: () => null };
 
   function loadController() {
     if (!controllerPromise) {
@@ -74,28 +76,33 @@ export function createLazyAiCommandController({
         .catch((error) => {
           controller = null;
           controllerPromise = null;
-          cancelPending = false;
           throw new Error("AI command implementation could not be loaded. Try again.", { cause: error });
         });
     }
     return controllerPromise;
   }
 
-  async function invoke(method, args) {
-    const implementation = await loadController();
-    const result = implementation[method](...args);
-    if (cancelPending) {
-      cancelPending = false;
-      implementation.cancel();
-    }
-    return result;
+  function invoke(method, args) {
+    return runProjectOperation(session, async (operation) => {
+      pendingOperations.add(operation);
+      try {
+        const implementation = await operation.wait(loadController());
+        return await implementation[method](...args);
+      } finally {
+        pendingOperations.delete(operation);
+      }
+    });
   }
 
   function cancel() {
-    if (controller) return controller.cancel();
-    if (!controllerPromise) return false;
-    cancelPending = true;
-    return true;
+    let canceled = false;
+    for (const operation of pendingOperations) {
+      if (operation.isCurrent()) {
+        operation.cancel();
+        canceled = true;
+      }
+    }
+    return Boolean(controller?.cancel()) || canceled;
   }
 
   const api = {};

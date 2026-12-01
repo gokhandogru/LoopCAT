@@ -44,7 +44,7 @@ export function createCommandPersistenceService({ autosave, session, repository,
     clear,
     // Atomic commands own the same pending typing obligation as ordinary saves.
     run: write,
-    save: (record) => write([record], () => repository.save(record)),
-    saveMany: (records) => write(records, () => repository.saveMany(records))
+    save: (record, options) => write([record], () => repository.save(record, options)),
+    saveMany: (records, options) => write(records, () => repository.saveMany(records, options))
   });
 }

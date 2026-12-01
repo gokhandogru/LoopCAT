@@ -5,7 +5,7 @@
  *
  * @param {{
  *   document: { activeElement: any, createElement: (name: string) => any, createDocumentFragment: () => any },
- *   body: { replaceChildren: (...nodes: any[]) => void },
+ *   body: { replaceChildren: (...nodes: any[]) => void, querySelector?: (selector: string) => any },
  *   viewport: { scrollTop: number, contains: (element: any) => boolean },
  *   filters: { visibleIndexes: () => number[] },
  *   application: { getActiveIndex: () => number },
@@ -19,6 +19,7 @@
  *   },
  *   rows: { create: (index: number) => any, update: (index: number) => unknown },
  *   localization: { source: (text: string) => string },
+ *   focusFilteredOut?: () => void,
  *   rowHeight: number
  * }} options
  */
@@ -32,6 +33,7 @@ export function createSegmentGridPresentationController(options) {
   const rows = options?.rows;
   const localization = options?.localization;
   const rowHeight = options?.rowHeight;
+  const optionsBoundary = options;
 
   if (
     typeof ownerDocument?.createElement !== "function" ||
@@ -71,6 +73,24 @@ export function createSegmentGridPresentationController(options) {
   }
 
   function render(options = {}) {
+    const focused = options.preserveFocus ? ownerDocument.activeElement : null;
+    const focusedRow =
+      focused?.matches?.(".target-editor, textarea") && viewport.contains(focused)
+        ? focused.closest?.("tr[data-index]")
+        : null;
+    const caret = focusedRow
+      ? { index: Number(focusedRow.dataset.index), start: focused.selectionStart, end: focused.selectionEnd }
+      : null;
+    const restoreFocus = () => {
+      if (!caret) return;
+      const editor = body.querySelector?.(
+        `tr[data-index="${caret.index}"] .target-editor, tr[data-index="${caret.index}"] textarea`
+      );
+      if (editor) {
+        editor.focus({ preventScroll: true });
+        editor.setSelectionRange?.(caret.start, caret.end);
+      } else optionsBoundary.focusFilteredOut?.();
+    };
     const indexes = filters.visibleIndexes();
     const scrollTop = viewport?.scrollTop || 0;
     if (!indexes.length) {
@@ -82,6 +102,7 @@ export function createSegmentGridPresentationController(options) {
       cell.textContent = localization.source("No segments match this view.");
       row.append(cell);
       body.replaceChildren(row);
+      restoreFocus();
       return;
     }
     const win = grid.calculateWindow(indexes);
@@ -106,6 +127,7 @@ export function createSegmentGridPresentationController(options) {
     win.indexes.forEach((index) => fragment.append(rows.create(index)));
     if (bottomHeight) fragment.append(spacerRow(bottomHeight));
     body.replaceChildren(fragment);
+    restoreFocus();
     if (options.preserveScroll && viewport.scrollTop !== scrollTop) {
       viewport.scrollTop = scrollTop;
     }

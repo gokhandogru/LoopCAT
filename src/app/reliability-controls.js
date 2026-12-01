@@ -17,6 +17,8 @@ export function createReliabilityControls({
   const paused = new Set();
   let pauseAll = 0;
   let activeProject = "";
+  let activeToken = null;
+  let openQueue = Promise.resolve();
   let checkpointTimer;
   let checkpointRunning = false;
   let dirtySinceCheckpoint = false;
@@ -78,15 +80,27 @@ export function createReliabilityControls({
     }
     wasConnected = workspace.connected();
   }
-  async function open(projectId) {
-    if (activeProject && activeProject !== projectId) await storage.releaseProject(activeProject);
-    activeProject = projectId;
-    if (projectId) {
-      const token = await storage.acquireProject(projectId);
+  function open(projectId, { isCurrent = () => true } = {}) {
+    const result = openQueue.then(async () => {
+      if (!isCurrent()) return;
+      const token = projectId ? await storage.acquireProject(projectId) : null;
+      if (!isCurrent()) {
+        if (token !== null && projectId !== activeProject) await storage.releaseProject(projectId, token);
+        return;
+      }
+      if (activeProject && activeProject !== projectId) await storage.releaseProject(activeProject, activeToken);
+      if (!isCurrent()) {
+        if (token !== null && projectId !== activeProject) await storage.releaseProject(projectId, token);
+        return;
+      }
+      activeProject = projectId;
+      activeToken = token;
       if (token === null) readOnly.add(projectId);
       else readOnly.delete(projectId);
-    }
-    refresh();
+      refresh();
+    });
+    openQueue = result.catch(() => {});
+    return result;
   }
   function emergencyText() {
     return (

@@ -320,7 +320,7 @@ test("batch AI terminology extraction contains segment failures and reports aggr
   assert.deepEqual(harness.statuses.at(-1)[1], "dirty");
 });
 
-test("mid-batch AI terminology extraction cancellation saves completed candidates and cleans lifecycle", async () => {
+test("mid-batch AI terminology extraction cancellation discards unsaved candidates and cleans lifecycle", async () => {
   const { createAiTerminologyExtractionController } = await loadFactory();
   let requestCount = 0;
   let secondStarted = false;
@@ -346,11 +346,14 @@ test("mid-batch AI terminology extraction cancellation saves completed candidate
   assert.equal(harness.controller.cancel(), true);
   const result = await pending;
 
-  assert.equal(result.canceled, true);
-  assert.equal(result.savedTerms.length, 1);
+  assert.equal(result, false);
+  assert.equal(
+    harness.calls.some(([name]) => name === "saveCandidates"),
+    false
+  );
   assert.equal(harness.lifecycleStates.at(-1).running, false);
   assert.equal(harness.lifecycleStates.at(-1).hasAbortController, false);
-  assert.match(harness.statuses.at(-1)[0], /Canceled batch/);
+  assert.match(harness.statuses.at(-1)[0], /canceled/);
 });
 
 test("primary batch AI terminology storage failure returns failure and always releases lifecycle state", async () => {

@@ -1,4 +1,6 @@
 import { validateAiDraftEditingControllerOptions } from "./ai-command-controller-contracts.js";
+import { runProjectOperation } from "../editor/project-operation.js";
+import { createSegmentOperationProposals } from "../editor/segment-operation-proposals.js";
 
 const OPERATIONS = Object.freeze({
   polish: Object.freeze({
@@ -89,20 +91,20 @@ const OPERATIONS = Object.freeze({
  * construction, and general suggestion storage stay injected.
  *
  * @param {{
- *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
+ *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void, beginOperation?: () => any },
  *   selection: { getActiveSegment: () => any },
  *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[] },
- *   settings: { persist: () => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
+ *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
  *   context: { termsForSegment: (segment: any) => Promise<any[]>, tmMatchesForSegment: (segment: any) => Promise<any[]> },
  *   domain: { polish: (options: object) => Promise<any>, adapt: (options: object) => Promise<any> },
  *   lifecycle: { isRunning: () => boolean, isPromptBusy: () => boolean, sync: (state: { running: boolean, promptBusy: boolean, abortController: AbortController | null, progress?: any }) => void, createAbortController?: () => AbortController },
- *   suggestions: { append: (operation: string, segment: any, suggestion: object) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
- *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[]) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
+ *   suggestions: { append: (operation: string, segment: any, suggestion: object, job?: any) => Promise<any>, normalize: (suggestion: object) => any, nextId: () => string },
+ *   persistence: { flush: (projectId: string) => Promise<unknown>, saveMany: (segments: any[], options?: any) => Promise<unknown>, load: (projectId: string) => Promise<any[]> },
  *   mutation: { touch: (segment: any) => unknown, clearPending: (segment: any) => void, restore: (segment: any, snapshot: any) => void, prepareHistory: (segment: any) => unknown, prepareHistories: (segments: any[]) => any[] },
  *   presentation: { renderCommandCentre: () => void, renderAiProgress: () => void, renderOutput: (text: string, options?: object) => void, renderAll: () => void, refreshSidebar: () => Promise<unknown> },
- *   activity: { logBatch: (operation: string, details: object) => Promise<unknown> | unknown },
+ *   activity: { logBatch: (operation: string, details: object, job?: any) => Promise<unknown> | unknown },
  *   workspace: { markDirty: () => void },
  *   status: { set: (message: string, mode?: string) => void },
  *   redact: (value: any) => string,
@@ -224,11 +226,13 @@ export function createAiDraftEditingController(options) {
     };
   }
 
-  async function editActive(operation) {
+  async function editActive(operation, job) {
     const definition = OPERATIONS[operation];
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const segment = selection.getActiveSegment();
+    const selected = selection.getActiveSegment();
+    const drafts = createSegmentOperationProposals(editorSessionStore, selected ? [selected] : []);
+    const segment = drafts.proposals[0];
     if (!segment) {
       status.set(`Select a segment before ${operation === "polish" ? "polishing" : "adapting"} a draft.`, "dirty");
       return false;
@@ -241,7 +245,7 @@ export function createAiDraftEditingController(options) {
       status.set(`The active segment has no target draft to ${operation === "polish" ? "polish" : "adapt"}.`, "dirty");
       return false;
     }
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -257,11 +261,13 @@ export function createAiDraftEditingController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: definition.activeConsentLabels
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: definition.activeConsentLabels
+        })
+      ))
     ) {
       status.set(definition.activeCanceled, "dirty");
       return false;
@@ -272,18 +278,22 @@ export function createAiDraftEditingController(options) {
     presentation.renderCommandCentre();
     status.set(definition.activeRunning);
     try {
-      const resolvedContext = await promptContext(segment);
-      const result = await domain[operation](
-        providerRequest({
-          operation,
-          provider,
-          project,
-          segment,
-          settings,
-          config,
-          promptContext: resolvedContext
-        })
+      const resolvedContext = await job.wait(promptContext(segment));
+      const result = await job.wait(
+        domain[operation](
+          providerRequest({
+            operation,
+            provider,
+            project,
+            segment,
+            settings,
+            config,
+            promptContext: resolvedContext,
+            signal: job.signal
+          })
+        )
       );
+      drafts.assertUnchanged();
       if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
         presentation.renderOutput(definition.activeUnchangedOutput, { uiMessage: true });
         status.set(definition.activeUnchangedStatus, "saved");
@@ -291,7 +301,7 @@ export function createAiDraftEditingController(options) {
       }
       const saved = await suggestions.append(
         operation,
-        segment,
+        selected,
         suggestionRecord({
           operation,
           segment,
@@ -300,8 +310,10 @@ export function createAiDraftEditingController(options) {
           settings,
           promptContext: resolvedContext,
           batch: false
-        })
+        }),
+        job
       );
+      if (!job.isCurrent()) return false;
       presentation.renderOutput(result.suggestedTarget);
       if (saved?.ok) {
         status.set(
@@ -313,14 +325,17 @@ export function createAiDraftEditingController(options) {
       status.set(definition.activeSuggestionFailed, "dirty");
       return false;
     } catch (error) {
+      if (!job.isCurrent()) return false;
       const message = error.message || definition.activeFailed;
       presentation.renderOutput(message, { muted: false });
       status.set(message, "dirty");
       return false;
     } finally {
       promptBusy = false;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (job.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
@@ -354,11 +369,11 @@ export function createAiDraftEditingController(options) {
     return { candidates, skipped, mode: settings.mode || "untranslated" };
   }
 
-  async function editBatch(operation) {
+  async function editBatch(operation, job) {
     const definition = OPERATIONS[operation];
     const project = editorSessionStore.getProject();
     if (!project || running || promptBusy || lifecycle.isRunning() || lifecycle.isPromptBusy()) return false;
-    const settings = await settingsBoundary.persist();
+    const settings = await job.wait(settingsBoundary.persist(job));
     let config = null;
     try {
       config = settingsBoundary.runtimeConfig(settings);
@@ -390,23 +405,26 @@ export function createAiDraftEditingController(options) {
     }
     if (
       providers.sharesExternally(settings) &&
-      !(await consent.externalShare({
-        provider: provider.name || settings.providerId,
-        includesSourceText: true,
-        contextLabels: definition.batchConsentLabels(candidateSelection.candidates.length)
-      }))
+      !(await job.wait(
+        consent.externalShare({
+          provider: provider.name || settings.providerId,
+          includesSourceText: true,
+          contextLabels: definition.batchConsentLabels(candidateSelection.candidates.length)
+        })
+      ))
     ) {
       status.set(definition.batchCanceled, "dirty");
       return false;
     }
     try {
-      await persistence.flush(project.id);
+      await job.wait(persistence.flush(project.id));
     } catch (error) {
+      if (!job.isCurrent()) return false;
       status.set(error.message || definition.batchFlushFailed, "dirty");
       return false;
     }
 
-    const snapshots = new Map(candidateSelection.candidates.map((segment) => [segment.id, structuredClone(segment)]));
+    const drafts = createSegmentOperationProposals(editorSessionStore, candidateSelection.candidates);
     const summary = {
       total: candidateSelection.candidates.length,
       completed: 0,
@@ -434,24 +452,27 @@ export function createAiDraftEditingController(options) {
     presentation.renderCommandCentre();
     status.set(definition.batchRunning(summary.total));
     try {
-      for (const segment of candidateSelection.candidates) {
+      for (const segment of drafts.proposals) {
+        job.assertCurrent();
         if (abortController.signal.aborted) {
           summary.canceled = true;
           break;
         }
         try {
-          const resolvedContext = await promptContext(segment);
-          const result = await domain[operation](
-            providerRequest({
-              operation,
-              provider,
-              project,
-              segment,
-              settings,
-              config,
-              promptContext: resolvedContext,
-              signal: abortController.signal
-            })
+          const resolvedContext = await job.wait(promptContext(segment));
+          const result = await job.wait(
+            domain[operation](
+              providerRequest({
+                operation,
+                provider,
+                project,
+                segment,
+                settings,
+                config,
+                promptContext: resolvedContext,
+                signal: AbortSignal.any([job.signal, abortController.signal])
+              })
+            )
           );
           if (result.suggestedTarget.trim() === String(segment.target || "").trim() && !result.warnings?.length) {
             summary.unchanged += 1;
@@ -469,13 +490,13 @@ export function createAiDraftEditingController(options) {
             );
             segment.aiSuggestions = [...(segment.aiSuggestions || []), suggestion];
             mutation.touch(segment);
-            mutation.clearPending(segment);
             updated.push(segment);
             summary.suggested += 1;
             summary.updatedSegmentIds.push(segment.id || "");
           }
           summary.completed += 1;
         } catch (error) {
+          if (!job.isCurrent()) throw error;
           if (abortController.signal.aborted || String(error?.message || "").includes("canceled")) {
             summary.canceled = true;
             break;
@@ -486,11 +507,25 @@ export function createAiDraftEditingController(options) {
             message: redact(error?.message || definition.batchFailure)
           });
         } finally {
-          setProgress({ ...summary });
-          presentation.renderAiProgress();
+          if (job.isCurrent()) {
+            setProgress({ ...summary });
+            presentation.renderAiProgress();
+          }
         }
       }
-      if (updated.length) await persistence.saveMany(updated);
+      if (updated.length) {
+        await job.commit((writeOptions) =>
+          persistence.saveMany(updated, {
+            ...writeOptions,
+            assertCurrent: () => {
+              job.assertCurrent();
+              drafts.assertUnchanged(updated);
+            }
+          })
+        );
+        if (!job.isCurrent()) return false;
+        drafts.publish(mutation.prepareHistories(updated), mutation);
+      }
       let activityLogged = true;
       try {
         const activityDetails = {
@@ -505,16 +540,16 @@ export function createAiDraftEditingController(options) {
           canceled: summary.canceled
         };
         if (operation === "adapt") activityDetails.adaptMode = settings.adaptMode;
-        await activity.logBatch(operation, activityDetails);
+        await job.wait(activity.logBatch(operation, activityDetails, job));
       } catch (activityError) {
+        if (!job.isCurrent()) return false;
         activityLogged = false;
         logger.warn?.(definition.batchActivityWarning, activityError);
         if (updated.length) workspace.markDirty();
       }
       if (updated.length) {
-        editorSessionStore.replaceSegments(mutation.prepareHistories(await persistence.load(project.id)));
         presentation.renderAll();
-        await presentation.refreshSidebar();
+        await job.wait(presentation.refreshSidebar());
         workspace.markDirty();
       } else {
         presentation.renderAiProgress();
@@ -541,12 +576,7 @@ export function createAiDraftEditingController(options) {
       );
       return summary;
     } catch (error) {
-      snapshots.forEach((snapshot, id) => {
-        const segment = editorSessionStore.getSegments().find((item) => item.id === id);
-        if (!segment) return;
-        mutation.restore(segment, snapshot);
-        mutation.prepareHistory(segment);
-      });
+      if (!job.isCurrent()) return false;
       presentation.renderAll();
       const message = error.message || definition.batchFailed;
       presentation.renderOutput(message, { muted: false });
@@ -556,24 +586,44 @@ export function createAiDraftEditingController(options) {
       running = false;
       promptBusy = false;
       abortController = null;
-      syncLifecycle();
-      presentation.renderCommandCentre();
+      if (job.isCurrent()) {
+        syncLifecycle();
+        presentation.renderCommandCentre();
+      }
     }
   }
 
+  let activeOperation = null;
+  function run(action) {
+    if (activeOperation) return false;
+    return runProjectOperation(editorSessionStore, async (job) => {
+      activeOperation = job;
+      try {
+        return await action(job);
+      } finally {
+        activeOperation = null;
+      }
+    });
+  }
   function cancel() {
-    if (!running || !abortController) return false;
-    abortController.abort();
-    setProgress({ ...(progress || {}), canceled: true });
-    status.set("Canceling local AI batch...", "dirty");
+    if (!activeOperation?.isCurrent()) return false;
+    activeOperation.cancel();
+    abortController?.abort();
+    running = false;
+    promptBusy = false;
+    abortController = null;
+    progress = { ...(progress || {}), canceled: true };
+    syncLifecycle();
+    presentation.renderCommandCentre();
+    status.set("AI operation canceled; no unsaved changes were applied", "saved");
     return true;
   }
 
   return Object.freeze({
-    polishActive: () => editActive("polish"),
-    adaptActive: () => editActive("adapt"),
-    polishBatch: () => editBatch("polish"),
-    adaptBatch: () => editBatch("adapt"),
+    polishActive: () => run((job) => editActive("polish", job)),
+    adaptActive: () => run((job) => editActive("adapt", job)),
+    polishBatch: () => run((job) => editBatch("polish", job)),
+    adaptBatch: () => run((job) => editBatch("adapt", job)),
     cancel
   });
 }

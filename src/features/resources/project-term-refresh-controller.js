@@ -37,18 +37,21 @@ export function createProjectTermRefreshController(options) {
     throw new TypeError("ProjectTermRefreshController requires terminology presentation boundaries.");
   }
 
-  async function refresh({ rerender = false } = {}) {
-    if (!session.getProject()) {
+  let request = 0;
+  async function refresh({ rerender = false, isCurrent = () => true } = {}) {
+    const currentRequest = ++request;
+    const project = session.getProject();
+    if (!project) {
       session.replaceProjectTerms([]);
       return;
     }
-    session.replaceProjectTerms(
-      await repository.listTerms({
-        sourceLang: session.getProject().sourceLang,
-        targetLang: session.getProject().targetLang,
-        termBaseNames: resources.termBaseNames()
-      })
-    );
+    const terms = await repository.listTerms({
+      sourceLang: project.sourceLang,
+      targetLang: project.targetLang,
+      termBaseNames: resources.termBaseNames()
+    });
+    if (currentRequest !== request || !isCurrent() || session.getProject() !== project) return;
+    session.replaceProjectTerms(terms);
     filters.invalidate();
     presentation.renderTermbaseSelect();
     if (rerender) presentation.renderSegments({ preserveScroll: true });

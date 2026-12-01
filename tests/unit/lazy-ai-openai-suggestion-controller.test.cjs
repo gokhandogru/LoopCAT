@@ -52,7 +52,7 @@ test("lazy direct OpenAI suggestion validates synchronously and exposes the froz
     }
   });
 
-  assert.deepEqual(Object.keys(controller), ["create"]);
+  assert.deepEqual(Object.keys(controller), ["create", "cancel"]);
   assert.equal(Object.isFrozen(controller), true);
   assert.equal(loadCount, 0);
   assert.throws(
@@ -177,4 +177,43 @@ test("lazy direct OpenAI suggestion validates loader configuration", async () =>
     () => createLazyAiOpenAiSuggestionController(controllerOptions(), { load: false }),
     /requires a load function/
   );
+});
+
+test("lazy direct OpenAI cancels before loading and cannot start in a later project generation", async () => {
+  const { createLazyAiOpenAiSuggestionController } = await moduleAt(
+    "src/features/ai/lazy-ai-openai-suggestion-controller.js"
+  );
+  const { createProjectOperationRegistry } = await moduleAt("src/features/editor/project-operation.js");
+  for (const reason of ["cancel", "navigate"]) {
+    const project = { id: "p1" };
+    const registry = createProjectOperationRegistry(() => project);
+    const options = controllerOptions();
+    Object.assign(options.editorSessionStore, { getProject: () => project, beginOperation: registry.begin });
+    let release;
+    const calls = [];
+    const controller = createLazyAiOpenAiSuggestionController(options, {
+      load: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    });
+    const pending = controller.create();
+    await new Promise(setImmediate);
+    if (reason === "cancel") assert.equal(controller.cancel(), true);
+    else registry.beginNavigation().complete();
+    assert.equal(await pending, false);
+    release({
+      createAiOpenAiSuggestionController: () => ({
+        create: () => calls.push("create"),
+        cancel: () => {
+          calls.push("cancel");
+          return true;
+        }
+      })
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, []);
+    assert.equal(controller.cancel(), true);
+    assert.deepEqual(calls, ["cancel"]);
+  }
 });

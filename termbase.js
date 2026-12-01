@@ -595,7 +595,9 @@ async function matchingTermbaseResourceId(input = {}) {
   return matches.length === 1 ? matches[0].id : "";
 }
 
-async function saveTerm(input = {}) {
+async function saveTerm(input = {}, options = {}) {
+  options.assertCurrent?.();
+  if (options.signal?.aborted) throw new DOMException("Project operation canceled.", "AbortError");
   const resourceId = await matchingTermbaseResourceId(input);
   const term = termRecord({ ...input, resourceId });
   await ensureTermIndex(term.languagePair);
@@ -646,6 +648,8 @@ async function saveTerm(input = {}) {
   term.sourceDesignationId = designations[0].id;
   term.targetDesignationId = designations[1].id;
   const resource = term.resourceId ? await get("resources", term.resourceId) : null;
+  if (input.resourceId && !resource) throw new Error("The selected termbase no longer exists.");
+  options.assertCurrent?.();
   if (writeStoresAtomically) {
     await writeStoresAtomically({
       terms: [term],
@@ -653,7 +657,7 @@ async function saveTerm(input = {}) {
       termDesignations: designations,
       termTokenIndex: indexRecordsForTerm(term),
       ...(resource ? { resources: [{ ...resource, updatedAt: term.updatedAt }] } : {})
-    });
+    }, options);
   } else {
     Object.assign(term, await put("terms", term));
     await putTermIndexRecords([term]);

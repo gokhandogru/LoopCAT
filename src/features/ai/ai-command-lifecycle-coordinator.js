@@ -79,21 +79,25 @@ export function createAiCommandLifecycleCoordinator(options) {
   }
 
   function cancel() {
-    for (const handler of cancelHandlers) {
-      if (handler.cancel()) return true;
-    }
+    let handled = false;
+    for (const handler of cancelHandlers) handled = handler.cancel() || handled;
     const currentState = state.read() || {};
+    const canceledProgress = { ...(currentState.progress || {}), canceled: true };
     currentState.abortController?.abort();
-    state.patch({
-      progress: {
-        ...(currentState.progress || {}),
-        canceled: true
-      }
-    });
+    reset();
+    state.patch({ progress: canceledProgress });
     presentation.renderProgress();
-    status.set("Canceling local AI batch...", "dirty");
-    return false;
+    status.set("AI work canceled", "dirty");
+    return handled;
   }
 
-  return Object.freeze({ cancel, createLifecycle, setCancelHandlers });
+  function reset() {
+    for (const owner of owners.values()) {
+      owner.abortController?.abort();
+      owner.abortController = null;
+      owner.ownsPromptBusy = false;
+    }
+    state.patch({ running: false, promptBusy: false, abortController: null, progress: null });
+  }
+  return Object.freeze({ cancel, createLifecycle, setCancelHandlers, reset });
 }

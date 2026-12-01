@@ -1,0 +1,17 @@
+{
+  "result": "passed",
+  "suites": [
+    "Reliability",
+    "Security policy",
+    "Offline shell",
+    "Smoke",
+    "Regression",
+    "App workflow",
+    "Workspace storage",
+    "Package round trip",
+    "Large project"
+  ],
+  "log": "tmp/repair-browser-workspace.txt",
+  "sourceRuntime": "Final repaired runtime including unavailable-folder resource refresh",
+  "timeoutsChanged": false
+}

@@ -1,0 +1,17 @@
+{
+  "check": "Synchronous native XLIFF export benchmark",
+  "measurements": [
+    {
+      "count": 2000,
+      "milliseconds": 436
+    },
+    {
+      "count": 8000,
+      "milliseconds": 4333
+    },
+    {
+      "count": 16000,
+      "milliseconds": 5929
+    }
+  ]
+}

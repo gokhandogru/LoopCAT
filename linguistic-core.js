@@ -587,7 +587,7 @@
       nextSource: rows[index + 1]?.source
     };
   }
-  function contextsFor(segments) {
+  function contextsFor(segments, { preserveOrder = false } = {}) {
     const documents = new Map(),
       contexts = new Map();
     for (const segment of segments) {
@@ -595,7 +595,7 @@
       documents.get(segment.documentId).push(segment);
     }
     for (const rows of documents.values()) {
-      rows.sort((a, b) => (a.index || 0) - (b.index || 0));
+      if (!preserveOrder) rows.sort((a, b) => (a.index || 0) - (b.index || 0));
       rows.forEach((segment, index) =>
         contexts.set(segment.id, {
           sourceDescriptor: descriptorFor(segment),

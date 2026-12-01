@@ -5,9 +5,11 @@
  *
  * @param {{
  *   preload?: { take: (id: string) => Promise<{segments: any[], activity: any[]}>, remember: (id: string) => void },
- *   ownership?: { open: (projectId: string) => Promise<unknown> },
+ *   ownership?: { open: (projectId: string, options?: any) => Promise<unknown> },
  *   autosave: { flush: () => Promise<unknown> | unknown },
  *   session: {
+ *     beginNavigation?: () => any,
+ *     replace?: (state: any) => any,
  *     getProject: () => any,
  *     getProjects: () => any[],
  *     getSegments: () => any[],
@@ -22,10 +24,10 @@
  *     listActivity: (projectId: any) => Promise<any[]> | any[]
  *   },
  *   histories: { prepare: (segments: any[]) => any[] },
- *   terms: { refresh: () => Promise<unknown> | unknown },
+ *   terms: { load?: (project: any) => Promise<any[]>, refresh: (options?: any) => Promise<unknown> | unknown },
  *   filters: {
  *     ready: () => Promise<unknown> | unknown,
- *     restore: (projectId: any) => Promise<unknown> | unknown
+ *     restore: (projectId: any, options?: any) => Promise<unknown> | unknown
  *   },
  *   navigation: { open: (projectId: any, activeIndex: number) => unknown },
  *   presentation: { renderAll: () => unknown },
@@ -77,32 +79,56 @@ export function createProjectOpenController(options) {
     throw new TypeError("ProjectOpenController requires filter, navigation, presentation, and context boundaries.");
   }
 
+  let requestGeneration = 0;
+
   async function open(projectId) {
-    await autosave.flush();
-    if (options.ownership) await options.ownership.open(projectId);
-    session.replaceProject(
-      repository.getProject
+    const request = ++requestGeneration;
+    // Invalidate before the first await: old jobs must not write while a new
+    // project is still loading or a human-autosave flush is pending.
+    const transition = session.beginNavigation?.();
+    const isCurrent = () => request === requestGeneration && (!transition || transition.isCurrent());
+    try {
+      if (transition) await transition.settle();
+      await autosave.flush();
+      if (!isCurrent()) return;
+      const project = repository.getProject
         ? await repository.getProject(projectId)
-        : session.getProjects().find((project) => project.id === projectId) || null
-    );
-    command.setProjectId(session.getProject()?.id || projectId || "");
-    const prepared = options.preload && session.getProject() ? await options.preload.take(projectId) : null;
-    session.replaceSegments(
-      histories.prepare(
-        session.getProject() ? (prepared ? prepared.segments : await repository.listSegments(projectId)) : []
-      )
-    );
-    session.replaceActivityEvents(
-      session.getProject() ? (prepared ? prepared.activity : await repository.listActivity(projectId)) : []
-    );
-    await terms.refresh();
-    const activeIndex = session.getSegments().length ? 0 : -1;
-    await filters.ready();
-    await filters.restore(session.getProject()?.id || projectId);
-    navigation.open(session.getProject()?.id || projectId, activeIndex);
-    presentation.renderAll();
-    if (options.preload && session.getProject()) options.preload.remember(projectId);
-    if (context.getView() === "editor") await context.refreshEditor();
+        : session.getProjects().find((item) => item.id === projectId) || null;
+      if (!isCurrent()) return;
+      const prepared = options.preload && project ? await options.preload.take(projectId) : null;
+      if (!isCurrent()) return;
+      const rows = project ? (prepared ? prepared.segments : await repository.listSegments(projectId)) : [];
+      if (!isCurrent()) return;
+      const segments = histories.prepare(rows);
+      const activityEvents = project ? (prepared ? prepared.activity : await repository.listActivity(projectId)) : [];
+      if (!isCurrent()) return;
+      const projectTerms = terms.load ? await terms.load(project) : [];
+      await filters.ready();
+      if (!isCurrent()) return;
+      // Include human edits made while records were loading in the handoff.
+      await autosave.flush();
+      if (!isCurrent()) return;
+      if (options.ownership) await options.ownership.open(projectId, { isCurrent });
+      if (!isCurrent()) return;
+      // Production publishes the complete record set with one store notification.
+      if (session.replace) session.replace({ project, segments, activityEvents, projectTerms });
+      else {
+        session.replaceProject(project);
+        session.replaceSegments(segments);
+        session.replaceActivityEvents(activityEvents);
+      }
+      command.setProjectId(project?.id || projectId || "");
+      if (!terms.load) await terms.refresh({ isCurrent });
+      if (!isCurrent()) return;
+      await filters.restore(project?.id || projectId, { isCurrent });
+      if (!isCurrent()) return;
+      navigation.open(project?.id || projectId, segments.length ? 0 : -1);
+      presentation.renderAll();
+      if (options.preload && project) options.preload.remember(projectId);
+      if (context.getView() === "editor") await context.refreshEditor();
+    } finally {
+      transition?.complete?.();
+    }
   }
 
   return Object.freeze({ open });

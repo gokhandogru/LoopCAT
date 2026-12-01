@@ -86,15 +86,13 @@ test("ProjectTermRefreshController replaces fresh empty terms and stops when no 
   assert.notEqual(harness.calls[1][1], harness.calls[3][1]);
 });
 
-test("ProjectTermRefreshController preserves repeated live project reads and exact terminology query identity", async () => {
+test("ProjectTermRefreshController queries one captured project's language pair and resources", async () => {
   const { createProjectTermRefreshController } = await loadFactory();
-  const guardProject = { sourceLang: "guard", targetLang: "guard" };
-  const sourceProject = { sourceLang: "en-GB", targetLang: "ignored" };
-  const targetProject = { sourceLang: "ignored", targetLang: "tr-TR" };
+  const project = { sourceLang: "en-GB", targetLang: "tr-TR" };
   const termBaseNames = ["Main TB", "Reference TB"];
   const terms = [{ id: "term-1" }];
   const harness = createHarness(createProjectTermRefreshController, {
-    projects: [guardProject, sourceProject, targetProject],
+    projects: [project],
     termBaseNames,
     listResult: terms
   });
@@ -102,16 +100,15 @@ test("ProjectTermRefreshController preserves repeated live project reads and exa
   assert.equal(await harness.controller.refresh(), undefined);
   assert.deepEqual(harness.calls, [
     ["session.getProject"],
-    ["session.getProject"],
-    ["session.getProject"],
     ["resources.termBaseNames"],
     ["repository.listTerms", { sourceLang: "en-GB", targetLang: "tr-TR", termBaseNames }],
+    ["session.getProject"],
     ["session.replaceProjectTerms", terms],
     ["filters.invalidate"],
     ["presentation.renderTermbaseSelect"]
   ]);
-  assert.equal(harness.calls[4][1].termBaseNames, termBaseNames);
-  assert.equal(harness.calls[5][1], terms);
+  assert.equal(harness.calls[2][1].termBaseNames, termBaseNames);
+  assert.equal(harness.calls[4][1], terms);
 });
 
 test("ProjectTermRefreshController rerenders only when requested and preserves presentation order", async () => {
@@ -160,20 +157,60 @@ test("ProjectTermRefreshController awaits terminology before replacement and pro
   assert.equal(failed.calls.at(-1)[0], "repository.listTerms");
 });
 
-test("ProjectTermRefreshController preserves live-read and resource failure short circuiting", async () => {
+test("ProjectTermRefreshController discards terms when the project disappears and preserves resource failures", async () => {
   const { createProjectTermRefreshController } = await loadFactory();
-  const sourceFailure = createHarness(createProjectTermRefreshController, { projects: [{}, null] });
-  await assert.rejects(sourceFailure.controller.refresh(), TypeError);
-  assert.deepEqual(sourceFailure.calls, [["session.getProject"], ["session.getProject"]]);
-
-  const targetFailure = createHarness(createProjectTermRefreshController, { projects: [{}, {}, null] });
-  await assert.rejects(targetFailure.controller.refresh(), TypeError);
-  assert.deepEqual(targetFailure.calls, [["session.getProject"], ["session.getProject"], ["session.getProject"]]);
+  const disappeared = createHarness(createProjectTermRefreshController, {
+    projects: [{ sourceLang: "en", targetLang: "tr" }, null]
+  });
+  await disappeared.controller.refresh();
+  assert.equal(
+    disappeared.calls.some(([name]) => name === "session.replaceProjectTerms"),
+    false
+  );
 
   const resourceError = new Error("termbase selection failed");
   const resourceFailure = createHarness(createProjectTermRefreshController, { resourceError });
   await assert.rejects(resourceFailure.controller.refresh(), resourceError);
   assert.equal(resourceFailure.calls.at(-1)[0], "resources.termBaseNames");
+});
+
+test("ProjectTermRefreshController rejects delayed project and superseded same-project refreshes", async () => {
+  const { createProjectTermRefreshController } = await loadFactory();
+  const harness = createHarness(createProjectTermRefreshController);
+  let project = { id: "a", sourceLang: "en", targetLang: "tr" };
+  const requests = [];
+  harness.options.session.getProject = () => project;
+  harness.options.repository.listTerms = (query) =>
+    new Promise((resolve) => {
+      requests.push({ query, resolve });
+    });
+  const old = harness.controller.refresh({ rerender: true });
+  project = { id: "b", sourceLang: "ca", targetLang: "fr" };
+  const current = harness.controller.refresh({ rerender: true });
+  requests[1].resolve([{ id: "b-term" }]);
+  await current;
+  requests[0].resolve([{ id: "a-term" }]);
+  await old;
+  assert.deepEqual(
+    requests.map((request) => request.query.sourceLang),
+    ["en", "ca"]
+  );
+  const first = harness.controller.refresh(),
+    second = harness.controller.refresh();
+  requests[3].resolve([{ id: "new-b-term" }]);
+  await second;
+  requests[2].resolve([{ id: "older-b-term" }]);
+  await first;
+  assert.deepEqual(
+    harness.calls.filter(([name]) => name === "session.replaceProjectTerms").map((call) => call[1]),
+    [[{ id: "b-term" }], [{ id: "new-b-term" }]]
+  );
+  let isCurrent = true;
+  const canceled = harness.controller.refresh({ isCurrent: () => isCurrent });
+  isCurrent = false;
+  requests[4].resolve([{ id: "canceled-term" }]);
+  await canceled;
+  assert.equal(harness.calls.filter(([name]) => name === "session.replaceProjectTerms").length, 2);
 });
 
 test("ProjectTermRefreshController preserves every post-query failure boundary", async () => {
