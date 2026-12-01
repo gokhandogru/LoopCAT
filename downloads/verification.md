@@ -1,3 +1,32 @@
+# LoopCAT 0.0.4-dev.20261201.1 release verification
+
+Verified and published on 1 December 2026.
+
+- [GitHub prerelease and all twelve assets](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1)
+- [Successful all-platform workflow](https://github.com/gokhandogru/LoopCAT/actions/runs/46748400564)
+- [Release manifest with sizes, SHA-256 hashes and direct URLs](latest-release.json)
+- [Public downloads website](https://loopcat-downloads.gokhan-dogru.chatgpt.site/)
+
+## Source and download verification
+
+The release tag and application builds use commit `df9460b6dbc2cb96ad536c2806eebf4ad4919fc1`. The source fingerprint is `d795d22747dcfd49c8f6dd5a09ef9862853042e5b6d3340f5ad2b7fa0849f4b5`, giving build ID `0.0.4-dev.20261201.1+source.d795d22747dc`. Later download-only commits do not change this packaged source snapshot.
+
+The release contains ten application packages: Windows installer and portable EXE/ZIP, universal macOS DMG/ZIP, Linux x64 AppImage/DEB and a ZIP containing both, and the web ZIP. The Mac installation guide and combined checksum file bring the total to twelve assets.
+
+Downloaded CI artifacts passed checksum and all-platform artifact validation. Windows and web build receipts matched the committed source identity. The Linux ZIP was decoded and checked against the original AppImage and DEB hashes, including CRC and executable Unix permissions for the AppImage. All twelve uploaded files matched GitHub’s stored SHA-256 digests and byte sizes. Anonymous requests returned HTTP 200 with the expected content length for every public file; the public checksum file was downloaded and hashed. The published binary files were not all downloaded a second time. Repository ZIP mirrors pass verify-repository-downloads.cjs.
+
+## Platform and repair verification
+
+All seven workflow jobs passed: Windows, macOS, Linux, static web, Apple Silicon launch, Intel Mac launch and combined release-bundle verification. Native jobs exercised quality gates, browser workflows, file formats, Exchange, accessibility, Resources, packaged launch, artifact integrity, Electron fuses and checksums. Both Mac launch checks used the exact distributed universal archive. Firefox and WebKit resource workflows passed.
+
+This release addresses all 14 reviewed findings in workspace freshness, project-session ordering, asynchronous AI/TM ownership and cancellation, protected credentials, native HTML/XLIFF export, regex filtering and lookup/history performance. Local validation passed 2,121 unit tests, 480 release behavioral regressions and nine Electron browser suites. See the [release notes](../docs/releases/0.0.4-dev.20261201.1.md) and [detailed repair record](../docs/codebase-repair-2026-12-01.md).
+
+## Qualification limits
+
+This remains a development preview. Windows packages are unsigned; macOS uses ad-hoc signatures without Developer ID signing or notarization. Existing production signing requirements were not changed. Passing these checks does not establish that every workflow is bug-free. Native XLIFF reconstruction remains synchronous; the repair removes repeated scanning rather than all export latency.
+
+---
+
 # LoopCAT 0.0.4-dev.20261130.2 release verification
 
 Verified and published on 30 November 2026.
