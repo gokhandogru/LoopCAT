@@ -21,6 +21,12 @@ All seven workflow jobs passed: Windows, macOS, Linux, static web, Apple Silicon
 
 This release addresses all 14 reviewed findings in workspace freshness, project-session ordering, asynchronous AI/TM ownership and cancellation, protected credentials, native HTML/XLIFF export, regex filtering and lookup/history performance. Local validation passed 2,121 unit tests, 480 release behavioral regressions and nine Electron browser suites. See the [release notes](../docs/releases/0.0.4-dev.20261201.1.md) and [detailed repair record](../docs/codebase-repair-2026-12-01.md).
 
+## Website verification
+
+Sites version 12 was published from source commit `bf64644b9b0ae0b9a4a72f0ed5745351f20421de`. The public downloads website includes the December 1 preview, all twelve verified release assets, updated release news and the established installation guidance. Public access, tutorials, manuals and download counters remain in place.
+
+Browser checks against the published website passed all ten package choices (four Windows, two macOS, three Linux and one web), both Mac chip selections, bundled-release fallback, an older saved cache and a mocked live-feed refresh using the published release metadata. Desktop and mobile preview screenshots were inspected; mobile navigation and overflow checks passed. No installer downloads or counter updates were triggered. Hosting-only Cloudflare challenge submissions were blocked and recorded separately from application actions.
+
 ## Qualification limits
 
 This remains a development preview. Windows packages are unsigned; macOS uses ad-hoc signatures without Developer ID signing or notarization. Existing production signing requirements were not changed. Passing these checks does not establish that every workflow is bug-free. Native XLIFF reconstruction remains synchronous; the repair removes repeated scanning rather than all export latency.
