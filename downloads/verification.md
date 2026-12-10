@@ -1,3 +1,42 @@
+# LoopCAT 0.0.4-dev.20261210.1 release verification
+
+Verified and published on 10 December 2026.
+
+- [GitHub prerelease and all twelve assets](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1)
+- [Successful all-platform workflow](https://github.com/gokhandogru/LoopCAT/actions/runs/48497408137)
+- [Release manifest with sizes, SHA-256 hashes and direct URLs](latest-release.json)
+- [Public downloads website](https://loopcat-downloads.gokhan-dogru.chatgpt.site/)
+
+## Source and download verification
+
+The release tag and application builds use commit `bc286070ded75ebac7ddc09a47c3a933a32ff12a`. The source fingerprint is `37638999c7ed4f177a48b7c976b8771f39157b67dd6e97382395ed1a5733bffd`, giving build ID `0.0.4-dev.20261210.1+source.37638999c7ed`. Later download-only commits do not change this packaged source snapshot.
+
+The release contains ten application packages: Windows installer and portable EXE/ZIP, universal macOS DMG/ZIP, Linux x64 AppImage/DEB and a ZIP containing both, and the web ZIP. The Mac installation guide and combined checksum file bring the total to twelve assets.
+
+Downloaded CI artifacts passed checksum and all-platform artifact validation. Windows and web build receipts matched the exact committed source identity. The Linux ZIP was decoded and checked against the original AppImage and DEB hashes, including CRC and executable Unix permissions for the AppImage. All twelve uploaded files matched GitHub's stored SHA-256 digests and byte sizes. Anonymous requests returned HTTP 200 with the expected content length for every public file; the public checksum file was downloaded and hashed. The published binary files were not all downloaded a second time. Repository ZIP mirrors pass `verify-repository-downloads.cjs`.
+
+## Platform and repair verification
+
+All seven workflow jobs passed: Windows, macOS, Linux, static web, Apple Silicon launch, Intel Mac launch and combined release-bundle verification. Native jobs exercised quality gates, browser workflows, file formats, Exchange, accessibility, Resources, packaged launch, artifact integrity, Electron fuses and checksums. Both Mac launch checks used the exact distributed universal archive.
+
+The first Windows attempt failed the Resources Save and next result-page-boundary check. A single retry of the failed job passed using the same source commit and unchanged test assertions. This intermittent check also appeared in an earlier release; the retry does not establish that its timing sensitivity is resolved.
+
+This release preserves the DeepL desktop integration and addresses F1–F5 from the December 10 review: asynchronous project/export isolation, complete exact-source TM retrieval, nested OpenDocument reconstruction, undo/redo ordering and terminal autosave failures. Local validation passed 2,241 unit tests, 485 release behavioral checks, nine Edge browser suites and 12 native-export integrity checks. See the [release notes](../docs/releases/0.0.4-dev.20261210.1.md) and [codebase review](../docs/codebase-review-2026-12-10.md). The remaining architectural findings are follow-up work.
+
+## Website verification
+
+The existing public website's live GitHub feed picked up the published December 10 preview without a Site deployment. Postpublication browser checks used the actual anonymous release API and public page: the version badge, latest release news, all ten package choices and matching checksum links showed the new release. Both Mac chip choices resolved to the universal packages through the installation-guide flow. No installer downloads or download-counter updates were triggered. No page errors or mobile horizontal overflow were observed. Hosting-only Cloudflare challenge submissions were blocked separately.
+
+Bundled fallback, older saved cache and cache-expiry behavior were also checked. A fresh saved feed can remain cached for up to ten minutes; the unchanged bundled fallback still points to December 1 when no newer cached or live feed is available. The static caption also still says December 1.
+
+No new Sites version was deployed. Automatic approval review rejected the live repository credential transfer through the documented hidden-input helper, including after explicit user approval. The credential was not written to files or command arguments. A bounded offline caption patch and a replacement bundled snapshot based on the actual twelve published assets were prepared locally, but remain unapplied and undeployed. The live feed makes the new downloads available; updating the static caption and offline fallback remains outstanding.
+
+## Qualification limits
+
+This remains a development preview. Windows packages are unsigned; macOS uses ad-hoc signatures without Developer ID signing or notarization. Existing production signing requirements were not changed. Passing these checks does not establish that every workflow is bug-free or that native document interoperability is qualified in every office application.
+
+---
+
 # LoopCAT 0.0.4-dev.20261201.1 release verification
 
 Verified and published on 1 December 2026.
