@@ -3868,6 +3868,7 @@
     "ui.tutorial.later": "Ara no",
     "ui.tutorial.never": "No m’ho tornis a preguntar",
     "ui.tutorial.note": "Les dates s’anunciaran aviat. S’obre un formulari de Google. Pots enviar comentaris sense indicar el correu electrònic.",
-    "ui.tutorial.close": "Tanca la invitació als tutorials"
+    "ui.tutorial.close": "Tanca la invitació als tutorials",
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": "La cerca a la memòria de traducció és incompleta. Revisa els suggeriments abans d’aplicar-los."
   }
 }

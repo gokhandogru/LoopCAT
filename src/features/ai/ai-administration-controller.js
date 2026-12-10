@@ -56,6 +56,7 @@ export function createAiAdministrationController(options) {
   let scopeMode = "selected";
   let scopeProjectId = null;
   let availability = {};
+  let canCompletePrompt = true;
 
   function listen(target, eventType, listener) {
     if (!target?.addEventListener) return;
@@ -306,6 +307,7 @@ export function createAiAdministrationController(options) {
   }
 
   function renderProvider(view = {}) {
+    canCompletePrompt = view.canCompletePrompt !== false;
     privacyNote.textContent = source(view.privacyText || "");
     renderProviderSummary(view.summary || {});
     if (elements.pullModelButton) {
@@ -324,6 +326,7 @@ export function createAiAdministrationController(options) {
     if (elements.localAiApiKeyInput && ownerDocument.activeElement !== elements.localAiApiKeyInput) {
       elements.localAiApiKeyInput.value = view.storedLocalKey || "";
     }
+    renderAvailability(availability);
   }
 
   function renderAvailability({ hasProject = false, hasSegment = false, running = false, promptBusy = false } = {}) {
@@ -331,7 +334,10 @@ export function createAiAdministrationController(options) {
     const busy = Boolean(running || promptBusy);
     if (elements.pretranslateButton) elements.pretranslateButton.disabled = running || !hasProject;
     if (elements.cancelButton) elements.cancelButton.disabled = !running;
-    if (elements.promptTestButton) elements.promptTestButton.disabled = busy || !hasProject;
+    if (elements.promptTestButton) {
+      elements.promptTestButton.disabled =
+        busy || !hasProject || (!canCompletePrompt && readPromptState().mode !== "pretranslate");
+    }
     const segmentActions = [
       elements.reviewSegmentButton,
       elements.repairSegmentButton,
@@ -342,7 +348,7 @@ export function createAiAdministrationController(options) {
       elements.extractTermsSegmentButton
     ];
     segmentActions.filter(Boolean).forEach((button) => {
-      button.disabled = busy || !hasProject || !hasSegment;
+      button.disabled = busy || !hasProject || !hasSegment || !canCompletePrompt;
     });
     const projectActions = [
       elements.reviewBatchButton,
@@ -355,9 +361,9 @@ export function createAiAdministrationController(options) {
       elements.projectBriefButton
     ];
     projectActions.filter(Boolean).forEach((button) => {
-      button.disabled = busy || !hasProject;
+      button.disabled = busy || !hasProject || !canCompletePrompt;
     });
-    if (elements.adaptModeSelect) elements.adaptModeSelect.disabled = busy || !hasProject;
+    if (elements.adaptModeSelect) elements.adaptModeSelect.disabled = busy || !hasProject || !canCompletePrompt;
     const needsSegment = scopeMode === "selected" || scopeMode === "document";
     const contextualBusy = busy || !hasProject || (needsSegment && !hasSegment);
     if (elements.modeSelect) elements.modeSelect.disabled = busy || !hasProject;
@@ -381,7 +387,7 @@ export function createAiAdministrationController(options) {
     ]
       .filter(Boolean)
       .forEach((button) => {
-        button.disabled = contextualBusy;
+        button.disabled = contextualBusy || !canCompletePrompt;
       });
     if (elements.contextualCancelButton) elements.contextualCancelButton.disabled = !running;
   }
@@ -567,7 +573,10 @@ export function createAiAdministrationController(options) {
     ]
       .filter(Boolean)
       .forEach((input) => {
-        listen(input, "change", () => void runAction("form-change", actions.formChanged));
+        listen(input, "change", () => {
+          if (input === promptModeSelect) renderAvailability(availability);
+          void runAction("form-change", actions.formChanged);
+        });
       });
     bindOutputObserver();
     mounted = true;

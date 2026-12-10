@@ -5511,7 +5511,9 @@ for (const snippet of [
   "testHooks.beforeOptionalCurrent(type);",
   "await log(type, summary, detail);",
   "logger.warn(`${label} activity log failed.`, activityError);",
-  "if (session.getProject()?.id) workspace.mark(session.getProject().id);",
+  "if (operation) await logOperation(type, summary, detail, operation);",
+  "const projectId = operation?.projectId || session.getProject()?.id;",
+  "if (projectId) workspace.mark(projectId);",
   "testHooks.beforeOptionalProject(type);",
   "session.replaceActivityEvents(await repository.list(projectId));",
   "return { ok: true, event };",
@@ -9378,8 +9380,12 @@ for (const snippet of [
   "projects.prepareHistories(await projects.readSegments(projectId))",
   'result.receipt.commandId === "delete-project"',
   'result.receipt.commandId === "delete-document"',
-  "await projects.open(projectId)",
-  "await synchronize(entryFromCommandResult(result))",
+  "const opening = projects.open(projectId)",
+  "refresh.followNavigation()",
+  "await opening",
+  "await synchronize(entryFromCommandResult(result), { isCurrent })",
+  "if (result.superseded || !navigationCurrent()) return result",
+  "!recordsUnchanged()",
   'status.set(result.receipt.undoLabel, "saved")',
   'status.set(result.receipt.undoLabel.replace(/^Undo\\s+/i, "Redid "), "saved")',
   'result.receipt.commandId === "edit-target"',
@@ -12619,7 +12625,8 @@ for (const snippet of [
   "affectedCount: restored.length",
   "editorSessionStore.replaceSegmentAt(indexes[offset], next)",
   "snapshots: restored.map((segment) => clone(segment))",
-  "editorSessionStore.replaceSegmentAt(index, targetState.prepareHistory(currentSnapshot))",
+  "if (unchangedWrite(owner))",
+  "editorSessionStore.replaceSegmentAt(segmentIndex(segmentId), targetState.prepareHistory(currentSnapshot))",
   "if (restoreOptions.navigateNext) await selection.navigateNext()",
   "return Object.freeze({ prepareSnapshot, restorePatch, restorePatches, restoreSnapshot, restoreSnapshots })"
 ]) {
@@ -19732,8 +19739,13 @@ assertIncludes(
 );
 assertIncludes(
   regressionHtml,
-  'providerIds.indexOf("cohere") === providerIds.indexOf("anthropic") + 1',
-  "The regression harness must preserve Cohere's original provider order."
+  'providerIds.indexOf("deepl") === providerIds.indexOf("anthropic") + 1',
+  "The regression harness must retain DeepL after Anthropic."
+);
+assertIncludes(
+  regressionHtml,
+  'providerIds.indexOf("cohere") === providerIds.indexOf("deepl") + 1',
+  "The regression harness must retain Cohere after DeepL."
 );
 assertIncludes(
   regressionHtml,
@@ -22824,8 +22836,18 @@ assertIncludes(
 );
 assertIncludes(
   autosaveServiceJs,
-  "queue(record.segment, retryDelayMs, now(), record.sourceRecord)",
-  "AutosaveService background failures must retry while preserving the original record identity for version reconciliation."
+  "Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2 ** (attempts - 1))",
+  "AutosaveService transient failures must use bounded exponential retry delays."
+);
+assertIncludes(
+  autosaveServiceJs,
+  'paused: previousFailure?.paused || kind !== "transient" || attempts > maxAutoRetries',
+  "AutosaveService must pause terminal failures and exhausted retries while retaining drafts."
+);
+assertIncludes(
+  autosaveServiceJs,
+  "record.sourceRecord",
+  "AutosaveService retries must preserve original record identity for version reconciliation."
 );
 assertIncludes(
   appJs,
@@ -24213,8 +24235,8 @@ assertIncludes(
 );
 assertIncludes(
   tmJs,
-  "if (!languagePair || !normalizeText(source)) return [];",
-  "tm.js direct TM lookup must fail closed when source or language-pair metadata is incomplete."
+  "if (!languagePair || !normalizeText(options.source)) return;",
+  "tm.js candidate retrieval must fail closed when source or language-pair metadata is incomplete."
 );
 assertIncludes(
   termbaseJs,

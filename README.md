@@ -12,17 +12,17 @@ The current preview includes Resources 2.0, translation assignments and return p
 
 [Beginner Guide](docs/beginner-guide/index.html) ([Word](docs/beginner-guide/LoopCAT-Beginners-Guide.docx)) | [Install](#how-to-install) | [Current status](#current-project-status) | [What works today](#what-works-today) | [Keyboard shortcuts](docs/keyboard-shortcuts.md) | [AI providers](#local-ai-command-centre) | [Tests](#browser-tests) | [Documentation](docs/README.md) | [Roadmap](ROADMAP.md) | [Brand](docs/brand-guidelines.md) | [How to cite](#how-to-cite) | [License](#license)
 
-**Latest release: [0.0.4-dev.20261201.1](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1)** — repairs to workspace saving, project navigation, AI/TM cancellation, credential handling, HTML/XLIFF export, search filters, and large-project performance. [Release notes](docs/releases/0.0.4-dev.20261201.1.md).
+**Latest release: [0.0.4-dev.20261210.1](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1)** — DeepL translation for Desktop, project/export isolation, trustworthy TM matches, nested OpenDocument export, ordered Undo/Redo, and recoverable autosave failures. [Release notes](docs/releases/0.0.4-dev.20261210.1.md).
 
 ## Current Project Status
 
-LoopCAT implements the core offline CAT workflow, recovery model, editor, reversible commands, and modular application architecture. Version `0.0.4-dev.20261201.1` is the current unsigned development preview, with [14 codebase repairs](docs/releases/0.0.4-dev.20261201.1.md). Preview packaging targets web, Windows, macOS, and Linux from one repository revision. Matching artifacts and checksums are published in the [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1) and indexed in the [downloads directory](downloads/). Platform build and download verification is recorded separately for each published artifact. This preview is not yet a signed or notarized production-qualified release.
+LoopCAT implements the core offline CAT workflow, recovery model, editor, reversible commands, and modular application architecture. Version `0.0.4-dev.20261210.1` is the current development preview, with [DeepL support and the first five December 10 correctness repairs](docs/releases/0.0.4-dev.20261210.1.md). Preview packaging targets web, Windows, macOS, and Linux from one repository revision. The [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1) and [downloads directory](downloads/) track packages and checksums as they become available. **CI builds and release-artifact qualification are pending for this version.** Windows previews remain unsigned; macOS previews use ad-hoc signatures without Developer ID signing or notarization.
 
 | Area                      | Current state                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Core translation workflow | Implemented: multi-file projects, segmentation, CAT-grid editing, statuses, comments, revision history, QA, TM, terminology, analysis, and target export.                                                                                                                                                                                          |
 | Offline and recovery      | Implemented: IndexedDB autosave, portable project packages, full browser backups, visible workspace-folder packages where supported, and offline web/desktop shells.                                                                                                                                                                               |
-| Repository downloads      | Version `0.0.4-dev.20261201.1` targets web, Windows, universal macOS and Linux preview packages. Published artifacts, SHA-256 checksums and platform verification are linked from [`downloads/`](downloads/).                                                                                                                                      |
+| Repository downloads      | Version `0.0.4-dev.20261210.1` targets web, Windows, universal macOS and Linux preview packages. Artifact publication and platform qualification are pending; release links and verification are tracked in [`downloads/`](downloads/). |
 | Cross-platform desktop    | Electron 43 packaging targets Windows, macOS, and Linux with the renderer sandbox and hardware acceleration enabled by default. The release workflow builds and verifies Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages; signing, notarization, and recorded clean-machine evidence remain release-qualification work. |
 | Format support            | Broad import/export coverage is implemented, including XLIFF 1.2 and XLIFF 2.0/2.1/2.2 Core, DOCX, localization formats, publishing formats, subtitles, resources, and terminology exchange. Perfect reconstruction of every complex Office, OpenDocument, and DTP structure is not claimed.                                                       |
 | Scale                     | Browser tests cover projects with thousands of segments and indexed TM lookup. True chunked document import, deeper persistent indexes, and long-duration autosave/memory profiling remain.                                                                                                                                                        |
@@ -31,7 +31,16 @@ LoopCAT implements the core offline CAT workflow, recovery model, editor, revers
 
 The detailed distinction between shipped behavior, release blockers, near-term priorities, and ongoing guardrails is maintained in [ROADMAP.md](ROADMAP.md).
 
-## New in the December 1 repair preview
+## New in the December 10 preview
+
+- **DeepL translation:** DeepL API Free and Pro support segment translation and batch pretranslation in LoopCAT Desktop, with optional nearby context and protected placeholders. A DeepL API account is required. See [DeepL setup](docs/deepl-provider.md).
+- **Project and export isolation:** late file-refresh and history results stay with their originating session. Delivery exports use captured project, segment and source-file data through validation and reconstruction.
+- **Trustworthy TM matches:** all exact-source alternatives survive the candidate limit, and worker results retain search-completeness information. Automatic pretranslation requires certified coverage; incomplete suggestions remain available for manual review.
+- **Export correctness:** parent and nested OpenDocument translations survive together, invalid mappings are rejected, and OpenXML reconstruction avoids repeated item scans.
+- **Undo and saving:** history operations preserve newer typing and cannot resurrect stale redo. Permanent autosave failures retain the latest draft for explicit recovery; transient failures use bounded retries and identical conflicts are deduplicated.
+- **Local verification:** 2,241 unit tests, 485 release behavioral checks, all nine browser suites in headless Microsoft Edge, and 12 native-export integrity checks passed on Windows. The large-project TM batch completed in 13,018 ms against the unchanged 30,000 ms limit. Platform CI and release-artifact qualification remain pending. See the [release notes](docs/releases/0.0.4-dev.20261210.1.md) for scope.
+
+### Included from the December 1 repair preview
 
 - **Saving and navigation:** workspace freshness checks prevent stale folder replacement; project switches publish one consistent session and cancel departing work. Committed changes and newer human typing retain their pending autosave and Undo behavior.
 - **AI and TM:** pretranslation preserves intervening edits, cancellation reaches provider response bodies and queued writes, terminology keeps its original project/language pair, and protected desktop credentials survive remembered-setting updates and restart.
@@ -85,17 +94,17 @@ The detailed distinction between shipped behavior, release blockers, near-term p
 - **File management:** rename, update a source file, inspect and restore version history, export, or move files to Project Trash. Source replacement previews changes and preserves historical translations for recovery.
 - **Compact workspace:** coordinated editor rows keep search, Next unconfirmed and Confirm accessible; shared overlay menus, contextual selection, leading file checkboxes, aligned list columns, and wider file context work across supported themes and RTL layouts. Toolbar labels are available in English, Spanish, Turkish, Catalan and Arabic.
 
-See the [release notes](docs/releases/0.0.4-dev.20261201.1.md), [Statistics implementation](docs/statistics-implementation-2026-10-11.md), and [UI verification](docs/workspace-ui-verification-20261012.md).
+See the [release notes](docs/releases/0.0.4-dev.20261210.1.md), [Statistics implementation](docs/statistics-implementation-2026-10-11.md), and [UI verification](docs/workspace-ui-verification-20261012.md).
 
 ## How to Install
 
-Use the versioned application packages in the [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1), or browse [all releases](https://github.com/gokhandogru/LoopCAT/releases). Do not use GitHub's automatic **Source code** ZIP or TAR.GZ as an application package. The [`downloads/`](downloads/) directory provides release links and verification instructions.
+Use the versioned application packages in the [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1), or browse [all releases](https://github.com/gokhandogru/LoopCAT/releases). Do not use GitHub's automatic **Source code** ZIP or TAR.GZ as an application package. The [`downloads/`](downloads/) directory provides release links and verification instructions.
 
-- Web: download [LoopCAT Web 0.0.4-dev.20261201.1.zip](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261201.1/LoopCAT.Web.0.0.4-dev.20261201.1.zip), extract it, and open `index.html`. For installable offline PWA behavior, serve the extracted folder from a local or hosted HTTP/HTTPS origin; direct `file://` opening still runs the app, but browsers do not allow service-worker installation from local files.
-- Windows installer: download the [installer ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261201.1/LoopCAT.Windows.Setup.0.0.4-dev.20261201.1.zip), extract it, and run the included EXE.
-- Windows portable: download the [portable ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261201.1/LoopCAT.0.0.4-dev.20261201.1.Portable.zip), extract it, and run the included EXE without installation.
-- macOS (Apple Silicon and Intel): download the universal Mac ZIP from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1), extract it, and follow the [macOS installation guide](docs/macos-installation.md).
-- Linux (x64 / AMD64): download the [Linux ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261201.1/LoopCAT.Linux.x64.0.0.4-dev.20261201.1.zip) and extract it, or choose the native AppImage or DEB from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1). Run the AppImage as an executable for a portable launch, or install the DEB with `sudo apt install ./<downloaded-file>.deb`.
+- Web: download [LoopCAT Web 0.0.4-dev.20261210.1.zip](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261210.1/LoopCAT.Web.0.0.4-dev.20261210.1.zip), extract it, and open `index.html`. For installable offline PWA behavior, serve the extracted folder from a local or hosted HTTP/HTTPS origin; direct `file://` opening still runs the app, but browsers do not allow service-worker installation from local files.
+- Windows installer: download the [installer ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261210.1/LoopCAT.Windows.Setup.0.0.4-dev.20261210.1.zip), extract it, and run the included EXE.
+- Windows portable: download the [portable ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261210.1/LoopCAT.0.0.4-dev.20261210.1.Portable.zip), extract it, and run the included EXE without installation.
+- macOS (Apple Silicon and Intel): download the universal Mac ZIP from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1), extract it, and follow the [macOS installation guide](docs/macos-installation.md).
+- Linux (x64 / AMD64): download the [Linux ZIP](https://github.com/gokhandogru/LoopCAT/releases/download/preview-0.0.4-dev.20261210.1/LoopCAT.Linux.x64.0.0.4-dev.20261210.1.zip) and extract it, or choose the native AppImage or DEB from the [latest release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1). Run the AppImage as an executable for a portable launch, or install the DEB with `sudo apt install ./<downloaded-file>.deb`.
 - Checksums: download the release asset `SHA256SUMS.txt` and compare the full SHA-256 value for the exact filename you downloaded.
 
 Windows packages are unsigned; macOS packages are ad-hoc signed but not Developer ID-signed or notarized. Windows may display an unknown-publisher or SmartScreen warning, and macOS may require an explicit Open action in Privacy & Security. LoopCAT does not bypass operating-system warnings; verify the checksum from the same release and proceed only if you trust this repository.
@@ -104,7 +113,7 @@ Windows packages are unsigned; macOS packages are ad-hoc signed but not Develope
 
 ### Verify the download and build identity
 
-Download packages and `SHA256SUMS.txt` from the same [GitHub release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261201.1). On Windows, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-downloaded.zip'` and compare the full hash for that filename. On Linux use `sha256sum --ignore-missing -c SHA256SUMS.txt`; on macOS use `shasum -a 256 --ignore-missing -c SHA256SUMS.txt` with the downloaded assets in the current directory.
+Download packages and `SHA256SUMS.txt` from the same [GitHub release](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261210.1). On Windows, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-downloaded.zip'` and compare the full hash for that filename. On Linux use `sha256sum --ignore-missing -c SHA256SUMS.txt`; on macOS use `shasum -a 256 --ignore-missing -c SHA256SUMS.txt` with the downloaded assets in the current directory.
 
 Extract ZIP packages before running them. Packaged `build-info.json` records the version, source revision and source fingerprint; the desktop application embeds it in `resources/app.asar`. SHA-256 detects mismatched or corrupted files; it does not replace publisher signing. The November 6 files retained in the repository are historical mirrors, not the latest application builds.
 
@@ -248,7 +257,7 @@ The current implementation supports substantial local projects and offline assig
 
 ### Release Qualification
 
-- Version `0.0.4-dev.20261201.1` targets web, Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages through the preview release workflow. A stable all-platform release still requires signing or notarization where applicable and the outstanding clean-machine qualification matrix.
+- Version `0.0.4-dev.20261210.1` targets web, Windows installer/portable, macOS DMG/ZIP, and Linux AppImage/DEB packages through the preview release workflow. A stable all-platform release still requires signing or notarization where applicable and the outstanding clean-machine qualification matrix.
 - A public cross-platform desktop release still requires signed Windows artifacts, signed and notarized macOS artifacts, checksum-verified Linux artifacts, and completed clean-machine evidence for every public download.
 - Disk-full and permission-denied workspace-save results must be recorded for release candidates. The automated gates and evidence template exist, but they do not replace real platform testing.
 
@@ -334,7 +343,7 @@ The local database also maintains a derived `tmTokenIndex` store for faster TM c
 
 ## Local AI Command Centre
 
-LoopCAT can pre-translate segments through Ollama, OPUS-CAT MT Engine, OpenAI, DeepSeek, Azure OpenAI, Gemini, Anthropic Claude, Cohere Command, Mistral AI, xAI Grok, Perplexity Sonar, Groq, Together AI, OpenRouter, Hugging Face Inference Providers, DeepInfra, Fireworks AI, and OpenAI-compatible runtimes from the AI Command Centre. It defaults to local loopback providers, so source text stays on the machine unless the user intentionally chooses a hosted provider URL and confirms the external send.
+LoopCAT can pre-translate segments through Ollama, OPUS-CAT MT Engine, DeepL, OpenAI, DeepSeek, Azure OpenAI, Gemini, Anthropic Claude, Cohere Command, Mistral AI, xAI Grok, Perplexity Sonar, Groq, Together AI, OpenRouter, Hugging Face Inference Providers, DeepInfra, Fireworks AI, and OpenAI-compatible runtimes from the AI Command Centre. It defaults to local loopback providers, so source text stays on the machine unless the user intentionally chooses a hosted provider URL and confirms the external send.
 
 Hosted provider API keys are kept only in this browser or tab, scoped to the selected provider and normalized base URL, and never exported with project packages or backups. A saved DeepSeek key is not reused for Gemini, Ollama Cloud, or another hosted provider.
 
@@ -444,6 +453,10 @@ The hosted-provider verifier currently covers OpenAI, DeepSeek, Gemini, Anthropi
 8. OPUS-CAT is a machine-translation pre-translation connector. AI review/QA, tag repair, polish, adaptation, alternatives, terminology extraction/application, and project briefs need an LLM provider.
 
 The browser sandbox cannot launch OPUS-CAT, Node.js, or another local executable from `index.html`. Fully automatic browser connection therefore requires either a running CORS-enabled OPUS-CAT engine or a bridge/launcher that was started outside the browser. The LoopCAT desktop wrapper supplies this compatibility layer internally.
+
+### DeepL
+
+Choose **DeepL API Free** (keys ending in `:fx`) or **DeepL API Pro** in LoopCAT Desktop, enter your API key, then use **Test connection**. DeepL supports segment and batch translation, with protected placeholders and optional nearby source context. It requires the desktop network transport and does not provide LoopCAT's prompt/review tools. See [DeepL setup and API settings](docs/deepl-provider.md).
 
 ### Hugging Face Inference Providers
 

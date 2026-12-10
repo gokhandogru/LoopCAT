@@ -143,6 +143,17 @@ export function createAiPromptPreviewController(options) {
       target: activeSegment?.target || "",
       tags: activeSegment ? project.getTags(activeSegment) : []
     };
+    if (settings.providerId === "deepl" && mode === "pretranslate") {
+      return {
+        mode,
+        label: getModeLabel(mode),
+        prompt: sourceText,
+        sourceText,
+        segment: previewSegment,
+        glossaryTerms: [],
+        system: ""
+      };
+    }
     const glossaryTerms = termsForSegment(previewSegment);
     const currentProject = project.get();
     const common = {

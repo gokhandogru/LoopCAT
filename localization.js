@@ -3594,18 +3594,19 @@ async function buildOpenXmlPackageFile(segments, structure = null) {
     if (!entries.has(path)) continue;
     const xml = parseXmlDocument(readPackageText(entries, path), `OpenXML part ${path}`);
     const items = collectOpenXmlItemsForPath(xml, path, kind);
+    const itemsByIndex = new Map(items.map((item) => [item.itemIndex, item]));
+    const depths = new Map(items.map((item) => {
+      let node = item.container, level = 0;
+      while (node?.parentElement) { level += 1; node = node.parentElement; }
+      return [item.itemIndex, level];
+    }));
     const visited = new Set();
     let partChanged = false;
-    const depth = (segment) => {
-      let node = items.find((item) => item.itemIndex === segment.structure?.itemIndex)?.container, level = 0;
-      while (node?.parentElement) { level += 1; node = node.parentElement; }
-      return level;
-    };
     // A containing paragraph can clone an opaque drawing/textbox. Translate
     // nested paragraphs first so their current content travels with that clone.
-    [...pathSegments].sort((left, right) => depth(right) - depth(left)).forEach((segment) => {
+    [...pathSegments].sort((left, right) => (depths.get(right.structure?.itemIndex) || 0) - (depths.get(left.structure?.itemIndex) || 0)).forEach((segment) => {
       const itemIndex = segment.structure?.itemIndex;
-      const item = items.find((candidate) => candidate.itemIndex === itemIndex);
+      const item = itemsByIndex.get(itemIndex);
       if (!Number.isInteger(itemIndex) || !item || visited.has(itemIndex)) throw new Error("OpenXML text mapping is missing, invalid or duplicated.");
       visited.add(itemIndex);
       const translated = targetText(segment);
@@ -3635,6 +3636,59 @@ function collectOpenDocumentItemsForPath(doc, path) {
       key: `${path}#${itemIndex + 1}`
     }))
     .filter((item) => hasMeaningfulText(item.value));
+}
+
+// Old saved targets embed nested paragraphs directly. Those paragraphs are
+// independent translation units: preserve their original nodes when rebuilding
+// a parent, then apply their own targets. Match protected container paths, not
+// translated text or namespace-prefix spelling, so stale parent text cannot win.
+function openDocumentNestedSlots(element) {
+  const slots = [];
+  const visit = (parent, ancestors) => {
+    for (const child of parent.children) {
+      const attributes = Array.from(child.attributes)
+        .filter((attribute) => attribute.namespaceURI !== "http://www.w3.org/2000/xmlns/")
+        .map((attribute) => [attribute.namespaceURI || "", attribute.localName, attribute.value])
+        .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+      const path = [...ancestors, [child.namespaceURI || "", child.localName, attributes]];
+      if (["p", "h"].includes(localNameLower(child))) {
+        slots.push({ element: child, identity: JSON.stringify(path) });
+      } else visit(child, path);
+    }
+  };
+  visit(element, []);
+  return slots;
+}
+
+function openDocumentContentKey(node) {
+  const read = (current) => current.nodeType === Node.ELEMENT_NODE
+    ? [current.namespaceURI || "", current.localName,
+      Array.from(current.attributes)
+        .filter((attribute) => attribute.namespaceURI !== "http://www.w3.org/2000/xmlns/")
+        .map((attribute) => [attribute.namespaceURI || "", attribute.localName, attribute.value])
+        .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+      Array.from(current.childNodes, read)]
+    : [current.nodeType, current.nodeValue];
+  return JSON.stringify(read(node));
+}
+
+function replaceOpenDocumentItem(xml, item, translated, nestedDrafts) {
+  if (translated === item.value) return false;
+  const originalSlots = openDocumentNestedSlots(item.element);
+  replaceXmlChildren(xml, item.element, translated);
+  const translatedSlots = openDocumentNestedSlots(item.element);
+  if (originalSlots.length !== translatedSlots.length || originalSlots.some((slot, index) => slot.identity !== translatedSlots[index].identity)) {
+    throw new Error("OpenDocument nested content mapping changed. Keep nested paragraphs and their containers in their original order.");
+  }
+  originalSlots.forEach((slot, index) => {
+    const replacement = translatedSlots[index].element;
+    const embeddedTarget = openDocumentContentKey(replacement);
+    if (embeddedTarget !== openDocumentContentKey(slot.element)) {
+      nestedDrafts.push({ element: slot.element, embeddedTarget });
+    }
+    replacement.parentNode.replaceChild(slot.element, replacement);
+  });
+  return true;
 }
 
 async function parseOpenDocumentPackageFile(file) {
@@ -3678,26 +3732,49 @@ async function parseOpenDocumentPackageFile(file) {
 async function buildOpenDocumentPackageFile(segments, structure = null) {
   if (!structure?.packageBase64) throw new Error("OpenDocument reconstruction package data is missing.");
   const entries = await unzipPackageEntries(base64ToBytes(structure.packageBase64));
+  const validPaths = new Set(openDocumentTextPaths(entries));
   const byPath = new Map();
+  let changed = false;
   segments.forEach((segment) => {
     const path = segment.structure?.path;
-    if (!path) return;
+    if (!validPaths.has(path)) throw new Error("OpenDocument content mapping path is missing or invalid.");
     if (!byPath.has(path)) byPath.set(path, []);
     byPath.get(path).push(segment);
   });
   for (const [path, pathSegments] of byPath.entries()) {
-    if (!entries.has(path)) continue;
     const xml = parseXmlDocument(readPackageText(entries, path), `OpenDocument part ${path}`);
     const items = collectOpenDocumentItemsForPath(xml, path);
-    pathSegments.forEach((segment) => {
+    const itemsByIndex = new Map(items.map((item) => [item.itemIndex, item]));
+    const visited = new Set();
+    const changes = pathSegments.map((segment) => {
       const itemIndex = segment.structure?.itemIndex;
-      const item = items.find((candidate) => candidate.itemIndex === itemIndex);
-      if (!Number.isFinite(itemIndex) || !item) return;
-      replaceXmlChildren(xml, item.element, targetText(segment));
+      const item = itemsByIndex.get(itemIndex);
+      if (!Number.isInteger(itemIndex) || !item || visited.has(itemIndex) || (segment.structure.key && segment.structure.key !== item.key)) {
+        throw new Error("OpenDocument content mapping is missing, invalid or duplicated.");
+      }
+      visited.add(itemIndex);
+      let node = item.element, depth = 0;
+      while (node.parentElement) { depth += 1; node = node.parentElement; }
+      return { item, depth, translated: targetText(segment) };
     });
-    entries.set(path, { name: path, data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml)) });
+    let partChanged = false;
+    const nestedDrafts = [];
+    // Keep parent-first reconstruction deterministic even for reordered segment
+    // inputs. Each parent reconnects original child nodes before those children
+    // are edited; absent child segments retain their original source content.
+    for (const change of changes.sort((left, right) => left.depth - right.depth)) {
+      partChanged = replaceOpenDocumentItem(xml, change.item, change.translated, nestedDrafts) || partChanged;
+    }
+    // Legacy parents may retain source text or mirror the final child target.
+    // Any other embedded edit would be discarded by subtree ownership: require
+    // reconciliation in the child's own segment instead of silently losing it.
+    if (nestedDrafts.some((draft) => draft.embeddedTarget !== openDocumentContentKey(draft.element))) {
+      throw new Error("OpenDocument parent and nested translations disagree. Edit nested content in its own segment, and keep its source or matching target in the parent.");
+    }
+    if (partChanged) entries.set(path, { name: path, data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml)) });
+    changed ||= partChanged;
   }
-  return zipPackageEntries(entries);
+  return changed ? zipPackageEntries(entries) : base64ToBytes(structure.packageBase64);
 }
 
 function parseIcmlText(text, fileName = "file.icml") {

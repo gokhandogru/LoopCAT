@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-async function harness(t) {
+async function harness(t, autosaveOverrides = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const { createReliabilityControls } = await import("../../src/app/reliability-controls.js");
   const listeners = new Map();
@@ -28,7 +28,12 @@ async function harness(t) {
       migrateCheckpointAssets: () => Promise.resolve(null)
     },
     session: { getProject: () => ({ id: "p" }) },
-    autosave: { getState: () => ({ pending: 0, inFlight: 0 }), size: () => 0, flush: async () => {} },
+    autosave: {
+      getState: () => ({ pending: 0, inFlight: 0 }),
+      size: () => 0,
+      flush: async () => {},
+      ...autosaveOverrides
+    },
     status: { setPersistence: (...args) => notices.push(args), set: () => {} },
     saveState: {
       setDurability: (value) => {
@@ -83,6 +88,19 @@ test("Retry cannot clear conflicts when there were no pending saves to commit", 
   await h.retry();
   assert.deepEqual(h.durability().durableErrors, ["Unsaved conflict"]);
   assert.notDeepEqual(h.notices.at(-1), ["Saved", "saved"]);
+});
+
+test("Retry Local Save explicitly resumes paused drafts instead of an ordinary background flush", async (t) => {
+  let retries = 0;
+  const h = await harness(t, {
+    flush: () => assert.fail("The explicit retry must resume paused saves"),
+    retryPaused: () => {
+      retries++;
+      return Promise.resolve();
+    }
+  });
+  await h.retry();
+  assert.equal(retries, 1);
 });
 
 test("external resource saves schedule recovery without acknowledging local conflicts", async (t) => {

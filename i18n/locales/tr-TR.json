@@ -3868,6 +3868,7 @@
     "ui.tutorial.later": "Şimdi değil",
     "ui.tutorial.never": "Bir daha sorma",
     "ui.tutorial.note": "Tarihler yakında duyurulacak. Bir Google Formu açılır. Geri bildirim için e-posta adresinizi paylaşmanız isteğe bağlıdır.",
-    "ui.tutorial.close": "Eğitim davetini kapat"
+    "ui.tutorial.close": "Eğitim davetini kapat",
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": "Çeviri belleği araması tamamlanmadı. Önerileri uygulamadan önce gözden geçirin."
   }
 }

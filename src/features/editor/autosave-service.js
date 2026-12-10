@@ -1,6 +1,19 @@
 const DEFAULT_SAVE_DELAY_MS = 450;
 const DEFAULT_RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_WAIT_MS = 2000;
+const DEFAULT_MAX_AUTO_RETRIES = 5;
+const MAX_RETRY_DELAY_MS = 30000;
+
+function saveFailureKind(error) {
+  if (error?.name === "StorageConflictError") return "conflict";
+  if (error?.name === "QuotaExceededError") return "quota";
+  if (["StorageOwnershipError", "NotAllowedError", "SecurityError", "ReadOnlyError"].includes(error?.name))
+    return "ownership";
+  if (["StorageValidationError", "DataError", "DataCloneError", "ConstraintError", "TypeError"].includes(error?.name))
+    return "validation";
+  if (error?.name === "AbortError") return "cancelled";
+  return "transient";
+}
 
 /**
  * Owns pending target-save timers, retry scheduling, forced flushes, and
@@ -17,6 +30,7 @@ const DEFAULT_MAX_WAIT_MS = 2000;
  *   saveDelayMs?: number,
  *   retryDelayMs?: number,
  *   maxWaitMs?: number,
+ *   maxAutoRetries?: number,
  *   now?: () => number,
  *   setTimer?: (callback: () => void, delay: number) => any,
  *   clearTimer?: (timer: any) => void
@@ -61,10 +75,25 @@ export function createAutosaveService(options) {
   const pending = new Map();
   const inFlight = new Set();
   const latestGenerations = new Map();
+  const failures = new Map();
   const now = options.now || Date.now;
   const maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
+  const maxAutoRetries = Number.isInteger(options.maxAutoRetries)
+    ? Math.max(0, Math.min(10, options.maxAutoRetries))
+    : DEFAULT_MAX_AUTO_RETRIES;
   let generation = 0;
   let writeTail = Promise.resolve();
+
+  function pausedFailure(records = pendingRecords()) {
+    return records.map((record) => failures.get(record.id)).find((failure) => failure?.paused);
+  }
+
+  function publishPaused(failure) {
+    publish(
+      `Save failed: ${failure.error?.message || "Local storage is unavailable"}; autosave paused. Draft retained; use Retry local save.`,
+      "dirty"
+    );
+  }
 
   function size() {
     return new Set([
@@ -93,6 +122,7 @@ export function createAutosaveService(options) {
       }
     }
     latestGenerations.delete(segmentId);
+    failures.delete(segmentId);
     if (!record) return cancelled;
     clearTimer(record.timer);
     pending.delete(segmentId);
@@ -114,6 +144,7 @@ export function createAutosaveService(options) {
     pending.forEach((record) => clearTimer(record.timer));
     pending.clear();
     latestGenerations.clear();
+    failures.clear();
   }
 
   // Queued drafts are immutable text snapshots. A successful preceding write
@@ -184,6 +215,10 @@ export function createAutosaveService(options) {
       }
       publish("Saving...");
       try {
+        // A preceding write may have discovered a permanent failure after this
+        // draft was queued. Never send that newer draft into the same retry loop.
+        const blocked = pausedFailure(records);
+        if (blocked) throw blocked.error;
         const segments = records.map((record) => record.segment);
         const expectedVersions = segments.map((segment) => Number(segment.storageVersion || 0));
         let committed;
@@ -194,6 +229,7 @@ export function createAutosaveService(options) {
           beforeFlush(segments);
           committed = await repository.saveMany(segments);
         }
+        records.forEach((record) => failures.delete(record.id));
         try {
           reconcileQueuedVersions(
             segments.map((segment, index) => ({
@@ -224,20 +260,41 @@ export function createAutosaveService(options) {
         }
         return segments;
       } catch (error) {
+        const kind = saveFailureKind(error);
         records.forEach((record) => {
+          if (!latestGenerations.has(record.id)) return;
+          const previousFailure = failures.get(record.id);
+          const attempts = (previousFailure?.attempts || 0) + 1;
+          const failure = {
+            error,
+            kind,
+            attempts,
+            paused: previousFailure?.paused || kind !== "transient" || attempts > maxAutoRetries
+          };
+          failures.set(record.id, failure);
+          if (failure.paused && pending.has(record.id)) clearTimer(pending.get(record.id).timer);
           // A failed older write must never replace a newer queued edit or resurrect a deletion.
           if (!pending.has(record.id) && latestGenerations.get(record.id) === record.generation) {
-            queue(record.segment, retryDelayMs, now(), record.sourceRecord);
+            queue(
+              record.segment,
+              Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2 ** (attempts - 1)),
+              now(),
+              record.sourceRecord
+            );
           }
         });
-        publish(`${error?.message || "Save failed"}; retrying autosave`, "dirty");
+        const paused = pausedFailure(records);
+        if (paused) publishPaused(paused);
+        else publish(`${error?.message || "Save failed"}; retrying autosave`, "dirty");
         throw error;
       } finally {
         inFlight.delete(operation);
       }
     });
     operation.promise = write.then((segments) => {
-      publish(size() ? `${size()} save pending` : "Saved", size() ? "dirty" : "saved");
+      const paused = pausedFailure();
+      if (paused) publishPaused(paused);
+      else publish(size() ? `${size()} save pending` : "Saved", size() ? "dirty" : "saved");
       // Presentation failure cannot turn a committed write into a failed save.
       try {
         onSaved();
@@ -264,15 +321,17 @@ export function createAutosaveService(options) {
     };
     // Isolated workflow probes use symbols; these are never stored or exported by structured clone.
     if (options.testHooks) for (const key of Object.getOwnPropertySymbols(segment)) record.segment[key] = segment[key];
-    const timer = setTimer(async () => {
-      if (pending.get(segment.id) !== record) return;
-      editLifecycle.finalize(segment.id);
-      try {
-        await persistRecords([record], true);
-      } catch {
-        // persistRecords owns retry state and the visible error.
-      }
-    }, delay);
+    const timer = failures.get(segment.id)?.paused
+      ? null
+      : setTimer(async () => {
+          if (pending.get(segment.id) !== record) return;
+          editLifecycle.finalize(segment.id);
+          try {
+            await persistRecords([record], true);
+          } catch {
+            // persistRecords owns retry state and the visible error.
+          }
+        }, delay);
     record.timer = timer;
     pending.set(segment.id, record);
     latestGenerations.set(segment.id, record.generation);
@@ -280,7 +339,9 @@ export function createAutosaveService(options) {
   }
 
   function debounce(segment) {
-    publish("Unsaved changes", "dirty");
+    const failure = failures.get(segment?.id);
+    if (failure?.paused) publishPaused(failure);
+    else publish("Unsaved changes", "dirty");
     const firstQueuedAt = pending.get(segment?.id)?.firstQueuedAt ?? now();
     return queue(segment, Math.min(saveDelayMs, Math.max(0, maxWaitMs - (now() - firstQueuedAt))), firstQueuedAt);
   }
@@ -342,8 +403,15 @@ export function createAutosaveService(options) {
       )
       .map((operation) => operation.promise);
     const records = pendingRecords(projectId).filter((record) => record.generation <= throughGeneration);
-    if (records.length) writes.push(persistRecords(records));
-    return (await Promise.all(writes)).flat();
+    const paused = pausedFailure(records);
+    const writable = records.filter((record) => !failures.get(record.id)?.paused);
+    if (writable.length) writes.push(persistRecords(writable));
+    const saved = (await Promise.all(writes)).flat();
+    if (paused) {
+      publishPaused(paused);
+      throw paused.error;
+    }
+    return saved;
   }
 
   return Object.freeze({
@@ -353,6 +421,10 @@ export function createAutosaveService(options) {
     debounce,
     discard,
     flush,
+    retryPaused(projectId = "") {
+      for (const record of pendingRecords(projectId)) failures.delete(record.id);
+      return flush(projectId);
+    },
     has: (segmentId) =>
       pending.has(segmentId) ||
       Array.from(inFlight).some((operation) =>

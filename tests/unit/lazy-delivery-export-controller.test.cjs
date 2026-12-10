@@ -16,6 +16,51 @@ const apiOrder = [
   "exportXliff22"
 ];
 
+test("lazy delivery export cannot switch projects while its implementation loads", async () => {
+  const { createLazyDeliveryExportController } = await moduleAt(
+    "src/features/import-export/lazy-delivery-export-controller.js"
+  );
+  const { createEditorSessionStore } = await moduleAt("src/features/editor/editor-session-store.js");
+  const session = createEditorSessionStore({ project: { id: "A" } });
+  const options = { ...controllerOptions(), session };
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const calls = [];
+  const controller = createLazyDeliveryExportController(options, { load: () => gate });
+  const pending = controller.exportBilingualDocx();
+  await Promise.resolve();
+  session.beginNavigation().complete();
+  session.replaceProject({ id: "B" });
+  session.beginNavigation().complete();
+  session.replaceProject({ id: "A" });
+  release({ createDeliveryExportController: () => implementation(calls) });
+  assert.equal(await pending, false);
+  assert.deepEqual(calls, []);
+});
+
+test("lazy delivery export cancels when the selected document changes while loading", async () => {
+  const { createLazyDeliveryExportController } = await moduleAt(
+    "src/features/import-export/lazy-delivery-export-controller.js"
+  );
+  const options = controllerOptions();
+  let documentId = "file-a",
+    release;
+  options.application.getDocumentId = () => documentId;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const calls = [];
+  const controller = createLazyDeliveryExportController(options, { load: () => gate });
+  const pending = controller.exportTargetText();
+  await Promise.resolve();
+  documentId = "file-b";
+  release({ createDeliveryExportController: () => implementation(calls) });
+  assert.equal(await pending, false);
+  assert.deepEqual(calls, []);
+});
+
 function controllerOptions(calls = []) {
   const fn = () => {};
   return {

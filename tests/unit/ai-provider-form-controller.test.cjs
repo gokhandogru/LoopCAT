@@ -226,6 +226,7 @@ test("AI provider form preserves provider controls and credential summaries", as
     summary: { name: "summary:ollama" },
     running: true,
     promptBusy: true,
+    canCompletePrompt: false,
     canPull: true,
     pullLabel: "Pull chosen-model",
     canStartServer: true,

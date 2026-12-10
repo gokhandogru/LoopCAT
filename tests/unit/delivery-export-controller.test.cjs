@@ -285,10 +285,11 @@ test("DeliveryExportController preserves scoped Target TXT planning, confirmatio
     activityLogged: false
   });
   await harness.controller.exportTargetText();
-  assert.equal(harness.calls[1][0], "flush");
+  assert(names(harness.calls).indexOf("flush") < names(harness.calls).indexOf("plan"));
   const planInput = firstCall(harness.calls, "plan")[1];
   assert.equal(planInput.format, "txt");
-  assert.equal(planInput.documentInfo, harness.projectDocuments[0]);
+  assert.deepEqual(planInput.documentInfo, harness.projectDocuments[0]);
+  assert.notEqual(planInput.documentInfo, harness.projectDocuments[0]);
   assert.deepEqual(
     planInput.segments.map((segment) => segment.id),
     ["segment-1", "segment-2"]
@@ -298,7 +299,7 @@ test("DeliveryExportController preserves scoped Target TXT planning, confirmatio
     "Bir\n\nIki",
     "text/plain"
   ]);
-  assert.deepEqual(firstCall(harness.calls, "logOptionalProject").slice(1), [
+  assert.deepEqual(firstCall(harness.calls, "logOptionalProject").slice(1, 5), [
     "export",
     "Target TXT exported",
     {
@@ -370,7 +371,8 @@ test("DeliveryExportController preserves project-wide bilingual validation, work
 
   const fallbackHarness = createHarness(createDeliveryExportController, { worker: null, qaChecks: [] });
   await fallbackHarness.controller.exportBilingualDocx();
-  assert.equal(fallbackHarness.getFallbackInput()[0], fallbackHarness.segments);
+  assert.deepEqual(fallbackHarness.getFallbackInput()[0], fallbackHarness.segments);
+  assert.notEqual(fallbackHarness.getFallbackInput()[0], fallbackHarness.segments);
   assert.equal(fallbackHarness.getFallbackInput()[1], fallbackHarness.validationTerms);
   assert.equal(typeof fallbackHarness.getFallbackInput()[2].missingTags, "function");
   assert.deepEqual(fallbackHarness.calls.at(-1), ["set", "Bilingual DOCX exported", "saved"]);
@@ -431,8 +433,10 @@ test("DeliveryExportController preserves scoped XLIFF 1.2 and 2.2 projects, buil
   const xliff22 = createHarness(createDeliveryExportController, { selectedDocumentId: "" });
   await xliff22.controller.exportXliff22();
   const input22 = firstCall(xliff22.calls, "buildXliff22");
-  assert.equal(input22[1], xliff22.project);
-  assert.equal(input22[2], xliff22.segments);
+  assert.deepEqual(input22[1], xliff22.project);
+  assert.deepEqual(input22[2], xliff22.segments);
+  assert.notEqual(input22[1], xliff22.project);
+  assert.notEqual(input22[2], xliff22.segments);
   assert.deepEqual(firstCall(xliff22.calls, "download").slice(1), [
     "project-name_en-tr.xlf",
     "xliff-22",

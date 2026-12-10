@@ -621,7 +621,9 @@
     if ("resourceLinks" in options && !links.size) return [];
     const names = new Set([...(options.tmNames || []), options.tmName].filter(Boolean));
     const byKey = new Map();
-    let searchComplete = true;
+    const retrieval = options.retrieval || entries?.retrieval;
+    let searchComplete = retrieval ? retrieval.complete === true : true;
+    let scoringComplete = true;
     const alternatives = options.alternatives || new Map();
     if (!options.alternatives)
       for (const entry of entries || []) {
@@ -655,7 +657,10 @@
         activeContext,
         false
       );
-      if (result.limited) searchComplete = false;
+      if (result.limited) {
+        searchComplete = false;
+        scoringComplete = false;
+      }
       if (result.rawScore < (options.minimumScore ?? 45)) continue;
       const penalty = Math.max(0, Math.min(30, Math.round(Number(link?.penalty) || 0)));
       const ambiguityPenalty = alternatives.get(JSON.stringify([pair, entry.source]))?.size > 1 ? 1 : 0;
@@ -714,7 +719,21 @@
       } else byKey.set(key, scored);
     }
     return [...byKey.values()]
-      .map((match) => ({ ...match, searchComplete }))
+      // Complete canonical groups prove every possible 100% contender and its
+      // ambiguity/context ranking even when lower-scoring fuzzy work is bounded.
+      .map((match) => ({
+        ...match,
+        searchComplete:
+          searchComplete ||
+          Boolean(
+            scoringComplete &&
+            retrieval?.exactSourceCoverage &&
+            match.effectiveScore === 100 &&
+            match.safeToApply &&
+            match.reuseEligibility
+          ),
+        ...(retrieval ? { retrievalComplete: retrieval.complete === true, retrievalReason: retrieval.reason } : {})
+      }))
       .sort(rankScoredEntries)
       .slice(0, options.limit ?? 6)
       .map((match) => {

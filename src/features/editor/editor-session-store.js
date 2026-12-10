@@ -68,6 +68,7 @@ export function createEditorSessionStore(initialState = {}) {
   return Object.freeze({
     beginOperation: operations.begin,
     beginNavigation: operations.beginNavigation,
+    captureNavigation: operations.captureNavigation,
     getState: () => state,
     getActivityEvents: () => state.activityEvents,
     getProject: () => state.project,

@@ -5,6 +5,7 @@ const LOCAL_USER_ID = constants?.LOCAL_USER_ID || "local-user";
 const TM_INDEX_META_PREFIX = "tm-token-index:";
 const MAX_INDEX_TOKENS = 96;
 const MAX_INDEX_CANDIDATES = 600;
+const TM_RETRIEVAL_VERSION = 1;
 const RESOURCE_IMPORT_CHUNK_SIZE = 1000;
 const SENSITIVE_TEXT_VALUE_PATTERN = /(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|npm_[A-Za-z0-9_]{8,}|(?:session|cookie)[=:][A-Za-z0-9._~+/=-]{8,})/i;
 let tmSignatureIndexAvailable = true;
@@ -125,7 +126,8 @@ function tmIndexMetaKey(languagePair) {
 }
 
 function entryTokens(entry) {
-  return globalThis.LoopCATLinguistics.retrievalTokens(entry.source).slice(0, MAX_INDEX_TOKENS);
+  const projection = globalThis.LoopCATLinguistics.projectionFor(entry);
+  return [...(projection.known ? [`@${projection.canonical}`] : []), ...globalThis.LoopCATLinguistics.retrievalTokens(entry.source)].slice(0, MAX_INDEX_TOKENS);
 }
 
 function indexRecordsForEntry(entry) {
@@ -157,6 +159,7 @@ async function writeIndexMeta(languagePair, entries) {
     latestEntryUpdatedAt: latestEntryTimestamp(entries),
     dirty: false,
     matchingVersion: globalThis.LoopCATLinguistics.MATCHING_VERSION,
+    retrievalVersion: TM_RETRIEVAL_VERSION,
     updatedAt: new Date().toISOString()
   });
 }
@@ -170,6 +173,7 @@ async function writeIndexMetaClean(languagePair) {
     languagePair,
     dirty: false,
     matchingVersion: globalThis.LoopCATLinguistics.MATCHING_VERSION,
+    retrievalVersion: TM_RETRIEVAL_VERSION,
     updatedAt: new Date().toISOString()
   });
 }
@@ -236,7 +240,7 @@ async function rebuildAllTmIndexes(options = {}) {
 
 async function ensureTmIndex(languagePair) {
   const meta = await get("appMeta", tmIndexMetaKey(languagePair));
-  if (meta && !meta.dirty && meta.matchingVersion === globalThis.LoopCATLinguistics.MATCHING_VERSION) return;
+  if (meta && !meta.dirty && meta.matchingVersion === globalThis.LoopCATLinguistics.MATCHING_VERSION && meta.retrievalVersion === TM_RETRIEVAL_VERSION) return;
   await rebuildTmIndex(languagePair);
 }
 
@@ -672,7 +676,9 @@ async function importTmEntries(entries, options = {}) {
       get("appMeta", tmIndexMetaKey(languagePair)),
       countByIndex ? countByIndex("tmEntries", "languagePair", languagePair) : Promise.resolve(0)
     ]);
-    pairIndexModes.set(languagePair, { rebuild: existingCount > 0 && (!meta || meta.dirty) });
+    pairIndexModes.set(languagePair, { rebuild: existingCount > 0 && (
+      !meta || meta.dirty || meta.matchingVersion !== globalThis.LoopCATLinguistics.MATCHING_VERSION || meta.retrievalVersion !== TM_RETRIEVAL_VERSION
+    ) });
   }));
   const chunkSize = Math.max(100, Number(options.chunkSize || RESOURCE_IMPORT_CHUNK_SIZE));
   let saved = 0;
@@ -770,127 +776,184 @@ function resourceNameSet(names, legacyName) {
 
 function scoreTmEntries(entries, options = {}) { return globalThis.LoopCATLinguistics.scoreEntries(entries, options); }
 
-async function getTmMatchCandidates(options = {}) {
-  const { source, sourceLang, targetLang, tmName, tmNames, resourceLinks = [] } = options || {};
-  if (
-    Object.prototype.hasOwnProperty.call(options, "resourceLinks") &&
-    !resourceLinks.some((link) => link?.type === "tm" && link.lookup !== false)
-  ) return [];
-  const languagePair = languagePairFromFields(sourceLang, targetLang);
-  if (!languagePair || !normalizeText(source)) return [];
-  const sourceTokens = globalThis.LoopCATLinguistics.retrievalTokens(source).slice(0, MAX_INDEX_TOKENS);
-  if (!sourceTokens.length) {
-    return getAllByIndex("tmEntries", "languagePair", languagePair);
-  }
-  await ensureTmIndex(languagePair);
-  const allowedNames = resourceNameSet(tmNames, tmName);
-  const allowedResourceIds = new Set(resourceLinks.filter((link) => link?.type === "tm" && link.lookup !== false).map((link) => link.resourceId).filter(Boolean));
-  const candidateHits = new Map();
-  const tokenRows = await Promise.all(sourceTokens.map((token) => getAllByIndex("tmTokenIndex", "languagePairToken", [languagePair, token])));
-  tokenRows.flat().forEach((record) => {
-    if (allowedResourceIds.size ? !allowedResourceIds.has(record.resourceId) : allowedNames.size && !allowedNames.has(record.tmName)) return;
-    candidateHits.set(record.tmEntryId, (candidateHits.get(record.tmEntryId) || 0) + (record.token?.startsWith("=") ? 100000 : 1));
-  });
-  const candidateIds = Array.from(candidateHits.entries())
-    .sort((a, b) => b[1] - a[1])
+// Keep the public array API while making retrieval coverage an explicit contract.
+// Worker transport copies this metadata into scoring options before deduplicating rows.
+function tmCandidateBatch(entries, retrieval) {
+  Object.defineProperty(entries, "retrieval", { value: Object.freeze(retrieval), enumerable: false });
+  return entries;
+}
+
+function tmQueryProjection(options) {
+  const linguistics = globalThis.LoopCATLinguistics;
+  const source = String(options.source || "");
+  return linguistics.projectSource(
+    source,
+    options.context?.sourceDescriptor ||
+      options.sourceDescriptor ||
+      linguistics.descriptorFor(options.segment || { source })
+  );
+}
+
+function tmCandidateScope(options) {
+  const names = new Set([...(options.tmNames || []), options.tmName].filter(Boolean));
+  // Match scoreEntries' scope exactly, including mixed modern and legacy links.
+  // Otherwise a name-only contender can disappear before ambiguity scoring.
+  const keys = new Set(
+    (options.resourceLinks || [])
+      .filter((link) => link?.type === "tm" && link.lookup !== false)
+      .map((link) => link.resourceId || link.name)
+  );
+  return (entry) => (keys.size ? keys.has(entry.resourceId || entry.tmName) : !names.size || names.has(entry.tmName));
+}
+
+function boundedFallbackCandidates(entries, options) {
+  const scoped = entries.filter(tmCandidateScope(options));
+  const projection = tmQueryProjection(options);
+  const exact = globalThis.LoopCATLinguistics.createSearchIndex(scoped).exactCandidates(projection);
+  const chosen = new Map(exact.map((entry) => [entry.id, entry]));
+  scoped
+    .slice()
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+    .filter((entry) => !chosen.has(entry.id))
     .slice(0, MAX_INDEX_CANDIDATES)
-    .map(([id]) => id);
-  if (!candidateIds.length) {
-    const entries = await getAllByIndex("tmEntries", "languagePair", languagePair);
-    return entries
-      .filter((entry) =>
-        allowedResourceIds.size
-          ? allowedResourceIds.has(entry.resourceId)
-          : !allowedNames.size || allowedNames.has(entry.tmName)
-      )
-      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
-      .slice(0, MAX_INDEX_CANDIDATES);
-  }
-  const entries = getMany
-    ? await getMany("tmEntries", candidateIds)
-    : await Promise.all(candidateIds.map((id) => get("tmEntries", id)));
-  return entries.filter(Boolean);
+    .forEach((entry) => chosen.set(entry.id, entry));
+  return tmCandidateBatch([...chosen.values()], {
+    complete: chosen.size === scoped.length,
+    exactSourceCoverage: true,
+    reason: chosen.size === scoped.length ? "exhaustive" : "candidate-limit"
+  });
+}
+
+async function getTmMatchCandidates(options = {}) {
+  const [entries] = await getTmMatchCandidateBatches([options]);
+  return entries;
 }
 
 async function getTmMatchCandidateBatches(optionsList = []) {
   const requests = Array.isArray(optionsList) ? optionsList : [];
   const results = requests.map(() => []);
   const groups = new Map();
-
-  requests.forEach((options, index) => {
-    const source = cleanText(options?.source);
-    const languagePair = languagePairFromFields(options?.sourceLang, options?.targetLang);
-    if (!source || !languagePair) return;
+  requests.forEach((value, index) => {
+    const options = value || {};
+    const languagePair = languagePairFromFields(options.sourceLang, options.targetLang);
+    if (!languagePair || !normalizeText(options.source)) return;
+    if (
+      Object.hasOwn(options, "resourceLinks") &&
+      !(options.resourceLinks || []).some((link) => link?.type === "tm" && link.lookup !== false)
+    )
+      return;
+    const projection = tmQueryProjection(options);
+    const sourceTokens = [
+      ...(projection.known ? [`@${projection.canonical}`] : []),
+      ...globalThis.LoopCATLinguistics.retrievalTokens(options.source)
+    ].slice(0, MAX_INDEX_TOKENS);
     if (!groups.has(languagePair)) groups.set(languagePair, []);
-    groups.get(languagePair).push({ index, options: options || {}, sourceTokens: globalThis.LoopCATLinguistics.retrievalTokens(source).slice(0, MAX_INDEX_TOKENS) });
+    groups.get(languagePair).push({ index, options, sourceTokens, projection });
   });
 
-  await Promise.all(Array.from(groups, async ([languagePair, group]) => {
-    await ensureTmIndex(languagePair);
-    const uniqueTokens = Array.from(new Set(group.flatMap((request) => request.sourceTokens)));
-    const tokenRows = uniqueTokens.length
-      ? (getAllByIndexMany
-          ? await getAllByIndexMany("tmTokenIndex", "languagePairToken", uniqueTokens.map((token) => [languagePair, token]))
-          : await Promise.all(uniqueTokens.map((token) => getAllByIndex("tmTokenIndex", "languagePairToken", [languagePair, token]))))
-      : [];
-    const rowsByToken = new Map(uniqueTokens.map((token, index) => [token, tokenRows[index] || []]));
-    const candidateIdsByRequest = new Map();
-    const allCandidateIds = new Set();
-    let allPairEntries = null;
-
-    for (const request of group) {
-      if (
-        Object.prototype.hasOwnProperty.call(request.options, "resourceLinks") &&
-        !(request.options.resourceLinks || []).some((link) => link?.type === "tm" && link.lookup !== false)
-      ) {
-        results[request.index] = [];
-        continue;
+  await Promise.all(
+    Array.from(groups, async ([languagePair, group]) => {
+      await ensureTmIndex(languagePair);
+      // Count the whole language pair, not just token hits. A heuristic search
+      // must not claim exhaustive coverage merely because it stayed below a cap.
+      const pairCount = countByIndex ? await countByIndex("tmEntries", "languagePair", languagePair) : null;
+      // Small memories can be searched exhaustively within the normal fuzzy
+      // budget, preserving certified fuzzy pretranslation as well as exact reuse.
+      if (pairCount !== null && pairCount <= MAX_INDEX_CANDIDATES) {
+        const entries = await getAllByIndex("tmEntries", "languagePair", languagePair);
+        for (const request of group) results[request.index] = boundedFallbackCandidates(entries, request.options);
+        return;
       }
-      if (!request.sourceTokens.length) {
-        allPairEntries ||= await getAllByIndex("tmEntries", "languagePair", languagePair);
-        results[request.index] = allPairEntries;
-        continue;
+      const rowsByToken = new Map();
+      async function readTokens(tokens) {
+        const missing = [...new Set(tokens)].filter((token) => !rowsByToken.has(token));
+        if (!missing.length) return;
+        const rows = getAllByIndexMany
+          ? await getAllByIndexMany(
+              "tmTokenIndex",
+              "languagePairToken",
+              missing.map((token) => [languagePair, token])
+            )
+          : await Promise.all(
+              missing.map((token) => getAllByIndex("tmTokenIndex", "languagePairToken", [languagePair, token]))
+            );
+        missing.forEach((token, index) => rowsByToken.set(token, rows[index] || []));
       }
-      const allowedNames = resourceNameSet(request.options.tmNames, request.options.tmName);
-      const allowedResourceIds = new Set((request.options.resourceLinks || []).filter((link) => link?.type === "tm" && link.lookup !== false).map((link) => link.resourceId).filter(Boolean));
-      const candidateHits = new Map();
-      request.sourceTokens.forEach((token) => {
-        (rowsByToken.get(token) || []).forEach((record) => {
-          if (allowedResourceIds.size ? !allowedResourceIds.has(record.resourceId) : allowedNames.size && !allowedNames.has(record.tmName)) return;
-          candidateHits.set(record.tmEntryId, (candidateHits.get(record.tmEntryId) || 0) + (token.startsWith("=") ? 100000 : 1));
-        });
-      });
-      const ids = Array.from(candidateHits.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, MAX_INDEX_CANDIDATES)
-        .map(([id]) => id);
-      if (!ids.length) {
-        allPairEntries ||= await getAllByIndex("tmEntries", "languagePair", languagePair);
-        results[request.index] = allPairEntries
-          .filter((entry) =>
-            allowedResourceIds.size
-              ? allowedResourceIds.has(entry.resourceId)
-              : !allowedNames.size || allowedNames.has(entry.tmName)
+      await readTokens(group.flatMap((request) => request.sourceTokens));
+      const plans = [];
+      let allPairEntries;
+      for (const request of group) {
+        const accepts = tmCandidateScope(request.options);
+        const hits = new Map(),
+          exactIds = new Set(),
+          canonicalIds = new Set();
+        for (const token of request.sourceTokens) {
+          for (const record of rowsByToken.get(token) || []) {
+            if (!accepts(record)) continue;
+            hits.set(
+              record.tmEntryId,
+              (hits.get(record.tmEntryId) || 0) + (token.startsWith("=") || token.startsWith("@") ? 100000 : 1)
+            );
+            if (token.startsWith("=") || token.startsWith("@")) exactIds.add(record.tmEntryId);
+            if (token.startsWith("@")) canonicalIds.add(record.tmEntryId);
+          }
+        }
+        if (!hits.size) {
+          allPairEntries ||= await getAllByIndex("tmEntries", "languagePair", languagePair);
+          results[request.index] = boundedFallbackCandidates(allPairEntries, request.options);
+          continue;
+        }
+        // All exact/lexical variants are retained; only fuzzy suggestions are capped.
+        const ids = new Set(exactIds);
+        [...hits]
+          .sort((a, b) => b[1] - a[1])
+          .filter(([id]) => !ids.has(id))
+          .slice(0, MAX_INDEX_CANDIDATES)
+          .forEach(([id]) => ids.add(id));
+        plans.push({ ...request, accepts, ids, canonicalIds, completeExact: request.projection.known });
+      }
+      const entriesById = new Map();
+      async function readEntries(ids) {
+        const missing = [...new Set(ids)].filter((id) => !entriesById.has(id));
+        if (!missing.length) return;
+        const entries = getMany
+          ? await getMany("tmEntries", missing)
+          : await Promise.all(missing.map((id) => get("tmEntries", id)));
+        missing.forEach((id, index) => entriesById.set(id, entries[index] || null));
+      }
+      await readEntries(plans.flatMap((plan) => [...plan.ids]));
+      // Exact candidates can use a descriptor whose projection differs from its
+      // raw-source lexical key. Include every translation of each such raw source
+      // before applying the ambiguity penalty, even if its descriptor differs.
+      for (const plan of plans) {
+        plan.alternativeTokens = [
+          ...new Set(
+            [...plan.canonicalIds]
+              .map((id) => entriesById.get(id))
+              .filter(Boolean)
+              .map((entry) => "=" + globalThis.LoopCATLinguistics.lexicalKey(entry.source))
           )
-          .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
-          .slice(0, MAX_INDEX_CANDIDATES);
-        continue;
+        ];
       }
-      candidateIdsByRequest.set(request.index, ids);
-      ids.forEach((id) => allCandidateIds.add(id));
-    }
-
-    const ids = Array.from(allCandidateIds);
-    if (!ids.length) return;
-    const entries = getMany
-      ? await getMany("tmEntries", ids)
-      : await Promise.all(ids.map((id) => get("tmEntries", id)));
-    const entriesById = new Map(entries.filter(Boolean).map((entry) => [entry.id, entry]));
-    candidateIdsByRequest.forEach((candidateIds, requestIndex) => {
-      results[requestIndex] = candidateIds.map((id) => entriesById.get(id)).filter(Boolean);
-    });
-  }));
-
+      await readTokens(plans.flatMap((plan) => plan.alternativeTokens));
+      for (const plan of plans) {
+        for (const token of plan.alternativeTokens) {
+          for (const row of rowsByToken.get(token) || []) if (plan.accepts(row)) plan.ids.add(row.tmEntryId);
+        }
+      }
+      await readEntries(plans.flatMap((plan) => [...plan.ids]));
+      for (const plan of plans) {
+        const entries = [...plan.ids].map((id) => entriesById.get(id)).filter(Boolean);
+        const missing = entries.length !== plan.ids.size;
+        const complete = !missing && pairCount !== null && entries.length === pairCount;
+        results[plan.index] = tmCandidateBatch(entries, {
+          complete,
+          exactSourceCoverage: plan.completeExact && !missing,
+          reason: complete ? "exhaustive" : "indexed-candidates"
+        });
+      }
+    })
+  );
   return results;
 }
 

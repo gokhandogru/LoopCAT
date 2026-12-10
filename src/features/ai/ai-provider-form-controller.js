@@ -162,6 +162,7 @@ export function createAiProviderFormController(options) {
       summary: presentation.summaryView(settings),
       running: state.running,
       promptBusy: state.promptBusy,
+      canCompletePrompt: typeof provider?.completePrompt === "function",
       canPull,
       pullLabel: canPull
         ? localization.source("Pull {value1}", {

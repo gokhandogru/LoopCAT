@@ -21,6 +21,7 @@ const expectedProviders = [
   ["gemini", "Google Gemini", "GeminiProvider"],
   ["anthropic", "Anthropic Claude", "AnthropicProvider"],
   ["cohere", "Cohere Command", "CohereProvider"],
+  ["deepl", "DeepL", "DeepLProvider"],
   ["mistral", "Mistral AI", "MistralProvider"],
   ["azure-openai", "Azure OpenAI", "AzureOpenAIProvider"],
   ["openai-compatible", "LM Studio / OpenAI-compatible", "OpenAICompatibleProvider"],
@@ -67,7 +68,7 @@ test("lazy provider adapters preserve all registry positions, descriptors, capab
     assert.equal(typeof provider.testConnection, "function");
     assert.equal(typeof provider.listModels, "function");
     assert.equal(typeof provider.translateSegment, "function");
-    assert.equal(typeof provider.completePrompt, id === "opus-cat" ? "undefined" : "function");
+    assert.equal(typeof provider.completePrompt, ["opus-cat", "deepl"].includes(id) ? "undefined" : "function");
     assert.equal(typeof provider.pullModel, id === "ollama" ? "function" : "undefined");
     assert.equal(ai[compatibilityExport], provider);
     assert.equal(Object.isFrozen(provider), false);

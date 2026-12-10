@@ -5,8 +5,151 @@ const test = require("node:test");
 
 const root = path.resolve(__dirname, "../..");
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function loadFactory() {
   return import(pathToFileURL(path.join(root, "src/app/application-command-history-controller.js")).href);
+}
+
+for (const method of ["undo", "redo"]) {
+  for (const stage of ["command", "load", "segments"]) {
+    test(`history ${method} cannot publish after A-B-A navigation during ${stage}`, async () => {
+      const { createApplicationCommandHistoryController } = await loadFactory();
+      const { createEditorSessionStore } = await import(
+        pathToFileURL(path.join(root, "src/features/editor/editor-session-store.js")).href
+      );
+      const project = { id: "A" };
+      const store = createEditorSessionStore({
+        project,
+        projects: [project],
+        segments: [{ id: "old", projectId: "A" }]
+      });
+      const h = createHarness(createApplicationCommandHistoryController);
+      Object.assign(h.session, store);
+      h.context.getProjectId = () => store.getProject()?.id;
+      const reached = deferred(),
+        release = deferred();
+      const pause = async (name, value) => {
+        if (stage === name) {
+          reached.resolve();
+          await release.promise;
+        }
+        return value;
+      };
+      h.commands[method] = () =>
+        pause("command", {
+          receipt: { commandId: "edit-target" },
+          result: { activeSegmentId: "old", focusTarget: true }
+        });
+      h.projects.load = () => pause("load");
+      h.projects.readSegments = () => pause("segments", [{ id: "stored-old", projectId: "A" }]);
+      const pending = h.controller[method]();
+      await reached.promise;
+      store.beginNavigation().complete();
+      store.replace({ project: { id: "B" }, segments: [] });
+      store.beginNavigation().complete();
+      store.replace({ project, segments: [{ id: "reopened", projectId: "A", target: "new" }] });
+      const before = h.calls.length;
+      release.resolve();
+      await pending;
+      assert.equal(store.getSegments()[0].id, "reopened");
+      assert.equal(
+        h.calls
+          .slice(before)
+          .some(([name]) =>
+            ["presentation.renderAll", "navigation.selectSegment", "edits.focusActive", "status.set"].includes(name)
+          ),
+        false
+      );
+    });
+  }
+  test(`history ${method} does not reload a superseded command`, async () => {
+    const { createApplicationCommandHistoryController } = await loadFactory();
+    const h = createHarness(createApplicationCommandHistoryController, {
+      [`${method}Result`]: { superseded: true, receipt: { commandId: "edit-target" }, result: {} }
+    });
+    await h.controller[method]();
+    assert.equal(
+      h.calls.some(([name]) => name === "projects.load" || name === "edits.focusActive"),
+      false
+    );
+  });
+}
+
+for (const method of ["undo", "redo"]) {
+  for (const changed of ["project", "segments"]) {
+    test(`history ${method} preserves newer ${changed} while reloading records`, async () => {
+      const { createApplicationCommandHistoryController } = await loadFactory();
+      const h = createHarness(createApplicationCommandHistoryController, {
+        [`${method}Result`]: { receipt: { commandId: "edit-target" }, result: { activeSegmentId: "a" } },
+        segments: [{ id: "a", target: "saved" }]
+      });
+      const reached = deferred(),
+        release = deferred();
+      h.projects.readSegments = async () => {
+        reached.resolve();
+        await release.promise;
+        return [{ id: "stale" }];
+      };
+      const pending = h.controller[method]();
+      await reached.promise;
+      if (changed === "project") h.session.getProject().targetLang = "new-language";
+      else h.session.getSegments()[0].target = "New typing";
+      const before = h.calls.length;
+      release.resolve();
+      await pending;
+      assert.equal(h.session.getSegments()[0].id, "a");
+      if (changed === "project") assert.equal(h.session.getProject().targetLang, "new-language");
+      else assert.equal(h.session.getSegments()[0].target, "New typing");
+      assert.equal(
+        h.calls.slice(before).some(([name]) => name === "edits.focusActive" || name === "session.replaceProject"),
+        false
+      );
+    });
+  }
+}
+
+for (const navigateAgain of [false, true]) {
+  test(`undo project deletion follows its own reopening${navigateAgain ? " but rejects later navigation" : " and refreshes controls"}`, async () => {
+    const { createApplicationCommandHistoryController } = await loadFactory();
+    const { createEditorSessionStore } = await import(
+      pathToFileURL(path.join(root, "src/features/editor/editor-session-store.js")).href
+    );
+    const store = createEditorSessionStore({ project: null, projects: [{ id: "A" }], segments: [] });
+    const h = createHarness(createApplicationCommandHistoryController, {
+      commandProjectId: "A",
+      undoResult: { receipt: { commandId: "delete-project", undoLabel: "Undo project delete" }, result: {} }
+    });
+    Object.assign(h.session, store);
+    const reached = deferred(),
+      release = deferred();
+    h.projects.open = async () => {
+      const navigation = store.beginNavigation();
+      reached.resolve();
+      await release.promise;
+      if (navigation.isCurrent()) store.replaceProject({ id: "A" });
+      navigation.complete();
+    };
+    const pending = h.controller.undo();
+    await reached.promise;
+    if (navigateAgain) {
+      store.beginNavigation().complete();
+      store.replaceProject({ id: "B" });
+    }
+    release.resolve();
+    await pending;
+    assert.equal(
+      h.calls.some(([name]) => name === "status.set"),
+      !navigateAgain
+    );
+    assert.equal(store.getProject().id, navigateAgain ? "B" : "A");
+  });
 }
 
 function createHarness(createApplicationCommandHistoryController, overrides = {}) {

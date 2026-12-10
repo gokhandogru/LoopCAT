@@ -9,6 +9,7 @@ const PROVIDER_ENDPOINTS = Object.freeze({
     models: ["GET", "/models"],
     translate: ["POST", "/chat/completions"]
   }),
+  deepl: Object.freeze({ models: ["GET", "/v2/usage"], translate: ["POST", "/v2/translate"] }),
   gemini: Object.freeze({
     models: ["GET", "/models"],
     translate: ["POST", "/interactions"]
@@ -157,7 +158,7 @@ export function createAiProviderPresentationService(options) {
   function capabilityLabels(settings, provider) {
     const labels = [];
     if (provider?.testConnection) labels.push("Connection test");
-    if (provider?.listModels) labels.push("Model refresh");
+    if (provider?.listModels) labels.push(settings.providerId === "deepl" ? "Translation modes" : "Model refresh");
     if (provider?.translateSegment) labels.push("Pre-translate");
     if (provider?.completePrompt) {
       labels.push("Prompt test");
@@ -182,7 +183,11 @@ export function createAiProviderPresentationService(options) {
     const badges = [
       sharesExternally ? localization.label("hostedNetwork") : localization.label("localLoopback"),
       needsKey ? localization.label("apiKeyRequired") : localization.label("noApiKey"),
-      canPull ? localization.label("pullSupported") : localization.label("manualModel"),
+      settings.providerId === "deepl"
+        ? localization.source("Translation model type")
+        : canPull
+          ? localization.label("pullSupported")
+          : localization.label("manualModel"),
       settings.includeNearbyContext !== false
         ? localization.label("nearbyContextOn")
         : localization.label("nearbyContextOff")
@@ -196,7 +201,7 @@ export function createAiProviderPresentationService(options) {
       baseUrl: settings.baseUrl || defaults.baseUrl,
       toolsLabel: localization.label("tools"),
       capabilities: capabilities.map((item) => localization.source(item)).join(" - "),
-      modelsLabel: localization.label("models"),
+      modelsLabel: settings.providerId === "deepl" ? localization.source("Connection") : localization.label("models"),
       modelsEndpoint: endpoints.models,
       translateLabel: localization.label("translate"),
       translateEndpoint: endpoints.translate

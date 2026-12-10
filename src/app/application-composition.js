@@ -1,4 +1,5 @@
 import { buildTmBatchContexts } from "../features/editor/tm-batch-contexts.js";
+import { runProjectOperation } from "../features/editor/project-operation.js";
 // eslint-disable-next-line no-unused-vars -- LANGUAGE_CODES is consumed by the isolated workflow driver injected during its test build.
 import { LANGUAGE_ENTRIES, LANGUAGE_CODES, LANGUAGE_ALIAS_CODES } from "../i18n/language-catalog.js";
 import { createExchangeHost } from "../features/exchange/host.js";
@@ -186,6 +187,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     opusCatApiUrl,
     openAiApiUrl,
     deepSeekApiUrl,
+    deeplApiUrl,
     geminiApiUrl,
     anthropicApiUrl,
     cohereApiUrl,
@@ -2603,28 +2605,34 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   const deliveryExportController = appRuntime.featureFactories.createDeliveryExportController({
     exchange,
-    exportPackageNative: (projectId, documentId, rows) => assignmentService.exportNative(projectId, documentId, rows),
-    savePackageNative: async (filename, result) => {
+    exportPackageNative: (projectId, documentId, rows, project) =>
+      assignmentService.exportNative(projectId, documentId, rows, project),
+    savePackageNative: async (filename, result, operation) => {
       const destination = await createVerifiedOutputService(window).choose(filename, result.mime, {
         verification: "bytes"
       });
-      if (!destination) return applicationDownloadController.download(filename, result.bytes, result.mime);
       try {
+        operation?.assertCurrent();
+        if (!destination) return applicationDownloadController.download(filename, result.bytes, result.mime);
         const writer = destination.writable.getWriter();
         try {
-          for (let offset = 0; offset < result.bytes.length; offset += 1024 * 1024)
+          for (let offset = 0; offset < result.bytes.length; offset += 1024 * 1024) {
+            operation?.assertCurrent();
             await writer.write(result.bytes.subarray(offset, offset + 1024 * 1024));
+          }
+          operation?.assertCurrent();
           await writer.close();
         } finally {
           writer.releaseLock();
         }
         return await destination.verify(result.digest);
       } catch (error) {
-        await destination.abort?.().catch(() => {});
+        await destination?.abort?.().catch(() => {});
         throw error;
       }
     },
     session: {
+      beginOperation: editorSessionStore.beginOperation,
       getProject: editorSessionStore.getProject,
       getSegments: editorSessionStore.getSegments,
       replaceQaChecks: editorSessionStore.replaceQaChecks
@@ -3308,6 +3316,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       "opus-cat": opusCatApiUrl,
       openai: openAiApiUrl,
       deepseek: deepSeekApiUrl,
+      deepl: deeplApiUrl,
       gemini: geminiApiUrl,
       anthropic: anthropicApiUrl,
       cohere: cohereApiUrl,
@@ -6566,35 +6575,46 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   const refreshFileLifecycle = async (projectId) => {
     if (editorSessionStore.getProject()?.id !== projectId) return;
-    const oldSegmentIds = editorSessionStore.getSegments().map((s) => s.id);
-    const oldProject = editorSessionStore.getProject(),
-      oldId = applicationStore.getState().navigation.documentId;
-    const project = await storageApi.get("projects", projectId);
-    editorSessionStore.replaceProject(project);
-    editorSessionStore.replaceSegments(segmentTargetStateService.prepareHistories(await getProjectSegments(projectId)));
-    const currentIds = new Set(editorSessionStore.getSegments().map((s) => s.id));
-    appRuntime.commands.undoStore.invalidateAffected(
-      projectId,
-      oldSegmentIds.filter((id) => !currentIds.has(id))
-    );
-    editorSessionStore.replaceProjects(editorSessionStore.getProjects().map((p) => (p.id === projectId ? project : p)));
-    segmentSelection.sync(projectId, editorSessionStore.getSegments());
-    segmentFilterService.invalidate();
-    workspaceDirtyStateController.mark(projectId);
-    await projectSummaryController.refresh();
-    if (oldId && !project.documents.some((d) => d.id === oldId)) {
-      const oldIndex = oldProject.documents.findIndex((d) => d.id === oldId);
-      const next = project.documents[Math.min(oldIndex, project.documents.length - 1)];
-      if (next) await projectDocumentOpenController.open(next.id);
-      else {
-        applicationNavigation.selectDocument({ documentId: "" });
-        applicationNavigation.selectSegment({ activeIndex: -1, segmentId: "" });
-        projectHomeController.show();
+    return await runProjectOperation(editorSessionStore, async (operation) => {
+      const oldSegmentIds = editorSessionStore.getSegments().map((s) => s.id);
+      const originalSegments = JSON.stringify(editorSessionStore.getSegments());
+      const originalProject = JSON.stringify(editorSessionStore.getProject());
+      const oldProject = editorSessionStore.getProject(),
+        oldId = applicationStore.getState().navigation.documentId;
+      const project = await operation.wait(storageApi.get("projects", projectId));
+      const segments = segmentTargetStateService.prepareHistories(await operation.wait(getProjectSegments(projectId)));
+      if (
+        JSON.stringify(editorSessionStore.getSegments()) !== originalSegments ||
+        JSON.stringify(editorSessionStore.getProject()) !== originalProject
+      )
+        return false;
+      editorSessionStore.replace({ project, segments });
+      const currentIds = new Set(editorSessionStore.getSegments().map((s) => s.id));
+      appRuntime.commands.undoStore.invalidateAffected(
+        projectId,
+        oldSegmentIds.filter((id) => !currentIds.has(id))
+      );
+      editorSessionStore.replaceProjects(
+        editorSessionStore.getProjects().map((p) => (p.id === projectId ? project : p))
+      );
+      segmentSelection.sync(projectId, editorSessionStore.getSegments());
+      segmentFilterService.invalidate();
+      workspaceDirtyStateController.mark(projectId);
+      await operation.wait(projectSummaryController.refresh());
+      if (oldId && !project.documents.some((d) => d.id === oldId)) {
+        const oldIndex = oldProject.documents.findIndex((d) => d.id === oldId);
+        const next = project.documents[Math.min(oldIndex, project.documents.length - 1)];
+        if (next) await operation.wait(projectDocumentOpenController.open(next.id));
+        else {
+          applicationNavigation.selectDocument({ documentId: "" });
+          applicationNavigation.selectSegment({ activeIndex: -1, segmentId: "" });
+          projectHomeController.show();
+        }
       }
-    }
-    applicationAggregatePresentationController.render();
-    fileManagementController.refresh();
-    await editorContextController.refresh();
+      applicationAggregatePresentationController.render();
+      fileManagementController.refresh();
+      await operation.wait(editorContextController.refresh());
+    });
   };
   const fileManagementController = createFileManagementController({
     hosts: toolbarSlots,

@@ -3868,6 +3868,7 @@
     "ui.tutorial.later": "Ahora no",
     "ui.tutorial.never": "No volver a preguntar",
     "ui.tutorial.note": "Pronto anunciaremos las fechas. Abre un formulario de Google. Puedes enviar comentarios sin indicar tu correo electrónico.",
-    "ui.tutorial.close": "Cerrar la invitación a los tutoriales"
+    "ui.tutorial.close": "Cerrar la invitación a los tutoriales",
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": "La búsqueda en la memoria de traducción está incompleta. Revisa las sugerencias antes de aplicarlas."
   }
 }

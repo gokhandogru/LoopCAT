@@ -3868,6 +3868,7 @@
     "ui.tutorial.later": "ليس الآن",
     "ui.tutorial.never": "لا تسألني مرة أخرى",
     "ui.tutorial.note": "سنعلن المواعيد قريبًا. يفتح نموذج Google. مشاركة بريدك الإلكتروني اختيارية لإرسال الملاحظات.",
-    "ui.tutorial.close": "إغلاق دعوة الدروس"
+    "ui.tutorial.close": "إغلاق دعوة الدروس",
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": "البحث في ذاكرة الترجمة غير مكتمل. راجع الاقتراحات قبل تطبيقها."
   }
 }

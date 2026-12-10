@@ -358,10 +358,13 @@ export function createAssignmentService(options) {
     });
     return wireReturn || pkg;
   }
-  async function exportNative(projectId, documentId, currentRows) {
+  /** @param {any} [capturedProject] Project snapshot captured together with currentRows. */
+  async function exportNative(projectId, documentId, currentRows, capturedProject) {
+    if (capturedProject !== undefined && capturedProject?.id !== projectId)
+      throw new Error("The export snapshot belongs to another project.");
     const recipient = (await records(projectId)).find((row) => row.kind === "recipient");
     if (!recipient?.wirePackage) {
-      const project = await storage.get("projects", projectId);
+      const project = capturedProject === undefined ? await storage.get("projects", projectId) : capturedProject;
       const retained = project?.localizationStructures?.[documentId]?.exchangeSource;
       if (!retained) return null;
       const rows = (currentRows || (await storage.getAllByIndex("segments", "projectId", projectId))).filter(

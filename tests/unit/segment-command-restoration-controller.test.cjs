@@ -70,10 +70,12 @@ function createHarness(createSegmentCommandRestorationController, overrides = {}
     persistence: {
       save(segment) {
         calls.push(["save", segment.id]);
+        if (overrides.save) return overrides.save(segment);
         return overrides.saveError ? Promise.reject(overrides.saveError) : Promise.resolve();
       },
       saveMany(restored) {
         calls.push(["saveMany", restored.map((segment) => segment.id)]);
+        if (overrides.saveMany) return overrides.saveMany(restored);
         return overrides.saveManyError ? Promise.reject(overrides.saveManyError) : Promise.resolve();
       }
     },
@@ -127,6 +129,80 @@ function createHarness(createSegmentCommandRestorationController, overrides = {}
     }
   });
   return { calls, controller, originalSegments, segments };
+}
+
+for (const mode of ["patch", "patches", "snapshot", "snapshots"]) {
+  for (const fail of [true, false]) {
+    test(`${mode} restoration preserves typing during ${fail ? "failed" : "successful"} persistence`, async () => {
+      const { createSegmentCommandRestorationController } = await moduleAt(
+        "src/features/editor/segment-command-restoration-controller.js"
+      );
+      let finish;
+      let reject;
+      const pending = new Promise((resolve, fail) => {
+        finish = resolve;
+        reject = fail;
+      });
+      const retried = [];
+      const h = createHarness(createSegmentCommandRestorationController, {
+        save: () => pending,
+        saveMany: () => pending,
+        retry: (segment) => retried.push(structuredClone(segment))
+      });
+      const targets = h.segments.map((segment) => ({ ...structuredClone(segment), target: "Restored" }));
+      const operation =
+        mode === "patch"
+          ? h.controller.restorePatch("s1", targets[0])
+          : mode === "patches"
+            ? h.controller.restorePatches(targets, { segmentIds: ["s1", "s2"] })
+            : mode === "snapshot"
+              ? h.controller.restoreSnapshot("s1", targets[0])
+              : h.controller.restoreSnapshots(targets);
+      const checked = fail ? assert.rejects(operation, /write failed/) : operation;
+      Object.assign(h.segments[0], { target: "New typing", revision: h.segments[0].revision + 1 });
+      if (fail) reject(new Error("write failed"));
+      else finish();
+      const result = await checked;
+      assert.equal(h.segments[0].target, "New typing");
+      if (fail) assert.equal(retried.find((segment) => segment.id === "s1").target, "New typing");
+      else {
+        assert.equal(result.superseded, true);
+        assert.equal(
+          h.calls.some(([name]) => name === "focus" || name === "selectGrid"),
+          false
+        );
+      }
+      if (fail && ["patches", "snapshots"].includes(mode)) assert.equal(h.segments[1].target, "Second");
+    });
+  }
+  test(`${mode} failed restoration cannot install its rollback into a replacement session`, async () => {
+    const { createSegmentCommandRestorationController } = await moduleAt(
+      "src/features/editor/segment-command-restoration-controller.js"
+    );
+    let reject;
+    const pending = new Promise((resolve, fail) => {
+      reject = fail;
+    });
+    const h = createHarness(createSegmentCommandRestorationController, {
+      save: () => pending,
+      saveMany: () => pending,
+      retry: () => assert.fail("Must not retry a row belonging to a replaced session")
+    });
+    const target = { ...structuredClone(h.segments[0]), target: "Restored" };
+    const operation =
+      mode === "patch"
+        ? h.controller.restorePatch("s1", target)
+        : mode === "patches"
+          ? h.controller.restorePatches([target], { segmentIds: ["s1"] })
+          : mode === "snapshot"
+            ? h.controller.restoreSnapshot("s1", target)
+            : h.controller.restoreSnapshots([target]);
+    const checked = assert.rejects(operation, /write failed/);
+    h.segments.splice(0, h.segments.length, { id: "s1", target: "Reopened session", revision: 99 });
+    reject(new Error("write failed"));
+    await checked;
+    assert.equal(h.segments[0].target, "Reopened session");
+  });
 }
 
 test("SegmentCommandRestorationController prepares isolated snapshots with finite monotonic revisions", async () => {

@@ -2,6 +2,7 @@ import {
   createDeliveryCanRun,
   validateDeliveryExportControllerOptions
 } from "./delivery-export-controller-contract.js";
+import { runProjectOperation } from "../editor/project-operation.js";
 
 /**
  * Owns Target TXT, target DOCX, bilingual DOCX, Other formats, and XLIFF
@@ -10,6 +11,7 @@ import {
  *
  * @param {{
  *   session: {
+ *     beginOperation?: () => any,
  *     getProject: () => any,
  *     getSegments: () => any[],
  *     replaceQaChecks: (checks: any[]) => unknown
@@ -19,8 +21,8 @@ import {
  *   documents: { list: () => any[], type: (documentInfo: any) => string },
  *   terms: { listForValidation: () => Promise<any[]> },
  *   exchange?: any,
- *   exportPackageNative?: (projectId: string, documentId: string, segments: any[]) => Promise<any>,
- *   savePackageNative?: (filename: string, result: any) => Promise<any>,
+ *   exportPackageNative?: (projectId: string, documentId: string, segments: any[], project?: any) => Promise<any>,
+ *   savePackageNative?: (filename: string, result: any, operation?: any) => Promise<any>,
  *   delivery: {
  *     plan: (options: any) => any,
  *     validate: (options: any) => any,
@@ -51,7 +53,7 @@ import {
  *   fileSafeName: (value: string) => string,
  *   download: (filename: string, content: any, type: string) => unknown,
  *   presentation: { renderValidationReport: (report: any) => unknown, renderQaResults: () => unknown },
- *   activity: { logOptionalProject: (type: string, summary: string, detail: any, label: string) => Promise<boolean> },
+ *   activity: { logOptionalProject: (type: string, summary: string, detail: any, label: string, operation?: any) => Promise<boolean> },
  *   status: {
  *     appendActivityWarning: (message: string, activityLogged: boolean) => string,
  *     exportMode: (mode: string, activityLogged: boolean) => string,
@@ -60,6 +62,108 @@ import {
  * }} options
  */
 export function createDeliveryExportController(options) {
+  validateDeliveryExportControllerOptions(options);
+
+  async function invoke(method, args) {
+    if (!options.session.getProject()) return;
+    return await runProjectOperation(options.session, async (operation) => {
+      const selectedDocumentId = options.application.getDocumentId();
+      let snapshot;
+      let segmentSignature;
+      let projectSignature;
+      const guard =
+        (action) =>
+        (...values) => {
+          operation.assertCurrent();
+          const result = action(...values);
+          return result?.then ? operation.wait(result) : result;
+        };
+      const boundary = (value) =>
+        Object.fromEntries(
+          Object.entries(value || {}).map(([key, action]) => [
+            key,
+            typeof action === "function" ? guard(action) : action
+          ])
+        );
+      const currentSnapshot = () =>
+        operation.isCurrent() &&
+        options.application.getDocumentId() === selectedDocumentId &&
+        (!snapshot ||
+          (JSON.stringify(options.session.getSegments()) === segmentSignature &&
+            JSON.stringify(options.session.getProject()) === projectSignature));
+      const presentation = Object.fromEntries(
+        Object.entries(options.presentation).map(([name, action]) => [
+          name,
+          (...values) => (currentSnapshot() ? action.apply(options.presentation, values) : undefined)
+        ])
+      );
+      const workflow = createDeliveryExportWorkflow({
+        ...options,
+        session: {
+          getProject: guard(() => snapshot?.project || options.session.getProject()),
+          getSegments: guard(() => snapshot.segments),
+          replaceQaChecks: (checks) => (currentSnapshot() ? options.session.replaceQaChecks(checks) : undefined)
+        },
+        application: {
+          getDocumentId: guard(() => selectedDocumentId),
+          clearQaFilter: () => (currentSnapshot() ? options.application.clearQaFilter() : undefined)
+        },
+        autosave: {
+          async flush() {
+            await operation.wait(options.autosave.flush());
+            // Builders and validators share this detached post-save snapshot.
+            snapshot = structuredClone({
+              project: options.session.getProject(),
+              segments: options.session.getSegments(),
+              documents: options.documents.list()
+            });
+            segmentSignature = JSON.stringify(snapshot.segments);
+            projectSignature = JSON.stringify(snapshot.project);
+          }
+        },
+        documents: { list: guard(() => snapshot.documents), type: options.documents.type },
+        terms: boundary(options.terms),
+        exchange: options.exchange ? { qa: guard((rows) => options.exchange.qa(rows, snapshot.project)) } : undefined,
+        exportPackageNative:
+          options.exportPackageNative &&
+          guard((projectId, documentId, rows) =>
+            options.exportPackageNative(projectId, documentId, rows, snapshot.project)
+          ),
+        savePackageNative:
+          options.savePackageNative &&
+          guard((filename, result) => options.savePackageNative(filename, result, operation)),
+        delivery: boundary(options.delivery),
+        confirm: guard(options.confirm),
+        qa: { ...boundary(options.qa), worker: options.qa.worker && boundary(options.qa.worker) },
+        formats: boundary(options.formats),
+        download: guard(options.download),
+        presentation,
+        activity: {
+          logOptionalProject: guard((type, summary, detail, label) =>
+            options.activity.logOptionalProject(type, summary, detail, label, operation)
+          )
+        },
+        status: {
+          ...options.status,
+          set: (message, mode) => (currentSnapshot() ? options.status.set(message, mode) : undefined)
+        }
+      });
+      return await workflow[method](...args);
+    });
+  }
+
+  return Object.freeze({
+    canRun: createDeliveryCanRun({ delivery: options.delivery, status: options.status }),
+    exportBilingualDocx: (...args) => invoke("exportBilingualDocx", args),
+    exportLocalization: (...args) => invoke("exportLocalization", args),
+    exportTargetDocx: (...args) => invoke("exportTargetDocx", args),
+    exportTargetText: (...args) => invoke("exportTargetText", args),
+    exportXliff12: (...args) => invoke("exportXliff12", args),
+    exportXliff22: (...args) => invoke("exportXliff22", args)
+  });
+}
+
+function createDeliveryExportWorkflow(options) {
   const session = options?.session;
   const application = options?.application;
   const autosave = options?.autosave;

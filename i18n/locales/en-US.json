@@ -3867,6 +3867,7 @@
     "ui.tutorial.later": "Not now",
     "ui.tutorial.never": "Don't ask again",
     "ui.tutorial.note": "Dates coming soon. Opens a Google Form. Sharing your email is optional for feedback.",
-    "ui.tutorial.close": "Dismiss tutorial invitation"
+    "ui.tutorial.close": "Dismiss tutorial invitation",
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": "TM search is incomplete. Review suggestions before applying them."
   }
 }

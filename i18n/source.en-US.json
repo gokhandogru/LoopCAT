@@ -64074,6 +64074,14 @@
       "locations": [
         "index.html"
       ]
+    },
+    "auto.tm.search.is.incomplete.review.suggestions.35cd0972": {
+      "message": "TM search is incomplete. Review suggestions before applying them.",
+      "description": "TM suggestion and pretranslation warning when search coverage cannot certify the best result.",
+      "locations": [
+        "src/features/editor/tm-matches-controller.js:132",
+        "src/features/editor/tm-pretranslation-controller.js:217"
+      ]
     }
   }
 }

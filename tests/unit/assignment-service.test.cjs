@@ -7,6 +7,78 @@ const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
 
 const root = path.resolve(__dirname, "../..");
 
+async function nativeExportFixture() {
+  const { createAssignmentService } = await import("../../src/features/assignments/assignment-service.js");
+  const retained = {
+    file: { documentId: "origin-a", name: "captured.docx", segments: [{ id: "origin-s" }] },
+    project: { id: "origin-p", targetLang: "tr" }
+  };
+  const capturedProject = { id: "p", localizationStructures: { a: { exchangeSource: retained } } };
+  const liveProject = structuredClone(capturedProject);
+  const currentRows = [
+    { id: "s", documentId: "a", target: "Captured target", structure: { exchangeSegmentId: "origin-s" } },
+    { id: "other-s", documentId: "b", target: "Other document" }
+  ];
+  let projectReads = 0;
+  const service = createAssignmentService({
+    storage: {
+      async getAllByIndex(store) {
+        assert.equal(store, "assignmentRecords", "captured rows should not be read again");
+        // A metadata update lands while export is awaiting its assignment lookup.
+        await Promise.resolve();
+        liveProject.localizationStructures.a.exchangeSource = {
+          file: { documentId: "replacement-a", name: "replacement.docx", segments: [] },
+          project: { id: "replacement-p", targetLang: "fr" }
+        };
+        return [];
+      },
+      get(store, id) {
+        assert.equal(store, "projects");
+        assert.equal(id, "p");
+        projectReads += 1;
+        return Promise.resolve(liveProject);
+      }
+    },
+    wire: { export: (file, segments, project) => ({ file, segments, project }) }
+  });
+  return { service, capturedProject, currentRows, projectReads: () => projectReads };
+}
+
+test("native export keeps retained source metadata with the captured target rows", async () => {
+  const h = await nativeExportFixture();
+  const before = structuredClone(h.capturedProject);
+  const result = await h.service.exportNative("p", "a", h.currentRows, h.capturedProject);
+  assert.deepEqual(result.file, before.localizationStructures.a.exchangeSource.file);
+  assert.deepEqual(result.project, before.localizationStructures.a.exchangeSource.project);
+  assert.deepEqual(result.segments, [{ ...h.currentRows[0], originId: "origin-s" }]);
+  assert.equal(h.projectReads(), 0);
+  assert.deepEqual(h.capturedProject, before);
+});
+
+test("native export does not pick up a source absent from the captured project", async () => {
+  const h = await nativeExportFixture();
+  delete h.capturedProject.localizationStructures.a.exchangeSource;
+  assert.equal(await h.service.exportNative("p", "a", h.currentRows, h.capturedProject), null);
+  assert.equal(h.projectReads(), 0);
+});
+
+test("native export without a project snapshot preserves the existing storage lookup", async () => {
+  const h = await nativeExportFixture();
+  const result = await h.service.exportNative("p", "a", h.currentRows);
+  assert.equal(result.file.name, "replacement.docx");
+  assert.equal(result.project.targetLang, "fr");
+  assert.equal(result.segments[0].target, "Captured target");
+  assert.equal(h.projectReads(), 1);
+});
+
+test("native export rejects a snapshot from another project", async () => {
+  const h = await nativeExportFixture();
+  await assert.rejects(
+    h.service.exportNative("p", "a", h.currentRows, { ...h.capturedProject, id: "another-project" }),
+    /snapshot.*project/i
+  );
+});
+
 async function profile(t, name) {
   const runtime = vm.createContext({
     window: { dispatchEvent() {} },

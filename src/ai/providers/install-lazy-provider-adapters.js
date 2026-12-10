@@ -13,6 +13,7 @@ const PROVIDER_DEFINITIONS = Object.freeze([
   ["gemini", "Google Gemini", "GeminiProvider", true, false],
   ["anthropic", "Anthropic Claude", "AnthropicProvider", true, false],
   ["cohere", "Cohere Command", "CohereProvider", true, false],
+  ["deepl", "DeepL", "DeepLProvider", false, false],
   ["mistral", "Mistral AI", "MistralProvider", true, false],
   ["azure-openai", "Azure OpenAI", "AzureOpenAIProvider", true, false],
   ["openai-compatible", "LM Studio / OpenAI-compatible", "OpenAICompatibleProvider", true, false],

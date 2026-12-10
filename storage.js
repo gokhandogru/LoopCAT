@@ -378,6 +378,12 @@
     throw error;
   }
 
+  function storagePolicyError(message, name = "StorageValidationError") {
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
   function cancelTransaction(tx, signal) {
     const abort = () => { try { tx.abort(); } catch { /* A completed commit wins cancellation. */ } };
     const cleanup = () => signal?.removeEventListener("abort", abort);
@@ -2232,7 +2238,7 @@
       const lease = await requestToPromise(leases.get(`project:${projectId}`));
       const expectedToken = fencingToken ?? ownedProjects.get(projectId)?.token;
       if (lease?.owner !== writerId || lease.token !== expectedToken || (lease.expiresAt <= Date.now() && !ownedProjects.get(projectId)?.releaseLock)) {
-        throw new Error("Project ownership expired. Your changes remain pending; reopen the project to recover ownership.");
+        throw storagePolicyError("Project ownership expired. Your changes remain pending; reopen the project to recover ownership.", "StorageOwnershipError");
       }
     }
   }
@@ -2255,7 +2261,7 @@
     for (const projectId of projectIds) {
       throwIfAborted(signal);
       if (!ownedProjects.has(projectId) && await acquireProject(projectId, { signal }) === null) {
-        throw new Error("This project is read-only: another LoopCAT window owns it.");
+        throw storagePolicyError("This project is read-only: another LoopCAT window owns it.", "StorageOwnershipError");
       }
     }
     const db = await openDatabase();
@@ -2341,24 +2347,24 @@
             if (change.store === "projects") {
               const immutable = ["assignmentContext", "documents", "sourceLang", "targetLang", "resourceLinks", "docxStructures", "docxStructure", "localizationStructures"];
               if (change.delete || immutable.some((field) => stableJson(previous?.[field]) !== stableJson(change.value?.[field])))
-                throw new Error("Assigned source files and supplied resource settings cannot be changed in a translator workspace.");
+                throw storagePolicyError("Assigned source files and supplied resource settings cannot be changed in a translator workspace.");
             }
             if (change.store === "segments") {
               if (!previous || change.delete || ["source", "structure", "sourceDescriptor", "documentId", "projectId"].some((field) => stableJson(previous[field]) !== stableJson(change.value?.[field])))
-                throw new Error("Assigned source segments cannot be added, removed, split, or changed.");
+                throw storagePolicyError("Assigned source segments cannot be added, removed, split, or changed.");
               if (previous.structure?.format === "exchange-view" && previous.structure.editable === false && ["target", "status", "reviewState", "tags", "comment", "comments", "reviewNote"].some(field => stableJson(previous[field]) !== stableJson(change.value?.[field])))
-                throw new Error("Protected assignment content cannot be translated or reviewed.");
+                throw storagePolicyError("Protected assignment content cannot be translated or reviewed.");
               const records = await requestToPromise(tx.objectStore("assignmentRecords").index("projectId").getAll(projectId));
               const recipient = records.find((record) => record.kind === "recipient");
               const origin = Object.entries(recipient?.originMap?.documents || {}).find(([, local]) => local === previous.documentId)?.[0];
               const dispatch = recipient?.files?.find((file) => file.documentId === origin)?.dispatchId;
-              if (dispatch && recipient.submissions?.[dispatch]) throw new Error("This completed file was already returned. Corrections need a new assignment revision.");
+              if (dispatch && recipient.submissions?.[dispatch]) throw storagePolicyError("This completed file was already returned. Corrections need a new assignment revision.");
             }
           }
           const resourceId = change.store === "resources" ? key : change.value?.resourceId || previous?.resourceId;
           const resource = resourceId ? await requestToPromise(tx.objectStore("resources").get(resourceId)) : null;
           if ((previous?.readOnly && previous?.assignmentId) || (resource?.readOnly && resource?.assignmentId))
-            throw new Error("Supplied assignment resources are read-only. Add a new term proposal instead.");
+            throw storagePolicyError("Supplied assignment resources are read-only. Add a new term proposal instead.");
         }
         if (change.store === "assignmentRecords" && !change.delete && change.value?.kind === "owner") {
           const next = change.value;
@@ -2369,7 +2375,7 @@
               throw new Error("A file already has an active translator for this target language. Supersede its assignment before reassigning it.");
           }
         }
-        if(change.store === "segments" && !change.delete && await requestToPromise(tx.objectStore("versionSegments").get(key))) throw new Error("This segment belongs to a historical source version. Reopen the current file.");
+        if(change.store === "segments" && !change.delete && await requestToPromise(tx.objectStore("versionSegments").get(key))) throw storagePolicyError("This segment belongs to a historical source version. Reopen the current file.");
         if (change.assertValue && stableJson(previous) !== stableJson(change.assertValue)) throw new Error("A record changed before this operation. Existing work was preserved.");
         if (change.identicalOrInsert && previous) {
           assertNoGlobalResourceConflicts([change.value], [previous], "Shared resource");

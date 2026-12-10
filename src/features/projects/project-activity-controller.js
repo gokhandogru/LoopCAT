@@ -108,14 +108,16 @@ export function createProjectActivityController(options) {
     return portable.sanitize(event);
   }
 
-  async function logOptional(type, summary, detail = {}, label = summary || type) {
+  async function logOptional(type, summary, detail = {}, label = summary || type, operation = null) {
     try {
       testHooks.beforeOptionalCurrent(type);
-      await log(type, summary, detail);
+      if (operation) await logOperation(type, summary, detail, operation);
+      else await log(type, summary, detail);
       return true;
     } catch (activityError) {
       logger.warn(`${label} activity log failed.`, activityError);
-      if (session.getProject()?.id) workspace.mark(session.getProject().id);
+      const projectId = operation?.projectId || session.getProject()?.id;
+      if (projectId) workspace.mark(projectId);
       return false;
     }
   }

@@ -62,6 +62,17 @@ export function createApplicationCommandHistoryController({
     if (controls?.redo) controls.redo.disabled = !commands.canRedo(projectId);
   }
 
+  let refreshGeneration = 0;
+  function beginRefresh(navigationCurrent) {
+    const generation = ++refreshGeneration;
+    return {
+      isCurrent: () => generation === refreshGeneration && navigationCurrent(),
+      followNavigation: () => {
+        navigationCurrent = session.captureNavigation?.() || (() => true);
+      }
+    };
+  }
+
   function isResourceEntry(entry) {
     return Boolean(entry && RESOURCE_TRASH_ENTITY_TYPES.has(entry.entityType));
   }
@@ -72,35 +83,55 @@ export function createApplicationCommandHistoryController({
     return isResourceEntry(value?.entry) ? value.entry : null;
   }
 
-  async function synchronize(entry, { refreshSuggestions = false } = {}) {
+  async function synchronize(entry, { refreshSuggestions = false, isCurrent = () => true } = {}) {
     if (!isResourceEntry(entry)) return false;
+    if (!isCurrent()) return false;
     const linkType = entry.resourceType === "tm" ? "tm" : "termbase";
     resources.markLinkedDirty(linkType, entry.resourceName, entry.sourceLang, entry.targetLang);
     await resources.refreshResources();
+    if (!isCurrent()) return false;
     if (entry.resourceType === "tb") {
       await resources.refreshTerms({ rerender: context.getView() === "editor" });
+      if (!isCurrent()) return false;
       if (refreshSuggestions || context.getView() === "editor") {
         await resources.refreshSuggestions();
       }
     } else if (context.getView() === "editor") {
       await resources.refreshEditorContext();
     }
+    if (!isCurrent()) return false;
     if (trash.isOpen()) await trash.renderList();
     else await trash.renderSummary();
     return true;
   }
 
   async function undo() {
+    const navigationCurrent = session.captureNavigation?.() || (() => true);
     const projectId = context.getProjectId();
     if (projectId) edits.finalizeProject(projectId);
     else edits.finalizeAll();
     const result = await commands.undo(projectId);
     if (!result) return false;
+    if (result.superseded || !navigationCurrent()) return result;
+    const refresh = beginRefresh(navigationCurrent);
+    const { isCurrent } = refresh;
+    const segmentSignature = JSON.stringify(session.getSegments());
+    const projectSignature = JSON.stringify(session.getProject());
+    const recordsUnchanged = () =>
+      JSON.stringify(session.getSegments()) === segmentSignature &&
+      JSON.stringify(session.getProject()) === projectSignature;
     const requestedActiveSegmentId = result.result?.activeSegmentId || "";
     await projects.load(false);
+    if (!isCurrent() || !recordsUnchanged()) return result;
     if (session.getProject()?.id === projectId) {
-      session.replaceProject(session.getProjects().find((project) => project.id === projectId) || session.getProject());
-      session.replaceSegments(projects.prepareHistories(await projects.readSegments(projectId)));
+      const project = session.getProjects().find((project) => project.id === projectId) || session.getProject();
+      const segments = projects.prepareHistories(await projects.readSegments(projectId));
+      if (!isCurrent() || session.getProject()?.id !== projectId || !recordsUnchanged()) return result;
+      if (session.replace) session.replace({ project, segments });
+      else {
+        session.replaceProject(project);
+        session.replaceSegments(segments);
+      }
       const requestedIndex = requestedActiveSegmentId
         ? session.getSegments().findIndex((segment) => segment.id === requestedActiveSegmentId)
         : -1;
@@ -119,9 +150,15 @@ export function createApplicationCommandHistoryController({
       projectId &&
       session.getProjects().some((project) => project.id === projectId)
     ) {
-      await projects.open(projectId);
+      const opening = projects.open(projectId);
+      // Opening the restored project starts our own navigation synchronously.
+      // Follow that generation, while still rejecting subsequent navigation.
+      refresh.followNavigation();
+      await opening;
     }
-    await synchronize(entryFromCommandResult(result));
+    if (!isCurrent()) return result;
+    await synchronize(entryFromCommandResult(result), { isCurrent });
+    if (!isCurrent()) return result;
     if (!result.result?.focusTarget && result.receipt.commandId !== "edit-target") {
       status.set(result.receipt.undoLabel, "saved");
     }
@@ -133,11 +170,14 @@ export function createApplicationCommandHistoryController({
   }
 
   async function redo() {
+    const navigationCurrent = session.captureNavigation?.() || (() => true);
     const projectId = context.getProjectId();
     if (projectId) edits.finalizeProject(projectId);
     else edits.finalizeAll();
     const result = await commands.redo(projectId);
     if (!result) return false;
+    if (result.superseded || !navigationCurrent()) return result;
+    const { isCurrent } = beginRefresh(navigationCurrent);
     const requestedActiveSegmentId = result.result?.activeSegmentId || "";
     if (result.receipt.commandId === "delete-project" && session.getProject()?.id === projectId) {
       session.replaceProject(null);
@@ -145,10 +185,22 @@ export function createApplicationCommandHistoryController({
       navigation.showProjects();
       navigation.clearSelection();
     }
+    const segmentSignature = JSON.stringify(session.getSegments());
+    const projectSignature = JSON.stringify(session.getProject());
+    const recordsUnchanged = () =>
+      JSON.stringify(session.getSegments()) === segmentSignature &&
+      JSON.stringify(session.getProject()) === projectSignature;
     await projects.load(false);
+    if (!isCurrent() || !recordsUnchanged()) return result;
     if (result.receipt.commandId === "delete-document" && session.getProject()?.id === projectId) {
-      session.replaceProject(session.getProjects().find((project) => project.id === projectId) || session.getProject());
-      session.replaceSegments(projects.prepareHistories(await projects.readSegments(projectId)));
+      const project = session.getProjects().find((project) => project.id === projectId) || session.getProject();
+      const segments = projects.prepareHistories(await projects.readSegments(projectId));
+      if (!isCurrent() || session.getProject()?.id !== projectId || !recordsUnchanged()) return result;
+      if (session.replace) session.replace({ project, segments });
+      else {
+        session.replaceProject(project);
+        session.replaceSegments(segments);
+      }
       const nextIndex = session.getSegments().length
         ? Math.max(0, Math.min(navigation.getActiveIndex(), session.getSegments().length - 1))
         : -1;
@@ -158,7 +210,9 @@ export function createApplicationCommandHistoryController({
       });
       presentation.renderAll();
     } else if (session.getProject()?.id === projectId && requestedActiveSegmentId) {
-      session.replaceSegments(projects.prepareHistories(await projects.readSegments(projectId)));
+      const segments = projects.prepareHistories(await projects.readSegments(projectId));
+      if (!isCurrent() || session.getProject()?.id !== projectId || !recordsUnchanged()) return result;
+      session.replaceSegments(segments);
       const requestedIndex = session.getSegments().findIndex((segment) => segment.id === requestedActiveSegmentId);
       if (requestedIndex >= 0) {
         navigation.selectSegment({
@@ -168,7 +222,8 @@ export function createApplicationCommandHistoryController({
       }
       presentation.renderAll();
     }
-    await synchronize(entryFromCommandResult(result));
+    await synchronize(entryFromCommandResult(result), { isCurrent });
+    if (!isCurrent()) return result;
     if (!result.result?.focusTarget && result.receipt.commandId !== "edit-target") {
       status.set(result.receipt.undoLabel.replace(/^Undo\s+/i, "Redid "), "saved");
     }

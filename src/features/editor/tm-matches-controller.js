@@ -104,7 +104,10 @@ export function createTmMatchesController(options) {
       card.className = "match-card compact-match-row";
       card.tabIndex = 0;
       card.setAttribute("data-match-id", String(match.id || ""));
-      card.setAttribute("data-exact-match", String(Number(match.effectiveScore ?? match.score) >= 100));
+      card.setAttribute(
+        "data-exact-match",
+        String(Number(match.effectiveScore ?? match.score) >= 100 && match.searchComplete !== false)
+      );
       card.setAttribute("role", "button");
       card.setAttribute("aria-disabled", String(match.safeToApply === false));
       card.setAttribute("aria-haspopup", "menu");
@@ -126,7 +129,7 @@ export function createTmMatchesController(options) {
         card,
         `<header class="match-meta"><strong class="match-score">${match.id === "previous-source-version" ? text.escapeHtml(localization.source("Previous translation")) : `${Number(match.effectiveScore ?? match.score)}%`}</strong><span class="match-resource">${text.escapeHtml(match.tmName || match.resourceName || "")}</span></header>
       <p class="match-source" dir="auto">${diffHtml}</p>
-      <p class="match-target" dir="auto"><strong>${text.escapeHtml(translatedTarget)}</strong></p>${match.safeToApply === false ? `<span class="match-warning">${text.escapeHtml(localization.source("Protected codes require manual review."))}</span>` : ""}${match.adaptedTarget ? `<span class="match-warning">${text.escapeHtml(localization.source("Adapted preview"))}</span>` : ""}`
+      <p class="match-target" dir="auto"><strong>${text.escapeHtml(translatedTarget)}</strong></p>${match.safeToApply === false ? `<span class="match-warning">${text.escapeHtml(localization.source("Protected codes require manual review."))}</span>` : ""}${match.searchComplete === false ? `<span class="match-warning">${text.escapeHtml(localization.source("TM search is incomplete. Review suggestions before applying them."))}</span>` : ""}${match.adaptedTarget ? `<span class="match-warning">${text.escapeHtml(localization.source("Adapted preview"))}</span>` : ""}`
       );
       for (const selector of [".match-source", ".match-target"]) {
         const element = card.querySelector?.(selector);

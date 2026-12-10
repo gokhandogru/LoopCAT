@@ -11,6 +11,9 @@ const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash";
 const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com/v1";
 const ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-4-6";
 const ANTHROPIC_VERSION = "2023-06-01";
+const DEEPL_DEFAULT_BASE_URL = "https://api.deepl.com";
+const DEEPL_FREE_BASE_URL = "https://api-free.deepl.com";
+const DEEPL_DEFAULT_MODEL = "latency_optimized";
 const COHERE_DEFAULT_BASE_URL = "https://api.cohere.com";
 const COHERE_DEFAULT_MODEL = "command-a-translate-08-2025";
 const MISTRAL_DEFAULT_BASE_URL = "https://api.mistral.ai/v1";
@@ -68,6 +71,8 @@ const LOCAL_AI_PROVIDER_PRESETS = [
   { id: "openai", label: "OpenAI", providerId: "openai", baseUrl: OPENAI_DEFAULT_BASE_URL, model: OPENAI_DEFAULT_MODEL },
   { id: "gemini", label: "Google Gemini", providerId: "gemini", baseUrl: GEMINI_DEFAULT_BASE_URL, model: GEMINI_DEFAULT_MODEL },
   { id: "anthropic", label: "Anthropic Claude", providerId: "anthropic", baseUrl: ANTHROPIC_DEFAULT_BASE_URL, model: ANTHROPIC_DEFAULT_MODEL },
+  { id: "deepl", label: "DeepL API Pro", providerId: "deepl", baseUrl: DEEPL_DEFAULT_BASE_URL, model: DEEPL_DEFAULT_MODEL },
+  { id: "deepl-free", label: "DeepL API Free", providerId: "deepl", baseUrl: DEEPL_FREE_BASE_URL, model: DEEPL_DEFAULT_MODEL },
   { id: "cohere", label: "Cohere Command", providerId: "cohere", baseUrl: COHERE_DEFAULT_BASE_URL, model: COHERE_DEFAULT_MODEL },
   { id: "mistral", label: "Mistral AI", providerId: "mistral", baseUrl: MISTRAL_DEFAULT_BASE_URL, model: MISTRAL_DEFAULT_MODEL },
   { id: "xai", label: "xAI Grok", providerId: "xai", baseUrl: XAI_DEFAULT_BASE_URL, model: XAI_DEFAULT_MODEL },
@@ -100,6 +105,9 @@ const LOCAL_AI_PROVIDER_GUIDANCE = {
   },
   anthropic: {
     hosted: "Best for careful review comments, nuance-preserving rewrites, and style-sensitive translator assistance."
+  },
+  deepl: {
+    hosted: "Use LoopCAT Desktop with a DeepL API Free or API Pro key (a translator subscription is not an API plan). Choose API Free for keys ending in :fx, otherwise API Pro. Translation only; model selects latency_optimized or quality_optimized. Generic English and Portuguese targets use en-US and pt-PT. Prompt, review, TM and termbase instructions are not applied."
   },
   cohere: {
     hosted: "Best for enterprise multilingual workflows, terminology-sensitive drafting, and controlled business translation tasks."
@@ -145,7 +153,7 @@ const LOCAL_AI_PROVIDER_GUIDANCE = {
 };
 const LOCAL_AI_SETTINGS_STORAGE = "loopcat.localAi.settings";
 const DEFAULT_LOCAL_AI_TIMEOUT_MS = 120000;
-const LOCAL_AI_PROVIDER_IDS = new Set(["ollama", "openai", "deepseek", "gemini", "anthropic", "cohere", "mistral", "xai", "perplexity", "groq", "together", "openrouter", "huggingface", "deepinfra", "fireworks", "azure-openai", "openai-compatible", "opus-cat"]);
+const LOCAL_AI_PROVIDER_IDS = new Set(["ollama", "openai", "deepseek", "gemini", "anthropic", "deepl", "cohere", "mistral", "xai", "perplexity", "groq", "together", "openrouter", "huggingface", "deepinfra", "fireworks", "azure-openai", "openai-compatible", "opus-cat"]);
 const LOCAL_AI_PRETRANSLATION_MODES = new Set(["selected", "document", "untranslated", "visible", "project"]);
 const LOCAL_AI_VARIANT_MODES = new Set(["standard", "formal", "concise", "locale", "plain"]);
 const LOCAL_AI_ADAPT_MODES = new Set(["simplify", "formalize", "localize", "shorten"]);
@@ -440,6 +448,30 @@ function anthropicApiUrl(baseUrl, endpoint) {
   return `${apiBaseUrl}/${cleanEndpoint}`;
 }
 
+function normalizeDeepLBaseUrl(baseUrl = DEEPL_DEFAULT_BASE_URL) {
+  // Keep the selected account host stable: protected credentials are origin-bound.
+  return normalizeUrl(baseUrl, DEEPL_DEFAULT_BASE_URL).replace(/\/v2(?:\/(?:translate|usage))?$/i, "");
+}
+
+function deeplApiUrl(baseUrl, endpoint) {
+  const cleanEndpoint = String(endpoint || "").replace(/^\/?v2\/?/, "").replace(/^\/+/, "");
+  return `${normalizeDeepLBaseUrl(baseUrl)}/v2/${cleanEndpoint}`;
+}
+
+function deeplAuthHeaders(config = {}, headers = {}) {
+  const apiKey = String(config.apiKey || "").trim();
+  return apiKey ? { ...headers, Authorization: `DeepL-Auth-Key ${apiKey}` } : { ...headers };
+}
+
+function isDeepLApiUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.port && !url.username && !url.password && !url.search && !url.hash &&
+      ["api.deepl.com", "api-free.deepl.com"].includes(url.hostname) &&
+      ["/v2/usage", "/v2/translate"].includes(url.pathname);
+  } catch { return false; }
+}
+
 function cohereApiUrl(baseUrl, endpoint) {
   const rootBaseUrl = normalizeCohereBaseUrl(baseUrl);
   const cleanEndpoint = String(endpoint || "").replace(/^\/+/, "");
@@ -526,6 +558,7 @@ function normalizedProviderBaseUrl(providerId, baseUrl) {
   if (providerId === "deepseek") return normalizeDeepSeekBaseUrl(baseUrl || DEEPSEEK_DEFAULT_BASE_URL);
   if (providerId === "gemini") return normalizeGeminiBaseUrl(baseUrl || GEMINI_DEFAULT_BASE_URL);
   if (providerId === "anthropic") return normalizeAnthropicBaseUrl(baseUrl || ANTHROPIC_DEFAULT_BASE_URL);
+  if (providerId === "deepl") return normalizeDeepLBaseUrl(baseUrl || DEEPL_DEFAULT_BASE_URL);
   if (providerId === "cohere") return normalizeCohereBaseUrl(baseUrl || COHERE_DEFAULT_BASE_URL);
   if (providerId === "mistral") return normalizeMistralBaseUrl(baseUrl || MISTRAL_DEFAULT_BASE_URL);
   if (providerId === "xai") return normalizeXAiBaseUrl(baseUrl || XAI_DEFAULT_BASE_URL);
@@ -557,6 +590,8 @@ function localAiProviderPresetForSettings(settings = {}) {
       ? GEMINI_DEFAULT_BASE_URL
     : providerId === "anthropic"
       ? ANTHROPIC_DEFAULT_BASE_URL
+    : providerId === "deepl"
+      ? DEEPL_DEFAULT_BASE_URL
     : providerId === "cohere"
       ? COHERE_DEFAULT_BASE_URL
     : providerId === "mistral"
@@ -638,6 +673,7 @@ function localAiProviderNeedsApiKey(providerId, baseUrl) {
   if (providerId === "deepseek") return true;
   if (providerId === "gemini") return true;
   if (providerId === "anthropic") return true;
+  if (providerId === "deepl") return true;
   if (providerId === "cohere") return true;
   if (providerId === "mistral") return true;
   if (providerId === "xai") return true;
@@ -663,6 +699,7 @@ function localAiProviderSharesExternally(providerId, baseUrl, model = "") {
   if (providerId === "deepseek") return true;
   if (providerId === "gemini") return true;
   if (providerId === "anthropic") return true;
+  if (providerId === "deepl") return true;
   if (providerId === "cohere") return true;
   if (providerId === "mistral") return true;
   if (providerId === "xai") return true;
@@ -747,6 +784,8 @@ function defaultLocalAiSettings(settings = {}, project = null) {
       ? GEMINI_DEFAULT_BASE_URL
     : providerId === "anthropic"
       ? ANTHROPIC_DEFAULT_BASE_URL
+    : providerId === "deepl"
+      ? DEEPL_DEFAULT_BASE_URL
     : providerId === "cohere"
       ? COHERE_DEFAULT_BASE_URL
     : providerId === "mistral"
@@ -782,6 +821,8 @@ function defaultLocalAiSettings(settings = {}, project = null) {
       ? GEMINI_DEFAULT_MODEL
       : providerId === "anthropic"
         ? ANTHROPIC_DEFAULT_MODEL
+    : providerId === "deepl"
+      ? DEEPL_DEFAULT_MODEL
     : providerId === "cohere"
       ? COHERE_DEFAULT_MODEL
     : providerId === "mistral"
@@ -814,7 +855,9 @@ function defaultLocalAiSettings(settings = {}, project = null) {
   const adaptMode = String(source.adaptMode || source.localAdaptMode || "simplify").trim();
   return {
     providerId,
-    baseUrl: normalizeUrl(source.baseUrl || source.localBaseUrl, fallbackBaseUrl),
+    baseUrl: providerId === "deepl"
+      ? normalizeDeepLBaseUrl(source.baseUrl || source.localBaseUrl || fallbackBaseUrl)
+      : normalizeUrl(source.baseUrl || source.localBaseUrl, fallbackBaseUrl),
     model: redactSensitiveText(source.model || source.localModel || fallbackModel).trim() || fallbackModel,
     sourceCode,
     sourceLanguage: redactSensitiveText(source.sourceLanguage || source.localSourceLang || languageNameForCode(sourceCode, sourceCode)).trim() || sourceCode,
@@ -1576,11 +1619,16 @@ async function fetchJsonWithTimeout(url, options = {}, config = {}) {
   let response = null;
   try {
     const reference = Object.values(options.headers || {}).map(String).join(" ").match(/loopcat-credential:[a-f0-9]{64}/)?.[0];
-    if (reference) {
+    const deepLNative = isDeepLApiUrl(url) && !config.fetchImpl;
+    if (deepLNative && !window.LoopCATDesktop?.performProviderOperation) {
+      throw new Error("DeepL requires LoopCAT Desktop because its API does not allow browser requests.");
+    }
+    if (reference || deepLNative) {
       const bridge = window.LoopCATDesktop;
       if (!bridge?.performProviderOperation) throw new Error("Protected credential is unavailable. Add the provider key again.");
       const requestId = providerRequestId();
-      const pending = bridge.performProviderOperation({ requestId, reference, url, method: options.method || "GET", body: options.body, headers: options.headers || {}, timeoutMs });
+      const sessionSecret = deepLNative && !reference ? String(options.headers?.Authorization || "").replace(/^DeepL-Auth-Key /, "") : undefined;
+      const pending = bridge.performProviderOperation({ requestId, reference, ...(sessionSecret ? { sessionSecret } : {}), url, method: options.method || "GET", body: options.body, headers: options.headers || {}, timeoutMs });
       let canceled = false;
       cancelDesktop = () => {
         if (canceled) return;
@@ -1656,6 +1704,9 @@ const providerAdapterRuntime = Object.freeze({
   GEMINI_DEFAULT_MODEL,
   ANTHROPIC_DEFAULT_BASE_URL,
   ANTHROPIC_DEFAULT_MODEL,
+  DEEPL_DEFAULT_BASE_URL,
+  DEEPL_FREE_BASE_URL,
+  DEEPL_DEFAULT_MODEL,
   COHERE_DEFAULT_BASE_URL,
   COHERE_DEFAULT_MODEL,
   XAI_DEFAULT_BASE_URL,
@@ -1682,6 +1733,12 @@ const providerAdapterRuntime = Object.freeze({
   FIREWORKS_DEFAULT_MODEL,
   azureOpenAiAuthHeaders,
   anthropicAuthHeaders,
+  deeplAuthHeaders,
+  detectProtectedTags: (text, context) => {
+    const detect = window.CatHan?.protectedTags?.detectProtectedTags;
+    if (!detect) throw new Error("Protected tag support is unavailable.");
+    return detect(text, context);
+  },
   cohereAuthHeaders,
   bearerAuthHeaders,
   assertOpenAiCompatibleHostedAllowed,
@@ -1695,6 +1752,7 @@ const providerAdapterRuntime = Object.freeze({
   openAiApiUrl,
   geminiApiUrl,
   anthropicApiUrl,
+  deeplApiUrl,
   cohereApiUrl,
   xAiApiUrl,
   perplexityApiUrl,
@@ -1722,6 +1780,7 @@ const providerAdapterRuntime = Object.freeze({
   normalizeOpenAiBaseUrl,
   normalizeGeminiBaseUrl,
   normalizeAnthropicBaseUrl,
+  normalizeDeepLBaseUrl,
   normalizeCohereBaseUrl,
   normalizeXAiBaseUrl,
   normalizePerplexityBaseUrl,
@@ -1777,6 +1836,7 @@ aiProviderRegistry.reserve("deepinfra");
 aiProviderRegistry.reserve("fireworks");
 aiProviderRegistry.reserve("gemini");
 aiProviderRegistry.reserve("anthropic");
+aiProviderRegistry.reserve("deepl");
 aiProviderRegistry.reserve("cohere");
 aiProviderRegistry.reserve("mistral");
 aiProviderRegistry.reserve("azure-openai");
@@ -1964,6 +2024,9 @@ const aiCompatibilityModule = {
   ANTHROPIC_DEFAULT_BASE_URL,
   ANTHROPIC_DEFAULT_MODEL,
   ANTHROPIC_VERSION,
+  DEEPL_DEFAULT_BASE_URL,
+  DEEPL_FREE_BASE_URL,
+  DEEPL_DEFAULT_MODEL,
   COHERE_DEFAULT_BASE_URL,
   COHERE_DEFAULT_MODEL,
   MISTRAL_DEFAULT_BASE_URL,
@@ -2026,7 +2089,9 @@ const aiCompatibilityModule = {
   geminiApiUrl,
   normalizeAnthropicBaseUrl,
   anthropicApiUrl,
+  normalizeDeepLBaseUrl,
   normalizeCohereBaseUrl,
+  deeplApiUrl,
   cohereApiUrl,
   normalizeMistralBaseUrl,
   mistralApiUrl,

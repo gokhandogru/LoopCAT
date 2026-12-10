@@ -5,6 +5,7 @@ const { spawn } = require("node:child_process");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { loadRuntimeSettings, saveRuntimeSettings } = require("./runtime-settings.cjs");
 const { createProtectedCredentials } = require("./protected-credentials.cjs");
+const { isAllowedDeepLUrl } = require("./deepl-network-policy.cjs");
 const { registerProviderCredentialIpc } = require("./provider-ipc.cjs");
 const { attachPersistenceClose } = require("./persistence-close.cjs");
 const { createResourceEditorWindows, createQuitCoordinator } = require("./resource-editor-windows.cjs");
@@ -400,6 +401,7 @@ function isAllowedNetworkRequest(requestUrl) {
     if (isAllowedGeminiUrl(requestUrl)) return true;
     if (isAllowedAnthropicUrl(requestUrl)) return true;
     if (isAllowedCohereUrl(requestUrl)) return true;
+    if (isAllowedDeepLUrl(requestUrl)) return true;
     if (isAllowedAzureOpenAiUrl(requestUrl)) return true;
     if (isAllowedHostedOpenAiCompatibleUrl(requestUrl)) return true;
     return false;
@@ -1943,6 +1945,7 @@ module.exports = {
   isAllowedGeminiUrl,
   isAllowedAnthropicUrl,
   isAllowedCohereUrl,
+  isAllowedDeepLUrl,
   isAllowedAzureOpenAiHost,
   isAllowedAzureOpenAiUrl,
   isAllowedHostedOpenAiCompatibleUrl,

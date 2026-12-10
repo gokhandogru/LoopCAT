@@ -32,7 +32,7 @@ export function createSegmentCommandRestorationController(options) {
     // The command bus must advance Undo/Redo after a successful commit even
     // when a later render or context lookup fails.
     try {
-      workspace.markDirty();
+      if (!result.superseded) workspace.markDirty();
       options.onPresentationError?.(error);
     } catch {
       /* Commit remains authoritative. */
@@ -90,6 +90,18 @@ export function createSegmentCommandRestorationController(options) {
     return editorSessionStore.getSegments().findIndex((segment) => segment.id === segmentId);
   }
 
+  function writeOwner(segment) {
+    return { segment, revision: Number(segment.revision || 0) };
+  }
+
+  function currentWrite(owner) {
+    return owner && editorSessionStore.getSegments()[segmentIndex(owner.segment.id)] === owner.segment;
+  }
+
+  function unchangedWrite(owner) {
+    return currentWrite(owner) && Number(owner.segment.revision || 0) === owner.revision;
+  }
+
   function prepareSnapshot(snapshot, current) {
     const restored = targetState.prepareHistory(clone(snapshot));
     // Undo/Redo compares against the current record; recreating a split/merged
@@ -114,14 +126,17 @@ export function createSegmentCommandRestorationController(options) {
     const currentPatch = targetState.capturePatch(segment);
     const previousStatus = segment.status || (segment.target?.trim() ? "draft" : "empty");
     let committed = false;
+    let owner;
     try {
       const restoredPatch = clone(nextPatch);
       restoredPatch.revision = Math.max(Number(currentPatch.revision || 0), Number(restoredPatch.revision || 0)) + 1;
       restoredPatch.updatedAt = now();
       targetState.applyPatch(segment, restoredPatch);
+      owner = writeOwner(segment);
       autosave.clear(segment);
       await persistence.save(segment);
       committed = true;
+      if (!unchangedWrite(owner)) return { recoveryToken: segmentId, activeSegmentId: segmentId, superseded: true };
       selection.selectGrid(index, segment.id);
       selection.inspect(segment.id);
       filters.invalidate();
@@ -129,6 +144,7 @@ export function createSegmentCommandRestorationController(options) {
       presentation.renderProgress({ previousStatus, nextStatus: segment.status });
       presentation.renderHistory();
       await presentation.refreshContext();
+      if (!unchangedWrite(owner)) return { recoveryToken: segmentId, activeSegmentId: segmentId, superseded: true };
       workspace.markDirty();
       const targetSelection = restoreOptions.selection
         ? selection.normalize(restoreOptions.selection, segment.target.length)
@@ -145,10 +161,11 @@ export function createSegmentCommandRestorationController(options) {
         return committedPresentationError(error, {
           recoveryToken: segmentId,
           activeSegmentId: segment.id,
-          focusTarget: false
+          focusTarget: false,
+          ...(!unchangedWrite(owner) ? { superseded: true } : {})
         });
-      targetState.applyPatch(segment, currentPatch);
-      autosave.retry?.(segment);
+      if (unchangedWrite(owner)) targetState.applyPatch(segment, currentPatch);
+      if (currentWrite(owner)) autosave.retry?.(segment);
       filters.invalidate();
       presentation.renderSegments({ preserveScroll: true });
       presentation.renderProgress();
@@ -164,6 +181,7 @@ export function createSegmentCommandRestorationController(options) {
       throw new Error("Batch target restoration requires matching segment IDs and patches.");
     }
     const currentById = new Map();
+    const owners = new Map();
     const indexes = segmentIds.map((segmentId) => {
       const index = segmentIndex(segmentId);
       if (index < 0) throw new Error("An affected pretranslation segment is no longer available.");
@@ -180,11 +198,13 @@ export function createSegmentCommandRestorationController(options) {
         restoredPatch.revision = Math.max(Number(currentPatch?.revision || 0), Number(restoredPatch.revision || 0)) + 1;
         restoredPatch.updatedAt = now();
         targetState.applyPatch(segment, restoredPatch);
+        owners.set(segment.id, writeOwner(segment));
         autosave.clear(segment);
         return segment;
       });
       await persistence.saveMany(restored);
       committed = true;
+      if (Array.from(owners.values()).some((owner) => !unchangedWrite(owner))) return { superseded: true };
       const requestedActiveId = restoreOptions.activeSegmentId || previousActiveId || restored[0]?.id || "";
       const requestedIndex = segmentIndex(requestedActiveId);
       if (requestedIndex >= 0) {
@@ -194,6 +214,7 @@ export function createSegmentCommandRestorationController(options) {
       workspace.markDirty();
       presentation.renderAll();
       await presentation.refreshContext();
+      if (Array.from(owners.values()).some((owner) => !unchangedWrite(owner))) return { superseded: true };
       selection.focus();
       return {
         patches: restored.map((segment) => targetState.capturePatch(segment)),
@@ -204,16 +225,18 @@ export function createSegmentCommandRestorationController(options) {
     } catch (error) {
       if (committed)
         return committedPresentationError(error, {
-          patches: segmentIds.map((id) => targetState.capturePatch(editorSessionStore.getSegments()[segmentIndex(id)])),
+          patches: Array.from(owners.values()).map((owner) => targetState.capturePatch(owner.segment)),
           affectedCount: segmentIds.length,
-          activeSegmentId: selection.getActiveSegment()?.id || ""
+          activeSegmentId: selection.getActiveSegment()?.id || "",
+          ...(Array.from(owners.values()).some((owner) => !unchangedWrite(owner)) ? { superseded: true } : {})
         });
       currentById.forEach((patch, segmentId) => {
         const index = segmentIndex(segmentId);
         if (index >= 0) {
           const segment = editorSessionStore.getSegments()[index];
-          targetState.applyPatch(segment, patch);
-          autosave.retry?.(segment);
+          const owner = owners.get(segmentId);
+          if (unchangedWrite(owner)) targetState.applyPatch(segment, patch);
+          if (currentWrite(owner)) autosave.retry?.(segment);
         }
       });
       filters.invalidate();
@@ -226,6 +249,7 @@ export function createSegmentCommandRestorationController(options) {
     let committed = false;
     const snapshots = Array.isArray(nextSnapshots) ? nextSnapshots : [];
     const currentById = new Map();
+    const owners = new Map();
     const indexes = [];
     for (const snapshot of snapshots) {
       const index = segmentIndex(snapshot?.id);
@@ -238,11 +262,13 @@ export function createSegmentCommandRestorationController(options) {
       const restored = snapshots.map((snapshot, offset) => {
         const next = prepareSnapshot(snapshot, currentById.get(snapshot.id));
         editorSessionStore.replaceSegmentAt(indexes[offset], next);
+        owners.set(next.id, writeOwner(next));
         autosave.clear(next);
         return next;
       });
       await persistence.saveMany(restored);
       committed = true;
+      if (Array.from(owners.values()).some((owner) => !unchangedWrite(owner))) return { superseded: true };
       const requestedActiveId = restoreOptions.activeSegmentId || previousActiveId || restored[0]?.id || "";
       const requestedIndex = segmentIndex(requestedActiveId);
       if (requestedIndex >= 0) {
@@ -251,6 +277,7 @@ export function createSegmentCommandRestorationController(options) {
       workspace.markDirty();
       presentation.renderAll();
       await presentation.refreshContext();
+      if (Array.from(owners.values()).some((owner) => !unchangedWrite(owner))) return { superseded: true };
       selection.focus();
       return {
         snapshots: restored.map((segment) => clone(segment)),
@@ -259,15 +286,17 @@ export function createSegmentCommandRestorationController(options) {
     } catch (error) {
       if (committed)
         return committedPresentationError(error, {
-          snapshots: snapshots.map((snapshot) => clone(editorSessionStore.getSegments()[segmentIndex(snapshot.id)])),
-          activeSegmentId: selection.getActiveSegment()?.id || ""
+          snapshots: Array.from(owners.values()).map((owner) => clone(owner.segment)),
+          activeSegmentId: selection.getActiveSegment()?.id || "",
+          ...(Array.from(owners.values()).some((owner) => !unchangedWrite(owner)) ? { superseded: true } : {})
         });
       for (const [segmentId, snapshot] of currentById) {
         const index = segmentIndex(segmentId);
-        if (index >= 0) {
+        const owner = owners.get(segmentId);
+        if (index >= 0 && unchangedWrite(owner)) {
           editorSessionStore.replaceSegmentAt(index, targetState.prepareHistory(snapshot));
           autosave.retry?.(editorSessionStore.getSegments()[index]);
-        }
+        } else if (currentWrite(owner)) autosave.retry?.(owner.segment);
       }
       presentation.renderAll();
       throw error;
@@ -279,19 +308,23 @@ export function createSegmentCommandRestorationController(options) {
     const index = segmentIndex(segmentId);
     if (index < 0) throw new Error("The affected segment is no longer available.");
     const currentSnapshot = clone(editorSessionStore.getSegments()[index]);
+    let owner;
     try {
       const restored = prepareSnapshot(nextSnapshot, currentSnapshot);
       editorSessionStore.replaceSegmentAt(index, restored);
+      owner = writeOwner(restored);
       autosave.clear(restored);
       if (restoreOptions.resourceAware && typeof persistence.restoreResourceSegment === "function") {
         await persistence.restoreResourceSegment(restored, currentSnapshot);
       } else await persistence.save(restored);
       committed = true;
+      if (!unchangedWrite(owner)) return { activeSegmentId: segmentId, superseded: true };
       selection.selectGrid(index, restored.id);
       selection.inspect(restored.id);
       workspace.markDirty();
       presentation.renderAll();
       await presentation.refreshContext();
+      if (!unchangedWrite(owner)) return { activeSegmentId: segmentId, superseded: true };
       if (restoreOptions.navigateNext) await selection.navigateNext();
       else selection.focus();
       return {
@@ -301,11 +334,14 @@ export function createSegmentCommandRestorationController(options) {
     } catch (error) {
       if (committed)
         return committedPresentationError(error, {
-          snapshot: clone(editorSessionStore.getSegments()[index]),
-          activeSegmentId: segmentId
+          snapshot: clone(owner.segment),
+          activeSegmentId: segmentId,
+          ...(!unchangedWrite(owner) ? { superseded: true } : {})
         });
-      editorSessionStore.replaceSegmentAt(index, targetState.prepareHistory(currentSnapshot));
-      autosave.retry?.(editorSessionStore.getSegments()[index]);
+      if (unchangedWrite(owner)) {
+        editorSessionStore.replaceSegmentAt(segmentIndex(segmentId), targetState.prepareHistory(currentSnapshot));
+        autosave.retry?.(editorSessionStore.getSegments()[segmentIndex(segmentId)]);
+      } else if (currentWrite(owner)) autosave.retry?.(owner.segment);
       presentation.renderAll();
       throw error;
     }

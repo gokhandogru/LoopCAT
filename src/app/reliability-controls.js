@@ -302,7 +302,7 @@ export function createReliabilityControls({
     document.getElementById("retryLocalSaveBtn")?.addEventListener(
       "click",
       run(async () => {
-        await autosave.flush();
+        await (autosave.retryPaused ? autosave.retryPaused() : autosave.flush());
         await storage.flushMutations();
         // A no-op flush does not prove a previously failed database reopened.
         await storage.get("appMeta", "committed-generation");

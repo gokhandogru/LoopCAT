@@ -414,6 +414,38 @@ test("AiAdministrationController routes every contextual action through the visi
   assert.equal(els.contextualReviewButton.disabled, false, "project actions do not need a selected segment");
 });
 
+test("Translation-only providers retain translation and disable unsupported review and prompt actions", async () => {
+  const { createAiAdministrationController } = await moduleAt("src/features/ai/ai-administration-controller.js");
+  const els = elements(fakeDocument());
+  const controller = createAiAdministrationController({ elements: els });
+  controller.mount();
+  els.promptModeSelect.value = "pretranslate";
+  controller.render({
+    provider: { canCompletePrompt: false },
+    availability: { hasProject: true, hasSegment: true }
+  });
+  assert.equal(els.pretranslateButton.disabled, false);
+  assert.equal(els.contextualTranslateButton.disabled, false);
+  assert.equal(els.promptTestButton.disabled, false);
+  for (const action of ["review", "repair", "polish", "adapt", "variants", "applyTerms", "extractTerms"]) {
+    assert.equal(els[`${action}SegmentButton`].disabled, true, action);
+    assert.equal(els[`${action}BatchButton`].disabled, true, action);
+  }
+  assert.equal(els.projectBriefButton.disabled, true);
+  assert.equal(els.contextualReviewButton.disabled, true);
+  els.promptModeSelect.value = "review";
+  els.promptModeSelect.dispatch("change");
+  assert.equal(els.promptTestButton.disabled, true);
+  els.promptModeSelect.value = "pretranslate";
+  els.promptModeSelect.dispatch("change");
+  assert.equal(els.promptTestButton.disabled, false);
+  controller.renderProvider({ canCompletePrompt: true });
+  assert.equal(els.contextualReviewButton.disabled, false);
+  assert.equal(els.reviewSegmentButton.disabled, false);
+  assert.equal(els.reviewBatchButton.disabled, false);
+  controller.unmount();
+});
+
 test("AiAdministrationController renders busy status, progress, availability, and output disclosure", async () => {
   const { createAiAdministrationController } = await moduleAt("src/features/ai/ai-administration-controller.js");
   const ownerDocument = fakeDocument();

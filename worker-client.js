@@ -94,7 +94,10 @@
 
   async function findTmMatches({ entries, options, fallback }) {
     try {
-      return await requestWorker("tm-match", { entries, options });
+      return await requestWorker("tm-match", {
+        entries,
+        options: entries?.retrieval ? { ...options, retrieval: entries.retrieval } : options
+      });
     } catch (error) {
       if (!canUseWorker() && (entries?.length || 0) <= 50 && String(options?.source || "").length <= 1000)
         return fallback();
@@ -126,7 +129,9 @@
       return await requestWorker("tm-match-batch", {
         entries: Array.from(uniqueEntries.values()),
         candidateIds,
-        options
+        options: (entries || []).map((items, index) =>
+          items?.retrieval ? { ...(options?.[index] || {}), retrieval: items.retrieval } : options?.[index] || {}
+        )
       });
     } catch (error) {
       if (!canUseWorker() && (entries?.length || 0) <= 5 && entries.every((items) => items.length <= 10))

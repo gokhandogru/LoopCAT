@@ -9,6 +9,7 @@ const ENDPOINTS = {
   "opus-cat": { models: "GET /ListSupportedLanguagePairs", translate: "GET /TranslateJson" },
   openai: { models: "GET /models", translate: "POST /responses" },
   deepseek: { models: "GET /models", translate: "POST /chat/completions" },
+  deepl: { models: "GET /v2/usage", translate: "POST /v2/translate" },
   gemini: { models: "GET /models", translate: "POST /interactions" },
   anthropic: { models: "GET /models", translate: "POST /messages" },
   cohere: { models: "GET /v1/models", translate: "POST /v2/chat" },
@@ -201,4 +202,28 @@ test("AI provider presentation preserves provider and default summary fallbacks 
   ]);
   const anonymous = createHarness(createAiProviderPresentationService);
   assert.equal(anonymous.service.summaryView({ providerId: "", baseUrl: "", model: "" }).name, "AI provider");
+});
+
+test("DeepL presents translation modes and usage connection checks without chat capabilities", async () => {
+  const { createAiProviderPresentationService } = await loadFactory();
+  const provider = { name: "DeepL", testConnection() {}, listModels() {}, translateSegment() {} };
+  const harness = createHarness(createAiProviderPresentationService, {
+    provider,
+    needsApiKey: () => true,
+    sharesExternally: () => true
+  });
+  const settings = { providerId: "deepl", baseUrl: "https://api-free.deepl.com", model: "latency_optimized" };
+  const summary = harness.service.summaryView(settings);
+  assert.equal(summary.modelsLabel, "source:Connection");
+  assert.equal(summary.modelsEndpoint, "GET /v2/usage");
+  assert.equal(summary.translateEndpoint, "POST /v2/translate");
+  assert.equal(summary.model, "latency_optimized");
+  assert.ok(summary.badges.includes("source:Translation model type"));
+  assert.deepEqual(harness.service.capabilityLabels(settings, provider), [
+    "Connection test",
+    "Translation modes",
+    "Pre-translate",
+    "Confirmation before send"
+  ]);
+  assert.equal(harness.service.canPullModel(settings, provider), false);
 });

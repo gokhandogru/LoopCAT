@@ -1,5 +1,6 @@
 import { installAnthropicProviderAdapter } from "./anthropic-provider-adapter.js";
 import { installCohereProviderAdapter } from "./cohere-provider-adapter.js";
+import { installDeepLProviderAdapter } from "./deepl-provider-adapter.js";
 import { installGeminiProviderAdapter } from "./gemini-provider-adapter.js";
 import { installGroqProviderAdapter } from "./groq-provider-adapter.js";
 import { installHostedProviderAdapters } from "./hosted-provider-adapters.js";
@@ -19,6 +20,7 @@ export function installExtractedProviderAdapters(ai) {
     installGeminiProviderAdapter(ai),
     installAnthropicProviderAdapter(ai),
     installCohereProviderAdapter(ai),
+    installDeepLProviderAdapter(ai),
     installGroqProviderAdapter(ai),
     ...installHostedProviderAdapters(ai),
     installOpenAiCompatibleProviderAdapter(ai),

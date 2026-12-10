@@ -73,7 +73,12 @@ export function createProjectOperationRegistry(getProject) {
     });
   }
 
-  return Object.freeze({ begin, beginNavigation });
+  function captureNavigation() {
+    const origin = generation;
+    return () => !navigating && origin === generation;
+  }
+
+  return Object.freeze({ begin, beginNavigation, captureNavigation });
 }
 
 export async function runProjectOperation(session, action) {

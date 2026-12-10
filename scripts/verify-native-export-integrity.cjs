@@ -53,7 +53,9 @@ app.whenReady().then(async () => {
       safeHtml +
         ";window.CatHan.appRuntime={safeHtml:{trusted:productionSafeHtml.asTrustedHtml,fragment:productionSafeHtml.sanitizedFragment}};void 0;"
     );
-    const results = await win.webContents.executeJavaScript(`(${checks.toString()})()`);
+    const results = await win.webContents.executeJavaScript(
+      `(${checks.toString()})(${JSON.stringify(await documentFixtures())})`
+    );
     results.push({
       name: "HTML import/export never requests original or translated external resources",
       ...(requests.length ? { error: JSON.stringify(requests) } : {})
@@ -100,7 +102,7 @@ async function runEdge() {
         safeHtml +
         ";window.CatHan.appRuntime={safeHtml:{trusted:productionSafeHtml.asTrustedHtml,fragment:productionSafeHtml.sanitizedFragment}};"
     });
-    const results = await page.evaluate(checks);
+    const results = await page.evaluate(checks, await documentFixtures());
     results.push({
       name: "HTML import/export never requests original or translated external resources",
       ...(requests.length ? { error: JSON.stringify(requests) } : {})
@@ -118,7 +120,30 @@ async function runEdge() {
   }
 }
 
-async function checks() {
+async function documentFixtures() {
+  const { writeExcelEntries } = require("../tests/fixtures/multilingual-excel.cjs");
+  const namespaces =
+    'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+  const content = `<office:document-content ${namespaces}><office:body><office:text><text:p>Outer<text:note text:id="n1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Inner<draw:frame draw:name="Nested"><draw:text-box><text:p>Deep</text:p></draw:text-box></draw:frame></text:p></text:note-body></text:note><office:annotation><text:p>Comment</text:p></office:annotation></text:p><text:p>Last</text:p></office:text></office:body></office:document-content>`;
+  const styles = `<office:document-styles ${namespaces}><office:master-styles><style:master-page style:name="Standard"><style:header><text:p>Header</text:p></style:header></style:master-page></office:master-styles></office:document-styles>`;
+  const odt = await writeExcelEntries({
+    mimetype: "application/vnd.oasis.opendocument.text",
+    "content.xml": content,
+    "styles.xml": styles,
+    "custom.xml": "<metadata>Retain me</metadata>"
+  });
+  const openxml = [];
+  for (const count of [500, 2000]) {
+    const xml =
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+      Array.from({ length: count }, (_, index) => `<w:p><w:r><w:t>Source ${index}</w:t></w:r></w:p>`).join("") +
+      "</w:body></w:document>";
+    openxml.push({ count, bytes: Array.from(await writeExcelEntries({ "word/document.xml": xml })) });
+  }
+  return { odt: Array.from(odt), openxml };
+}
+
+async function checks(fixtures) {
   const { localization, xliff, encoding } = window.CatHan;
   const results = [];
   const assert = (condition, message) => {
@@ -138,6 +163,141 @@ async function checks() {
     (version === "1.2"
       ? '<xliff version="1.2"><file original="a" source-language="en" target-language="tr"><body><trans-unit id="u"><source>Hello</source><target state="translated">Original</target></trans-unit></body></file></xliff>'
       : `<xliff xmlns="urn:oasis:names:tc:xliff:document:${version === "2.2" ? "2.2" : "2.0"}" version="${version}" srcLang="en" trgLang="tr"><file id="f"><unit id="u"><segment id="s" state="translated"><source>Hello</source><target>Original</target></segment></unit></file></xliff>`);
+
+  const parseOdt = () => localization.parseLocalizationFile(new File([new Uint8Array(fixtures.odt)], "nested.odt"));
+  await test("OpenDocument legacy nested units retain independent targets in any segment order", async () => {
+    for (const reverse of [false, true]) {
+      const parsed = await parseOdt();
+      assert(parsed.segments.length === 6, "Fixture must expose every nested and header unit");
+      const originalStructure = JSON.stringify(parsed.structure);
+      const segments = parsed.segments.map((segment) => ({
+        ...segment,
+        structure: { ...segment.structure },
+        source: segment.text,
+        // Legacy parent targets intentionally still contain the original child text.
+        target: segment.text.replace(/^(Outer|Inner|Deep|Comment|Last|Header)/, "$1 translated")
+      }));
+      if (reverse) segments.reverse();
+      if (reverse)
+        segments.forEach((segment) => {
+          delete segment.structure.key;
+        });
+      const output = await localization.buildLocalizationFile("odt", segments, parsed.structure);
+      const reopened = await localization.parseLocalizationFile(new File([output], "translated.odt"));
+      const rows = new Map(reopened.segments.map((segment) => [segment.structure.key, segment.text]));
+      for (const segment of parsed.segments) {
+        const label = segment.text.match(/^(Outer|Inner|Deep|Comment|Last|Header)/)[0];
+        assert(
+          rows.get(segment.structure.key)?.startsWith(`${label} translated`),
+          `${label} independent target was lost`
+        );
+      }
+      assert(rows.get("content.xml#1").includes("Deep translated"), "Deep target absent from containing paragraph");
+      assert(rows.get("content.xml#1").includes('text:id="n1"'), "Protected footnote identity changed");
+      assert(JSON.stringify(parsed.structure) === originalStructure, "Export mutated stored source metadata");
+    }
+  });
+  await test("OpenDocument rejects stale duplicate and structurally inconsistent mappings", async () => {
+    const edits = [
+      (rows) => {
+        rows[1].structure.itemIndex = 9999;
+      },
+      (rows) => {
+        rows[1].structure.path = "missing.xml";
+      },
+      (rows) => {
+        rows[1].structure.path = "custom.xml";
+      },
+      (rows) => {
+        rows[1].structure.key = "content.xml#9999";
+      },
+      (rows) => {
+        rows.push(structuredClone(rows[1]));
+      },
+      (rows) => {
+        rows[0].target = "Removed nested content";
+      },
+      (rows) => {
+        rows[0].target = rows[0].target.replace('text:id="n1"', 'text:id="different"');
+      },
+      (rows) => {
+        rows[0].target += '<text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Injected unit</text:p>';
+      }
+    ];
+    for (const [index, edit] of edits.entries()) {
+      const parsed = await parseOdt();
+      const rows = structuredClone(parsed.segments).map((segment) => ({ ...segment, target: segment.text }));
+      edit(rows);
+      let failed = false;
+      try {
+        await localization.buildLocalizationFile("odt", rows, parsed.structure);
+      } catch {
+        failed = true;
+      }
+      assert(failed, `Accepted invalid OpenDocument mapping case ${index}`);
+    }
+  });
+  await test("OpenDocument partial edits preserve nested source and explicit empty leaf targets", async () => {
+    const parsed = await parseOdt();
+    const parent = { ...parsed.segments[0], target: parsed.segments[0].text.replace(/^Outer/, "Changed") };
+    const output = await localization.buildLocalizationFile("odt", [parent], parsed.structure);
+    const reopened = await localization.parseLocalizationFile(new File([output], "partial.odt"));
+    assert(
+      reopened.segments.find((row) => row.structure.key === "content.xml#2").text.startsWith("Inner"),
+      "Unprovided nested unit changed"
+    );
+    const child = { ...parsed.segments[2], target: "" };
+    const emptyOutput = await localization.buildLocalizationFile("odt", [parent, child], parsed.structure);
+    const emptyReopened = await localization.parseLocalizationFile(new File([emptyOutput], "empty.odt"));
+    assert(!emptyReopened.segments[0].text.includes(">Deep<"), "Explicit empty nested target was ignored");
+  });
+  await test("OpenDocument rejects conflicting embedded edits and accepts matching parent and child targets", async () => {
+    const parsed = await parseOdt();
+    const parent = { ...parsed.segments[0], target: parsed.segments[0].text.replace(">Deep<", ">Nested edit<") };
+    let failed = false;
+    try {
+      await localization.buildLocalizationFile("odt", [parent], parsed.structure);
+    } catch {
+      failed = true;
+    }
+    assert(failed, "Conflicting parent-only nested edit was silently discarded");
+    const child = { ...parsed.segments[2], target: "Nested edit" };
+    const output = await localization.buildLocalizationFile("odt", [parent, child], parsed.structure);
+    const reopened = await localization.parseLocalizationFile(new File([output], "consistent.odt"));
+    assert(reopened.segments[0].text.includes(">Nested edit<"), "Matching nested edit was lost");
+  });
+  await test("OpenXML reconstruction resolves item mappings without quadratic scans", async () => {
+    const measurements = [];
+    for (const fixture of fixtures.openxml) {
+      const parsed = await localization.parseLocalizationFile(new File([new Uint8Array(fixture.bytes)], "scale.docm"));
+      const rows = parsed.segments.map((segment) => ({ ...segment, target: segment.text.replace("Source", "Target") }));
+      const originalFind = Array.prototype.find;
+      let reads = 0;
+      Array.prototype.find = function (predicate, thisArg) {
+        if (this[0] && Object.hasOwn(this[0], "itemIndex") && Object.hasOwn(this[0], "container")) {
+          return originalFind.call(this, (value, index, array) => {
+            reads++;
+            return predicate.call(thisArg, value, index, array);
+          });
+        }
+        return originalFind.call(this, predicate, thisArg);
+      };
+      try {
+        const output = await localization.buildLocalizationFile("docm", rows, parsed.structure);
+        const reopened = await localization.parseLocalizationFile(new File([output], "scale.docm"));
+        assert(
+          reopened.segments.length === fixture.count &&
+            reopened.segments.every((row) => row.text.startsWith("Target ")),
+          "OpenXML target mapping changed"
+        );
+        assert(reads <= fixture.count * 8, `Scanned ${reads} item indexes for ${fixture.count} rows`);
+        measurements.push({ count: fixture.count, itemLookupComparisons: reads });
+      } finally {
+        Array.prototype.find = originalFind;
+      }
+    }
+    return measurements;
+  });
 
   await test("HTML production export preserves original attributes and nested markup", async () => {
     const source =

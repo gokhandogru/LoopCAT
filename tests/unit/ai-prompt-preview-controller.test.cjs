@@ -242,3 +242,14 @@ test("AI prompt preview rendering reads current settings and presents the routed
   assert.equal(harness.controller.render(), undefined);
   assert.deepEqual(harness.calls.at(-1), ["renderPrompt", "polish prompt"]);
 });
+
+test("DeepL translation preview contains the sample source without unsupported prompt instructions", async () => {
+  const { createAiPromptPreviewController } = await loadFactory();
+  const harness = createHarness(createAiPromptPreviewController, { mode: "pretranslate" });
+  const request = harness.controller.createRequest({ ...harness.settings, providerId: "deepl" });
+  assert.equal(request.prompt, "Custom sample source");
+  assert.equal(request.sourceText, "Custom sample source");
+  assert.equal(request.system, "");
+  assert.deepEqual(request.glossaryTerms, []);
+  assert.equal(harness.builderRequests.size, 0);
+});

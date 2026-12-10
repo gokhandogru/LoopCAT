@@ -200,12 +200,24 @@ export function createTmPretranslationController(options) {
       }
       const matched = candidates.flatMap((candidate) => {
         const match = matches.get(lookupKeys.get(candidate.segment.id));
-        return match && match.score >= matchThreshold && match.target?.trim() && match.safeToApply !== false
+        return match &&
+          match.score >= matchThreshold &&
+          match.target?.trim() &&
+          match.safeToApply !== false &&
+          match.searchComplete === true
           ? [{ ...candidate, match }]
           : [];
       });
       if (!matched.length) {
-        status.set(`No TM matches at ${matchThreshold}% or higher.`, "saved");
+        const incomplete = [...matches.values()].some(
+          (match) => match?.score >= matchThreshold && match.searchComplete !== true
+        );
+        status.set(
+          incomplete
+            ? "TM search is incomplete. Review suggestions before applying them."
+            : `No TM matches at ${matchThreshold}% or higher.`,
+          "saved"
+        );
         return null;
       }
       await operation.wait(persistence.flush(project.id));

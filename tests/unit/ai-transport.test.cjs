@@ -34,7 +34,7 @@ function runtime({ fetchImpl = () => Promise.reject(new Error("Unexpected fetch"
     clearTimeout,
     ...timers
   });
-  for (const file of ["ai.js", "ai-command-domain.js"])
+  for (const file of ["protected-tags.js", "ai.js", "ai-command-domain.js"])
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../..", file), "utf8"), context);
   return browserWindow.CatHan.ai;
 }
@@ -47,6 +47,65 @@ const request = (extra = {}) => ({
     aiSettings: { enabled: true, sendSourceToAi: true, provider: "OpenAI" }
   },
   ...extra
+});
+
+test("DeepL defaults and presets retain API Free/Pro endpoints and hosted consent policy", () => {
+  const ai = runtime();
+  const settings = ai.defaultLocalAiSettings({ providerId: "deepl" });
+  assert.equal(settings.baseUrl, "https://api.deepl.com");
+  assert.equal(settings.model, "latency_optimized");
+  assert.equal(
+    ai.defaultLocalAiSettings({ providerId: "deepl", baseUrl: "https://api-free.deepl.com/v2/translate" }).baseUrl,
+    "https://api-free.deepl.com"
+  );
+  assert.equal(ai.localAiProviderNeedsApiKey("deepl"), true);
+  assert.equal(ai.localAiProviderSharesExternally("deepl"), true);
+  assert.equal(
+    ai.localAiProviderPresetForSettings({ ...settings, baseUrl: "https://api-free.deepl.com/v2" }).id,
+    "deepl-free"
+  );
+  assert.equal(
+    ai.deeplApiUrl("https://api-free.deepl.com/v2/translate", "/v2/usage"),
+    "https://api-free.deepl.com/v2/usage"
+  );
+});
+
+test("DeepL uses the native transport for both session keys and protected references", async () => {
+  const calls = [];
+  const ai = runtime({
+    bridge: {
+      performProviderOperation: (value) => {
+        calls.push(value);
+        return Promise.resolve({ status: 200, text: JSON.stringify({ translations: [{ text: "Kaydet" }] }) });
+      }
+    }
+  });
+  const { installDeepLProviderAdapter } = await import(
+    pathToFileURL(path.resolve(__dirname, "../../src/ai/providers/deepl-provider-adapter.js")).href
+  );
+  const provider = installDeepLProviderAdapter(ai);
+  for (const apiKey of ["synthetic-key:fx", reference]) {
+    const result = await provider.translateSegment(
+      { apiKey, baseUrl: "https://api-free.deepl.com" },
+      { text: "Save", sourceCode: "en", targetCode: "tr" }
+    );
+    assert.equal(result.translatedText, "Kaydet");
+  }
+  assert.equal(calls[0].sessionSecret, "synthetic-key:fx");
+  assert.equal(calls[0].reference, undefined);
+  assert.equal(calls[1].reference, reference);
+  assert.equal(calls[1].sessionSecret, undefined);
+  assert.equal(calls[1].headers.Authorization, `DeepL-Auth-Key ${reference}`);
+  assert.equal(JSON.parse(calls[0].body).target_lang, "TR");
+});
+
+test("DeepL web requests fail with a desktop requirement before browser network access", async () => {
+  const ai = runtime();
+  const { installDeepLProviderAdapter } = await import(
+    pathToFileURL(path.resolve(__dirname, "../../src/ai/providers/deepl-provider-adapter.js")).href
+  );
+  const provider = installDeepLProviderAdapter(ai);
+  await assert.rejects(provider.testConnection({ apiKey: "synthetic-key" }), /requires LoopCAT Desktop/);
 });
 
 test("direct suggestions use the protected bridge for remembered references and ordinary fetch for session secrets", async () => {

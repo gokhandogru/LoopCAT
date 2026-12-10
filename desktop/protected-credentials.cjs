@@ -1,6 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const { isAllowedDeepLUrl } = require("./deepl-network-policy.cjs");
 
 function createProtectedCredentials({ directory, safeStorage, fetchImpl, isAllowedUrl, readFile = fs.readFile }) {
   const file = path.join(directory, "protected-ai-credentials.json");
@@ -72,10 +73,23 @@ function createProtectedCredentials({ directory, safeStorage, fetchImpl, isAllow
     return operation;
   }
   async function perform(
-    { reference: ref, url, method = "POST", body, headers = {}, timeoutMs = 120000 },
+    { reference: ref, sessionSecret, url, method = "POST", body, headers = {}, timeoutMs = 120000 },
     options = {}
   ) {
-    if (!supported() || !/^loopcat-credential:[a-f0-9]{64}$/.test(ref))
+    // DeepL disallows browser requests, including when a key is session-only.
+    // This transient route is restricted to the two official account endpoints.
+    const transient = sessionSecret !== undefined;
+    if (
+      transient &&
+      (ref ||
+        typeof sessionSecret !== "string" ||
+        !sessionSecret.trim() ||
+        sessionSecret.length > 16384 ||
+        /[\r\n]/.test(sessionSecret) ||
+        !isAllowedDeepLUrl(url))
+    )
+      throw new Error("Invalid DeepL session request.");
+    if (!transient && (!supported() || !/^loopcat-credential:[a-f0-9]{64}$/.test(ref)))
       throw new Error("Protected credential is unavailable.");
     if (!["GET", "POST"].includes(method) || (body && Buffer.byteLength(body) > 8 * 1024 * 1024))
       throw new Error("Provider request exceeds its limits.");
@@ -110,9 +124,14 @@ function createProtectedCredentials({ directory, safeStorage, fetchImpl, isAllow
       return result;
     };
     try {
-      const encrypted = (await wait(read()))[ref];
-      if (!encrypted) throw new Error("Saved provider credential was removed. Add it again.");
-      const credential = JSON.parse(safeStorage.decryptString(Buffer.from(encrypted, "base64")));
+      let credential;
+      if (transient) {
+        credential = { secret: sessionSecret, origin: new URL(url).origin, basePath: "/v2" };
+      } else {
+        const encrypted = (await wait(read()))[ref];
+        if (!encrypted) throw new Error("Saved provider credential was removed. Add it again.");
+        credential = JSON.parse(safeStorage.decryptString(Buffer.from(encrypted, "base64")));
+      }
       secret = credential.secret;
       const endpoint = new URL(url);
       if (
@@ -124,7 +143,8 @@ function createProtectedCredentials({ directory, safeStorage, fetchImpl, isAllow
       )
         throw new Error("Credential cannot be used for this provider endpoint.");
       const requestHeaders = { "Content-Type": "application/json", Accept: "application/json" };
-      for (const [key, value] of Object.entries(headers)) {
+      if (transient) requestHeaders.Authorization = `DeepL-Auth-Key ${credential.secret}`;
+      for (const [key, value] of Object.entries(transient ? {} : headers)) {
         if (/^(authorization|x-api-key|api-key|x-goog-api-key)$/i.test(key))
           requestHeaders[key] = String(value).replace(ref, credential.secret);
         else if (

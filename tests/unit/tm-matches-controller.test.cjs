@@ -408,3 +408,19 @@ test("TmMatchesController keyboard insertion uses the displayed adaptation and b
   harness.cards()[0].listeners.get("dblclick")();
   assert.equal(harness.calls.filter(([name]) => name === "insert").length, 1);
 });
+
+test("TmMatchesController labels incomplete results and keeps manual review available", async () => {
+  const { createTmMatchesController } = await loadFactory();
+  const harness = createHarness(createTmMatchesController, {
+    matches: [
+      { id: "partial", score: 100, source: "Source text", target: "Target", searchComplete: false, safeToApply: true }
+    ]
+  });
+  await harness.controller.refresh();
+  const card = harness.cards()[0];
+  assert.equal(card.attributes["data-exact-match"], "false");
+  assert.match(card.safeHtml, /TM search is incomplete. Review suggestions before applying them/);
+  assert.equal(card.attributes["aria-disabled"], "false");
+  card.listeners.get("dblclick")();
+  assert.ok(harness.calls.some(([name, value]) => name === "insert" && value === "Target"));
+});

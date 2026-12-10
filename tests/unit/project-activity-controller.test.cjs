@@ -9,6 +9,45 @@ function loadFactory() {
   return import(pathToFileURL(path.join(root, "src/features/projects/project-activity-controller.js")).href);
 }
 
+test("optional export activity stays with its operation and cannot annotate a reopened project", async () => {
+  const { createProjectActivityController } = await loadFactory();
+  const { createEditorSessionStore } = await import(
+    pathToFileURL(path.join(root, "src/features/editor/editor-session-store.js")).href
+  );
+  const store = createEditorSessionStore({ project: { id: "A" }, activityEvents: [] });
+  const h = createHarness(createProjectActivityController);
+  Object.assign(h.options.session, store);
+  let release, reached, recorded;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise((resolve) => {
+    reached = resolve;
+  });
+  h.options.repository.record = async (value) => {
+    recorded = value;
+    reached();
+    await gate;
+    return { id: "old-event" };
+  };
+  const operation = store.beginOperation();
+  const pending = h.controller.logOptional("export", "Exported", {}, "Export", operation);
+  await started;
+  store.beginNavigation().complete();
+  store.replaceProject({ id: "B" });
+  store.beginNavigation().complete();
+  store.replaceProject({ id: "A" });
+  release();
+  assert.equal(await pending, true);
+  assert.equal(recorded.projectId, "A");
+  assert.deepEqual(store.getActivityEvents(), []);
+  assert.equal(
+    h.calls.some(([name]) => name === "reminder.render"),
+    false
+  );
+  operation.finish();
+});
+
 function createHarness(createProjectActivityController, overrides = {}) {
   const calls = [];
   const defaultProject = { id: "project-1" };
@@ -270,7 +309,6 @@ test("ProjectActivityController optional current logging preserves hook, success
   assert.deepEqual(failed.calls, [
     ["testHooks.beforeOptionalCurrent", "import"],
     ["logger.warn", "import activity log failed.", failure],
-    ["session.getProject"],
     ["session.getProject"],
     ["workspace.mark", "dirty-project"]
   ]);

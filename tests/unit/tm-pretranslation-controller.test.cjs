@@ -94,6 +94,7 @@ function createHarness(createTmPretranslationController, overrides = {}) {
                 source,
                 target: `Target ${source}`,
                 score: source === "Repeated" ? 101 : 92,
+                searchComplete: true,
                 tmName: "  Main TM  "
               }
             ];
@@ -294,8 +295,8 @@ test("eligible TM lookup exposes busy presentation until the batch settles", asy
   assert.ok(harness.statuses.some(([message]) => message === "Pretranslating..."));
 
   lookupDeferred.resolve([
-    [{ id: "repeated", target: "Target Repeated", score: 100, tmName: "Main TM" }],
-    [{ id: "unique", target: "Target Unique", score: 100, tmName: "Main TM" }]
+    [{ id: "repeated", target: "Target Repeated", score: 100, searchComplete: true, tmName: "Main TM" }],
+    [{ id: "unique", target: "Target Unique", score: 100, searchComplete: true, tmName: "Main TM" }]
   ]);
   await pending;
 
@@ -445,7 +446,7 @@ test("TM lookup keeps three intervening edits and records Undo only for 97 eligi
   rows[0].target = "Human text";
   rows[1].status = "confirmed";
   rows[2].locked = true;
-  lookup.resolve(queried.map(({ source }) => [{ source, target: `TM ${source}`, score: 100 }]));
+  lookup.resolve(queried.map(({ source }) => [{ source, target: `TM ${source}`, score: 100, searchComplete: true }]));
   const execution = await work;
   assert.equal(execution.result.affectedCount, 97);
   assert.deepEqual(
@@ -505,7 +506,7 @@ test("TM skips all changed candidates and cancels lookup on navigation without p
       session.replace({ project: { id: "other" }, segments: [] });
       transition.complete();
     } else rows[0].target = "Human";
-    lookup.resolve([[{ target: "TM", score: 100 }]]);
+    lookup.resolve([[{ target: "TM", score: 100, searchComplete: true }]]);
     await work;
     assert.equal(
       h.calls.some(([name]) => name === "save"),
@@ -611,4 +612,27 @@ test("TM commit preserves queued human typing and its next autosave inherits the
   assert.equal(stored.target, "Human draft");
   assert.equal(stored.revision, 3);
   assert.equal(autosave.size(), 0);
+});
+
+test("TM pretranslation requires complete search before automatically applying exact or fuzzy suggestions", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  for (const [score, searchComplete] of [
+    [100, false],
+    [90, false],
+    [100, undefined]
+  ]) {
+    const harness = createHarness(createTmPretranslationController, {
+      lookup: (options) =>
+        Promise.resolve(
+          options.map(({ source }) => [{ source, target: "Unchecked", score, searchComplete, safeToApply: true }])
+        )
+    });
+    assert.equal(await harness.controller.pretranslate(), null);
+    assert.equal(harness.segments[0].target, "");
+    assert.equal(
+      harness.calls.some(([name]) => name === "save" || name === "execute"),
+      false
+    );
+    assert.match(harness.statuses.at(-1)[0], /search is incomplete/);
+  }
 });

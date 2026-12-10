@@ -2,6 +2,7 @@ import {
   createDeliveryCanRun,
   validateDeliveryExportControllerOptions
 } from "./delivery-export-controller-contract.js";
+import { runProjectOperation } from "../editor/project-operation.js";
 
 const API_ORDER = Object.freeze([
   "canRun",
@@ -50,8 +51,12 @@ export function createLazyDeliveryExportController(options, boundaries = {}) {
   }
 
   async function invoke(method, args) {
-    const implementation = await loadController();
-    return implementation[method](...args);
+    return await runProjectOperation(options.session, async (operation) => {
+      const selectedDocumentId = options.application.getDocumentId();
+      const implementation = await operation.wait(loadController());
+      if (options.application.getDocumentId() !== selectedDocumentId) return false;
+      return implementation[method](...args);
+    });
   }
 
   return Object.freeze({
