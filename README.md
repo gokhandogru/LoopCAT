@@ -18,7 +18,7 @@ The current preview includes Resources 2.0, translation assignments and return p
 
 ## Current Project Status
 
-Version `0.0.4-dev.20261212.1` is the current development preview. Preview packaging targets web, Windows, macOS and Linux from one repository revision. The [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261212.1) and [downloads directory](downloads/) track packages and checksums as they become available. See [release verification](downloads/verification.md) for platform build and package checks. Windows previews remain unsigned. macOS previews use ad-hoc signatures without Developer ID signing or notarization.
+Version `0.0.4-dev.20261212.1` is the current unsigned development preview. Preview packaging targets web, Windows, macOS and Linux from one repository revision. The [current GitHub prerelease](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261212.1) and [downloads directory](downloads/) track packages and checksums as they become available. See [release verification](downloads/verification.md) for platform build and package checks. Windows previews remain unsigned. macOS previews use ad-hoc signatures without Developer ID signing or notarization.
 
 **Before upgrading**, create and verify a full workspace backup. Older versions can reject new packages and backups. Update both sides of an assignment and inspect the complete resource files and project dictionary before sharing. See [file recovery](docs/file-recovery.md).
 
