@@ -7,9 +7,8 @@
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: var(--elevation-none);
-  transition:
-    background-color var(--motion-fast) ease,
-    border-color var(--motion-fast) ease;
+  /* Change fill and text together when a button gains or loses primary status. */
+  transition: border-color var(--motion-fast) ease;
 }
 
 .liquid-glass-edition button:hover,
@@ -28,8 +27,6 @@
   background: var(--color-accent);
   color: var(--color-on-accent);
   box-shadow: var(--elevation-none);
-  /* Switch the fill with the text when a primary action becomes enabled. */
-  transition-property: border-color;
 }
 
 .liquid-glass-edition button:disabled,
