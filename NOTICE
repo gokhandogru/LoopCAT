@@ -14,5 +14,10 @@ The unmodified library source is available at
 https://github.com/Vanilagy/mediabunny/tree/v1.66.2 and in the published
 mediabunny@1.66.2 npm package.
 
+Includes hunspell-wasm 0.3.0 by Rotem Dan and the Hunspell engine.
+The licence texts are in docs/hunspell-LICENSE.txt. The engine is bundled
+from the hunspell-wasm@0.3.0 package at https://github.com/rotemdan/hunspell-wasm.
+Each separately installed dictionary includes its own origin and notices.
+
 Author profile:
 https://www.linkedin.com/in/gokhan-dogru-localization/

@@ -5,6 +5,9 @@ const root = path.resolve(__dirname, "..");
 const i18nDir = path.join(root, "i18n");
 const sourcePath = path.join(i18nDir, "source.en-US.json");
 const localeDir = path.join(i18nDir, "locales");
+const productivityTranslations = Object.assign({}, ...["core","review","context","reuse","extra"].map(
+  area=>require("./productivity-" + area + "-i18n.cjs")
+));
 
 function readJson(filePath, fallback = null) {
   if (!fs.existsSync(filePath)) return fallback;
@@ -55,6 +58,8 @@ function syncLocale(locale, source) {
     const existing = current.messages?.[key];
     if (locale === source.locale) {
       next.messages[key] = sourceText;
+    } else if (!existing && Object.hasOwn(productivityTranslations,sourceText)) {
+      next.messages[key] = productivityTranslations[sourceText][["tr-TR","es-ES","ca-ES","ar"].indexOf(locale)] || "";
     } else if (typeof existing === "string") {
       next.messages[key] = existing;
     } else if (existing?.message) {

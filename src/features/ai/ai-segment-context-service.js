@@ -1,3 +1,5 @@
+import { forbidden, reusableTarget } from "../editor/translation-safety.js";
+
 /**
  * Owns shared optional AI termbase/TM context policy, lookup parameters,
  * direct-OpenAI explicit-settings composition, failure containment, and
@@ -7,7 +9,7 @@
  *
  * @param {{
  *   project: { get: () => any, normalizeAiSettings: (settings: any) => any },
- *   resources: { getTermBaseNames: () => string[], getTmNames: () => string[] },
+ *   resources: { getTermBaseNames: () => string[], getTmNames: () => string[], getTmLinks?: () => any[], getTermBaseLinks?: () => any[] },
  *   lookup: { findTerms: (query: object) => Promise<any[]>, findTmMatches: (query: object) => Promise<any[]> },
  *   settings: { read: () => any },
  *   segments: { getAll: () => any[] },
@@ -44,12 +46,14 @@ export function createAiSegmentContextService(options) {
     if (!selectedProject || !segment) return [];
     if (project.normalizeAiSettings(selectedProject.aiSettings).useTermbaseContext === false) return [];
     try {
-      return await lookup.findTerms({
+      const terms = await lookup.findTerms({
         source: segment.source,
         sourceLang: selectedProject.sourceLang,
         targetLang: selectedProject.targetLang,
-        termBaseNames: resources.getTermBaseNames()
+        termBaseNames: resources.getTermBaseNames(),
+        ...(resources.getTermBaseLinks ? { resourceLinks: resources.getTermBaseLinks() } : {})
       });
+      return terms.filter((row) => !forbidden(row));
     } catch (error) {
       logger.warn?.("Local AI pretranslation termbase lookup failed.", error);
       return [];
@@ -61,13 +65,15 @@ export function createAiSegmentContextService(options) {
     if (!selectedProject || !segment) return [];
     if (project.normalizeAiSettings(selectedProject.aiSettings).useTmContext === false) return [];
     try {
-      return await lookup.findTmMatches({
+      const matches = await lookup.findTmMatches({
         source: segment.source,
         sourceLang: selectedProject.sourceLang,
         targetLang: selectedProject.targetLang,
         tmNames: resources.getTmNames(),
+        ...(resources.getTmLinks ? { resourceLinks: resources.getTmLinks() } : {}),
         limit: 3
       });
+      return safeMemories(matches);
     } catch (error) {
       logger.warn?.("Local AI pretranslation TM lookup failed.", error);
       return [];
@@ -76,13 +82,14 @@ export function createAiSegmentContextService(options) {
 
   async function resourceContextForSegment(segment, settings) {
     const selectedProject = project.get();
-    return await Promise.all([
+    const [matches, terms] = await Promise.all([
       settings.useTmContext
         ? lookup.findTmMatches({
             source: segment.source,
             sourceLang: selectedProject.sourceLang,
             targetLang: selectedProject.targetLang,
-            tmNames: resources.getTmNames()
+            tmNames: resources.getTmNames(),
+            ...(resources.getTmLinks ? { resourceLinks: resources.getTmLinks() } : {})
           })
         : [],
       settings.useTermbaseContext
@@ -90,10 +97,12 @@ export function createAiSegmentContextService(options) {
             source: segment.source,
             sourceLang: selectedProject.sourceLang,
             targetLang: selectedProject.targetLang,
-            termBaseNames: resources.getTermBaseNames()
+            termBaseNames: resources.getTermBaseNames(),
+            ...(resources.getTermBaseLinks ? { resourceLinks: resources.getTermBaseLinks() } : {})
           })
         : []
     ]);
+    return [safeMemories(matches), terms.filter((row) => !forbidden(row))];
   }
 
   function surroundingSegmentsForSegment(segment, options = {}) {
@@ -136,5 +145,13 @@ export function createAiSegmentContextService(options) {
     resourceContextForSegment,
     surroundingSegmentsForSegment,
     tmMatchesForSegment
+  });
+}
+function safeMemories(rows) {
+  return rows.flatMap((row) => {
+    const target = reusableTarget(row);
+    if (!target || row.numericMismatch || row.requiresReview || row.substitution || row.searchComplete === false)
+      return [];
+    return [{ ...row, target }];
   });
 }

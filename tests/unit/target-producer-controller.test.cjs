@@ -9,6 +9,24 @@ function loadFactory() {
   return import(pathToFileURL(path.join(root, "src/features/editor/target-producer-controller.js")).href);
 }
 
+test("TM phrases and concordance retain surrounding human text and one undoable command", async () => {
+  const { createTargetProducerController } = await loadFactory();
+  const harness = createHarness(createTargetProducerController);
+  const result = await harness.controller.insertTmTarget("raft text", {
+    channel: "concordance",
+    atCaret: true,
+    selection: { start: 1, end: 5 }
+  });
+  assert.equal(harness.segment.target, "Draft text");
+  assert.equal(harness.created["insert-tm-target"].beforePatch.target, "Draft");
+  assert.deepEqual(result.applied.selection, { start: 10, end: 10 });
+  assert.equal(harness.created["insert-tm-target"].provenance.insertion, "selection");
+  harness.segment.locked = true;
+  assert.equal(await harness.controller.insertTmTarget("Blocked", { atCaret: true }), null);
+  assert.equal(harness.segment.target, "Draft text");
+  assert.equal(harness.calls.filter(([name]) => name === "execute").length, 1);
+});
+
 function fakeButton() {
   const listeners = new Map();
   return {

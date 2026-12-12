@@ -102,8 +102,8 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
         workflowDatabase.objectStoreNames.contains("termDesignations") &&
         workflowDatabase.objectStoreNames.contains("resourceDrafts") &&
         workflowDatabase.objectStoreNames.contains("resourceOperations") &&
-        storageConstants.PROJECT_PACKAGE_SCHEMA_VERSION === 9 &&
-        storageConstants.BACKUP_SCHEMA_VERSION === 10,
+        storageConstants.PROJECT_PACKAGE_SCHEMA_VERSION === 11 &&
+        storageConstants.BACKUP_SCHEMA_VERSION === 12,
       "declared schema preserves assignments, shared resources, resource drafts, and file history while portable schemas remain versioned independently"
     );
     const productionMockAiSelector = "#mock" + "AiSuggestionBtn";
@@ -3670,7 +3670,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       editorFilterStore.update({ aiState: originalLocalAiGlossaryAiFilter });
       if (els.aiSegmentFilter) els.aiSegmentFilter.value = originalLocalAiGlossaryAiFilter;
       segmentGridPresentationController.render();
-      segmentTargetStateService.setTarget(localAiGlossarySegment, "", "draft", "ai-cancel-fixture");
+      segmentTargetStateService.setTarget(localAiGlossarySegment, "", "empty", "ai-cancel-fixture");
       Reflect.deleteProperty(localAiGlossarySegment, "aiPretranslation");
       localAiGlossarySegment.reviewState = "";
       segmentTargetStateService.touch(localAiGlossarySegment);
@@ -3717,7 +3717,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       const previousHostedOllamaKeyFieldValue = els.localAiApiKeyInput?.value || "";
       const previousHostedOllamaRememberValue = Boolean(els.rememberLocalAiKeyInput?.checked);
       try {
-        segmentTargetStateService.setTarget(localAiGlossarySegment, "", "draft", "local-ai-cloud-confirm-fixture");
+        segmentTargetStateService.setTarget(localAiGlossarySegment, "", "empty", "local-ai-cloud-confirm-fixture");
         segmentTargetStateService.touch(localAiGlossarySegment);
         await saveSegment(localAiGlossarySegment);
         await segmentNavigationController.select(localAiGlossarySegmentIndex);
@@ -3786,7 +3786,11 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
         );
         const hostedOllamaSegmentIndex = editorSessionStore.getSegments().findIndex((segment) => segment.id === localAiGlossarySegment.id);
         const hostedOllamaSegment = editorSessionStore.getSegments()[hostedOllamaSegmentIndex];
-        segmentTargetStateService.setTarget(hostedOllamaSegment, "", "draft", "hosted-ollama-confirm-fixture");
+        segmentTargetStateService.setTarget(hostedOllamaSegment, "", "empty", "hosted-ollama-confirm-fixture");
+        // The preceding mock translation was a draft needing review. This
+        // independent provider test requires a genuinely untranslated row.
+        hostedOllamaSegment.reviewState = "";
+        Reflect.deleteProperty(hostedOllamaSegment, "aiPretranslation");
         segmentTargetStateService.touch(hostedOllamaSegment);
         await saveSegment(hostedOllamaSegment);
         await segmentNavigationController.select(hostedOllamaSegmentIndex);
@@ -4567,15 +4571,15 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
         resourcesController?.render?.();
       }
       await deliveryExportController.exportTargetText();
-      assert(els.saveStatus.textContent.startsWith("Target TXT exported") && statusDownloads.some((item) => item.type === "text/plain"), "target TXT export reports success");
+      assert(els.saveStatus.textContent.startsWith("File download requested.") && statusDownloads.some((item) => item.type === "text/plain"), "target TXT export reports a browser download request");
       await deliveryExportController.exportBilingualDocx();
-      assert(els.saveStatus.textContent.startsWith("Bilingual DOCX exported") && statusDownloads.some((item) => item.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "bilingual DOCX export reports success");
+      assert(els.saveStatus.textContent.startsWith("File download requested.") && statusDownloads.some((item) => item.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "bilingual DOCX export reports a browser download request");
       await deliveryExportController.exportLocalization();
-      assert(els.saveStatus.textContent.startsWith("Localization file exported") && statusDownloads.some((item) => item.type === "text/html"), "localization export reports success");
+      assert(els.saveStatus.textContent.startsWith("File download requested.") && statusDownloads.some((item) => item.type === "text/html"), "localization export reports a browser download request");
       await deliveryExportController.exportXliff12();
-      assert(els.saveStatus.textContent.startsWith("XLIFF exported") && statusDownloads.some((item) => item.type === "application/x-xliff+xml"), "XLIFF export reports success");
+      assert(els.saveStatus.textContent.startsWith("File download requested.") && statusDownloads.some((item) => item.type === "application/x-xliff+xml"), "XLIFF export reports a browser download request");
       await deliveryExportController.exportXliff22();
-      assert(els.saveStatus.textContent.startsWith("XLIFF 2.2 exported") && statusDownloads.some((item) => item.type === "application/xliff+xml"), "XLIFF 2.2 export reports success with the registered MIME type");
+      assert(els.saveStatus.textContent.startsWith("File download requested.") && statusDownloads.some((item) => item.type === "application/xliff+xml"), "XLIFF 2.2 export reports a browser download request with the registered MIME type");
       assert(
         statusConfirmMessages.every((message) => message.includes("incomplete translation work") && message.includes("Export anyway?")),
         "incomplete delivery export confirmations describe the scoped warning"
@@ -4593,7 +4597,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       const projectTmxDownloads = statusDownloads.filter((item) => item.type === "application/xml");
       const projectTmxDownload = projectTmxDownloads[projectTmxDownloads.length - 1];
       const projectTmxText = await projectTmxDownload.blob.text();
-      assert(els.saveStatus.textContent.includes("project TM") && projectTmxDownloads.length > xmlDownloadsBeforeProjectTmx, "project TMX export reports success");
+      assert(els.saveStatus.textContent.includes("project TM") && projectTmxDownloads.length > xmlDownloadsBeforeProjectTmx, "project TMX export reports a browser download request");
       assert(
         projectTmxText.includes("TMX origin privacy source.") &&
           !projectTmxText.includes("project-tmx-origin-token-that-must-not-appear") &&
@@ -4644,7 +4648,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       segmentTargetStateService.setHiddenField(editorSessionStore.getProject(), EXPORT_ACTIVITY_FAILURE_TEST_FLAG, true);
       await deliveryExportController.exportTargetText();
       assert(
-        els.saveStatus.textContent.includes("Target TXT exported") &&
+        els.saveStatus.textContent.includes("File download requested.") &&
           els.saveStatus.textContent.includes("activity log failed") &&
           statusDownloads.filter((item) => item.type === "text/plain").length > targetTxtDownloadCountBeforeActivityFailure &&
           state.workspaceDirtyProjectIds.has(project.id),
@@ -6436,7 +6440,7 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       return originalDeliveryCreateObjectUrl(blob);
     };
     HTMLAnchorElement.prototype.click = function noopDeliveryClick() {};
-    window.confirm = () => true;
+    window.confirm = (message) => !message.includes("Download a recovery file");
     try {
       const wrongDocxSelectionDownloadCount = deliveryDownloads.length;
       await deliveryExportController.exportTargetDocx();
@@ -6530,10 +6534,22 @@ const runAppWorkflowTest = LOOPCAT_TEST_BUILD ? async function runAppWorkflowTes
       return originalDuplicateCreateObjectUrl(blob);
     };
     HTMLAnchorElement.prototype.click = function noopDuplicateDeliveryClick() {};
-    window.confirm = () => true;
+    window.confirm = (message) => !message.includes("Download a recovery file");
     try {
       await deliveryExportController.exportLocalization();
       assert(!duplicateDeliveryDownloads.length && state.lastValidationReport?.risky?.some((item) => item.includes("protected placeholders")), "delivery export blocks incomplete duplicate protected tags");
+      window.confirm = () => true;
+      await deliveryExportController.exportLocalization();
+      const recoveryData = JSON.parse(await duplicateDeliveryDownloads[0].blob.text());
+      const badRow = editorSessionStore.getSegments()[duplicateTaggedIndex];
+      assert(
+        duplicateDeliveryDownloads.length === 1 &&
+          recoveryData.format === "loopcat-translation-recovery" &&
+          recoveryData.originalFormattingIncluded === false &&
+          recoveryData.segments.every((row) => row.documentId === badRow.documentId) &&
+          recoveryData.segments.some((row) => row.id === badRow.id && row.target === badRow.target),
+        "blocked export recovers the exact selected target without unrelated files"
+      );
       editorSessionStore.getSegments()[duplicateTaggedIndex].target = "<strong>Bir</strong> ve <strong>iki</strong>";
       segmentTargetStateService.touch(editorSessionStore.getSegments()[duplicateTaggedIndex]);
       await saveSegment(editorSessionStore.getSegments()[duplicateTaggedIndex]);

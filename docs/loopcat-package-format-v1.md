@@ -12,12 +12,24 @@ LoopCAT project packages use the `.loopcat.zip` archive format by default, with 
 
 ## Top-Level Object
 
+### Translator productivity update
+
+Project schema 11 and backup schema 12 retain named QA views, repetition settings, length budgets, review exports and revision-specific decisions. Project schemas 3 through 10 continue to open. An absent repetition setting means review before applying. The workspace manifest stays at version 1. Assignment and return packages continue to use their separate exchange contract.
+
+Private backups keep attached screenshots. Shared project exports omit screenshots unless the sender chooses to include them. Original files for linked translation memories and termbases remain part of the project. Client delivery ZIPs contain only selected native translations.
+
+An independent copy receives new segment identities. Rebind screenshots, per-segment limits and repetition links to those identities. Discard open Word review export identities on copy so a return can only be applied against its original project. Use a replacement restore for continuing an active review.
+
+Named client templates are local preferences. Projects created with them store resolved resource links and project settings. No credentials or permission to share content with a translation provider travel with a template.
+
+### Project fields
+
 Required fields:
 
 - `app`: Must be `"LoopCAT"` for new exports. Older `"CatHan"` packages may be imported as legacy packages.
 - `type`: Must be `"project-package"`.
 - `version`: Package contract version. Current value: `1`.
-- `schemaVersion`: Project-package schema version. Current version: `9`. Current accepted range for package import: `3` through `9`; packages from newer schemas must be opened with a newer LoopCAT build. This contract is validated independently from the workspace-manifest version and from any future local-only storage schema.
+- `schemaVersion` is currently `11`. Import accepts project schemas `3` through `11`. Newer schemas require a newer LoopCAT build. This contract is independent of the workspace manifest and local database versions.
 - `exportedAt`: ISO timestamp for package creation.
 - `packageMetadata`: Metadata about the package and storage mode.
 - `project`: Project metadata and settings.
@@ -196,7 +208,7 @@ Derived local indexes, such as the persistent TM token index used for faster mat
 Local Trash and Undo/Redo have different portability rules:
 
 - A single-project `.loopcat.json` package contains the active project state and does not include local Trash entries or the in-memory Undo/Redo command stack.
-- The full browser-backup schema is now version `10` and includes shared resource collections and sanitized `trashEntries` so local deleted items can survive a full-profile backup/restore. The local IndexedDB schema is version `11`.
+- The full browser-backup schema is version `12` and includes shared resource collections, their retained original files and sanitized `trashEntries`. The local IndexedDB schema is version `12`.
 - The bounded Undo/Redo command stack is runtime-only and starts empty after an application restart or restore; durable segment history and Trash records remain available through their own data models.
 
 Before packages and backups are written, LoopCAT defensively removes secret-shaped fields such as API keys, tokens, authorization headers, passwords, AI provider trace fields such as `prompt`, `promptTemplate`, `responseId`, `requestId`, `providerRequestId`, `providerResponseId`, and `customEndpoint`, plus browser-only handle fields such as `fileHandle`, `directoryHandle`, and `workspaceHandle` from exported project, segment, resource, and activity records. Original JSON source reconstruction data under `localizationStructures/<documentId>/sourceJson` is path-aware and preserves source-file keys with those names, including common software-localization keys such as `password`, `accessToken`, and `fileHandle`, because they are real file structure rather than LoopCAT metadata. A `sourceJson` object anywhere else is not treated as reconstruction data and must not bypass privacy stripping or validation. Delimited CSV/TSV reconstruction stores those words as row cell values and preserves them for the same reason. `apiKeyMode` is preserved because it records workflow preference, not a credential.
@@ -237,7 +249,15 @@ Schema 7 preserves document versions, archived source/target segments, file Tras
 
 A project's optional `exchangeRequirements` lists the exact pack ID, version, SHA-256 digest, kind, required flag and optional non-negative priority. It carries no installation, credential or activation. The device binding is stripped on handoff and restore. Installed resources are independent of native linked termbases. The core IndexedDB schema stays at 9. See [LoopCAT Exchange](loopcat-exchange.md).
 
-### November 2026 assignment extension (project schema 9; backup schema 10; database schema 11)
+### December 2026 original files
+
+Project schema 10 and backup schema 11 retain original input bytes. A newly imported document's reconstruction structure carries `originalFile` with its extension, size, SHA-256 digest, layout checksum, row count and initial fingerprint. Package formats reuse the original compressed payload. Other formats carry `bytesBase64`. A changed translation is reconstructed from the mapped rows. Unchanged delivery checks both the saved data and the original bytes. Readers continue to use legacy reconstruction data for older projects.
+
+Each included resource can carry multiple `originalFiles`. Every file retains an independent SHA-256, filename, language pair, format, decoding and mapping choices, occurrence list and bytes. Ordered occurrences link to local entries. A missing link stays unresolved during copy and restore. The archive stores large assets as content-addressed parts and checks them when reassembling records.
+
+Share only resources whose complete contents can go to the recipient. Other language pairs, hidden sheets and notes in an original travel with the file. The selected library view does not restrict those bytes. See the [recovery and sharing guide](file-recovery.md).
+
+### November 2026 assignment extension (project schema 9, backup schema 10, database schema 11)
 
 Dedicated `.loopcat-translation.zip` and `.loopcat-return.zip` archives use their own version-1 envelopes. They are dispatched and merged through the assignment workflow, never through whole-project replacement. See [Translation assignments and returns](translation-assignment-packages.md).
 

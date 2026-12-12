@@ -599,7 +599,14 @@ test("transaction failure leaves segments, master TM and merge receipt unchanged
   const owner = await profile(t, "owner"),
     translator = await profile(t, "translator");
   await seed(owner);
-  const sent = await returned(owner, translator, { reviewPolicy: "trusted" });
+  const sent = await dispatch(owner, translator, { reviewPolicy: "trusted" });
+  const project = sent.opened.project;
+  assert.deepEqual(project.spelling.words, []);
+  await translator.storage.put("projects", { ...project, spelling: { words: ["Added"] } });
+  await translate(translator, project.id);
+  const pkg = await translator.service.prepareReturn(project.id, [project.documents[0].id]);
+  assert.deepEqual(pkg.files[0].spellingAdditions, ["Added"]);
+  await owner.service.stageReturn(pkg);
   const preview = await owner.service.previewReturn(sent.record.id, [sent.record.files[0].dispatchId]);
   owner.hooks.beforeCommit = async (mutation) => {
     if (mutation.changes.some((change) => change.value?.kind === "merge-receipt"))
@@ -610,6 +617,7 @@ test("transaction failure leaves segments, master TM and merge receipt unchanged
       });
   };
   await assert.rejects(owner.service.acceptReturn(preview.id), /conflict/);
+  assert.equal((await owner.storage.get("projects", "p")).spelling, undefined);
   assert.equal((await owner.storage.get("segments", "s-a")).target, "");
   assert.equal((await owner.storage.getAll("tmEntries")).length, 0);
   assert.equal((await owner.storage.getAll("tmContributions")).length, 0);

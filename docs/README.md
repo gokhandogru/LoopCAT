@@ -4,6 +4,10 @@ Use this page to distinguish current product documentation from dated research a
 
 ## Current Product And Engineering Documentation
 
+- [Translator productivity in Classic](translator-productivity.md) covers repetitions, context, memory reuse, review, delivery, templates and alignment.
+- [File preservation and recovery](file-recovery.md) explains how to verify backups, recover translations and review original files before sharing.
+- [Offline spelling](spelling.md) covers installing a separate signed language pack and managing personal and project words.
+
 - [LoopCAT Exchange](loopcat-exchange.md) — author, share, and remove local terminology, QA and lesson packs; storage and qualification boundaries.
 - [Exchange preview verification](exchange-verification-20261106.md) — what was exercised, which editions were tested, and what still gates public release.
 
@@ -27,7 +31,9 @@ Use this page to distinguish current product documentation from dated research a
 
 ## Release Records And Evidence
 
-- [Current development preview: 0.0.4-dev.20261201.1](releases/0.0.4-dev.20261201.1.md) — 14 codebase repairs covering saving, navigation, AI/TM work, credentials, native exports, search and scale.
+- [0.0.4-dev.20261212.1 · 12 December 2026](releases/0.0.4-dev.20261212.1.md) — current development preview with repetition review, linked context, Word revisions, original file recovery, multi-file delivery, optional offline spelling and editor refinements.
+- [December 10 preview](releases/0.0.4-dev.20261210.1.md) — DeepL for Desktop and corrections to project isolation, TM matching, OpenDocument export, Undo and saving.
+- [December 1 preview](releases/0.0.4-dev.20261201.1.md) — 14 codebase repairs covering saving, navigation, AI/TM work, credentials, native exports, search and scale.
 - [November 30 tutorial preview](releases/0.0.4-dev.20261130.2.md) — free live tutorial invitations and feedback, local reminder preferences, and release limits.
 - [Earlier November 30 preview](releases/0.0.4-dev.20261130.1.md) — translation assignments and returns, shared LoopCAT Pro package exchange, large-import index repair, and TM/TB lookup verification.
 - [November 27 preview](releases/0.0.4-dev.20261127.1.md) — project sorting and audiovisual translation.
@@ -59,7 +65,7 @@ Project cards/list rows, the editor, current Statistics file rows and the comman
 
 Source replacement reviews one same-format file, retains the logical file identity and order, and archives the complete previous source/translation state. Changed or ambiguously aligned sources keep empty targets with previous translations available as suggestions. Safely unchanged translations carry over; changed context removes confirmation. Incoming bilingual conflicts require explicit choices. Restoring a previous version creates a new head rather than deleting intermediate versions. Ordinary Trash supports Undo; source replacement is recovered through Version history. The review expires after 30 minutes and rejects intervening edits. Parsed reviews have a 150 MiB memory-size limit in addition to existing import limits.
 
-The October 11 implementation used database schema 9, project package schema 7 and backup schema 8 to preserve history and Trash in project packages, backups, checkpoints and workspace-folder exchange. The current assignment-aware versions are database schema 11, project package schema 9 and backup schema 10; see [Translation assignments and returns](translation-assignment-packages.md) for their portability and recovery rules. Historical segments are separate from live queries. Copy restoration remaps version/segment references; source reconstruction content remains unchanged. Permanent Trash removal prunes affected recovery records and Undo entries. Saved Statistics remain historical; archived report segments open read-only.
+The October 11 implementation used database schema 9, project package schema 7 and backup schema 8 to preserve history and Trash in project packages, backups, checkpoints and workspace-folder exchange. The current versions are database schema 12, project package schema 11 and backup schema 12. See [Translation assignments and returns](translation-assignment-packages.md) for their portability and recovery rules. Historical segments are separate from live queries. Copy restoration remaps version and segment references while retaining source reconstruction content. Permanent Trash removal prunes affected recovery records and Undo entries. Saved Statistics remain historical and archived report segments open read-only.
 
 Verification: `tests/unit/file-lifecycle.test.cjs` covers stale edits, replay, conservative carryover, ordering, selective Undo invalidation, project-copy and normal/streamed backup recovery. `node scripts/verify-file-management-workflow.cjs` exercises the production UI, source review accessibility, rename/update/version recovery/Trash and backup metadata. `node scripts/verify-statistics-workflow.cjs` covers mixed batch import and Statistics regressions. New interface strings use the existing translation lookup with English fallback where catalog translations are unavailable. No vendor score parity or large-project latency certification is implied.
 

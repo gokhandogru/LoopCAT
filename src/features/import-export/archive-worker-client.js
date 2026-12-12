@@ -1,3 +1,5 @@
+import { packageJob } from "../assignments/package-exchange-client.js";
+
 const WORKER_URL = "./archive-worker.js";
 const activeJobs = new Set();
 function publishJobs() {
@@ -103,9 +105,10 @@ export function archiveJob(
           finish(error);
         }
       } else if (data.type === "failed") finish(new Error(data.error));
-      else if (data.type === "record") {
+      else if (data.type === "record" || data.type === "verify-exchange") {
         try {
-          await onRecord(data.record);
+          if (data.type === "verify-exchange") await packageJob("validate-backup", data.record, { signal });
+          else await onRecord(data.record);
           worker.postMessage({ type: "ack", id: data.id });
         } catch (error) {
           worker.postMessage({ type: "ack", id: data.id, error: error.message });

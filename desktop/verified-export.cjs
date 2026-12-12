@@ -80,7 +80,7 @@ function createVerifiedExports({ dialog, windowFor, translate = (text) => text }
     session.tail = operation;
     return operation;
   }
-  async function finish(owner, { id }) {
+  async function finish(owner, { id, expectedDigest }) {
     const session = owned(owner, id);
     if (session.finishing) throw new Error("Export verification is already running.");
     session.finishing = true;
@@ -90,6 +90,8 @@ function createVerifiedExports({ dialog, windowFor, translate = (text) => text }
       await session.handle.sync();
       await session.handle.close();
       const expected = session.hash.digest("hex");
+      if (expectedDigest !== undefined && expected !== expectedDigest)
+        throw new Error("Export contents differ from the prepared document.");
       if ((await hashFile(session.temporary)) !== expected) throw new Error("Export readback verification failed.");
       // Keep the overwritten file recoverable. The replacement is promoted only
       // after its temporary file has been fully written and checked.
@@ -106,6 +108,7 @@ function createVerifiedExports({ dialog, windowFor, translate = (text) => text }
       clearTimeout(session.timer);
       sessions.delete(id);
       await session.handle.close().catch(() => {});
+      await fs.unlink(session.temporary).catch(() => {});
     }
   }
   async function abort(owner, id) {
@@ -118,6 +121,48 @@ function createVerifiedExports({ dialog, windowFor, translate = (text) => text }
     await session.handle.close().catch(() => {});
     await fs.unlink(session.temporary).catch(() => {});
   }
-  return Object.freeze({ begin, write, finish, abort });
+  async function folder(owner, { files }) {
+    if (!Array.isArray(files) || !files.length || files.length > 10000 || choosing.has(owner))
+      throw new Error("Invalid delivery selection.");
+    const seen = new Set();
+    for (const { name, bytes, digest } of files) {
+      if (typeof name !== "string" || name.length > 180 || !name || path.basename(name) !== name ||
+        /[<>:"/\\|?*\x00-\x1f]|^[. ]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)\./i.test(name) ||
+        !/\.(docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|ppsx|ppsm|potx|potm|odp|otp|ods|ots|odt|ott|html?|xhtml|md|markdown|tmx|xlf|xliff|sdlxliff|po|pot|ttx|txml|xini|mif|idml|icml|dita|csv|tsv|xml|dtd|json|ya?ml|php|properties|ts|resx|wix|strings|srt|vtt|sbv|txt)$/i.test(name) ||
+        !(bytes instanceof Uint8Array) || createHash("sha256").update(bytes).digest("hex") !== digest ||
+        seen.has(name.normalize("NFC").toLowerCase())) throw new Error("Invalid delivery file.");
+      seen.add(name.normalize("NFC").toLowerCase());
+    }
+    choosing.add(owner);
+    try {
+      const picked = await dialog.showOpenDialog(windowFor(owner), {
+        title: translate("Save translated files in a new folder"), properties: ["openDirectory","createDirectory"]
+      });
+      if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+      const root = picked.filePaths[0];
+      const id = randomUUID();
+      const temp = path.join(root, ".loopcat-" + id + ".pending");
+      const destination = path.join(root,"LoopCAT-" + id.slice(0,8));
+      await fs.mkdir(temp,{ mode: 0o700 });
+      const created = [];
+      try {
+        for (const file of files) {
+          const output = path.join(temp,file.name);
+          const handle = await fs.open(output,"wx",0o600);
+          created.push(output);
+          try { await handle.writeFile(file.bytes); await handle.sync(); } finally { await handle.close(); }
+          if (await hashFile(output) !== file.digest) throw new Error("Delivery verification failed.");
+        }
+        if ((await fs.readdir(temp)).length !== files.length) throw new Error("File count mismatch.");
+        await fs.rename(temp,destination);
+        return { verified:true, count:files.length, folder:path.basename(destination) };
+      } catch (error) {
+        for (const output of created) await fs.unlink(output).catch(()=>{});
+        await fs.rmdir(temp).catch(()=>{});
+        throw error;
+      }
+    } finally { choosing.delete(owner); }
+  }
+  return Object.freeze({ begin, write, finish, abort, folder });
 }
 module.exports = { createVerifiedExports };

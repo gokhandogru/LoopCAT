@@ -1,0 +1,160 @@
+:root {
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  color: #163730;
+  background: #f4f6f1;
+}
+body {
+  margin: 0;
+}
+header,
+main {
+  max-width: 49rem;
+  margin: auto;
+  padding: 1.3rem;
+}
+header {
+  font-weight: 500;
+}
+small {
+  float: right;
+  color: #45635c;
+  font-size: 0.95rem;
+}
+section {
+  padding: clamp(1rem, 4vw, 2rem);
+  background: white;
+  border: 1px solid #d5e0d9;
+  border-radius: 0.9rem;
+}
+h1 {
+  font-size: clamp(1.45rem, 4vw, 2rem);
+  line-height: 1.2;
+  margin: 0.45rem 0 1rem;
+}
+h2 {
+  font-size: 1.1rem;
+  margin: 1.45rem 0 0.45rem;
+}
+p {
+  margin: 0.65rem 0 1rem;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details {
+  background: #eff6f3;
+  padding: 0.8rem;
+  border-radius: 0.4rem;
+}
+label {
+  display: grid;
+  font-size: 0.95rem;
+  gap: 0.45rem;
+  font-weight: 550;
+}
+.tick {
+  display: flex;
+  align-items: center;
+  margin-top: 1rem;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: 1rem;
+}
+button,
+input,
+select {
+  box-sizing: border-box;
+  font: inherit;
+  border: 1px solid #79988c;
+  color: inherit;
+  background: white;
+  border-radius: 0.45rem;
+  padding: 0.58rem;
+  min-width: 0;
+}
+input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: #086959;
+}
+button {
+  margin-top: 1rem;
+  padding-inline: 0.9rem;
+  cursor: pointer;
+  font-weight: 550;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.primary {
+  background: #086959;
+  color: white;
+  border-color: #086959;
+}
+button:enabled:hover {
+  box-shadow: 0 0 0 2px #8ac8ba;
+}
+:focus-visible {
+  outline: 3px solid #19578b;
+  outline-offset: 3px;
+}
+.timer,
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+.line {
+  justify-content: space-between;
+}
+.timer {
+  padding: 1rem 0;
+  border-top: 1px solid #d5e0d9;
+}
+.timer button {
+  margin: 0;
+}
+output {
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.muted {
+  color: #48635a;
+  font-size: 0.94rem;
+}
+#blockers {
+  border-left: 4px solid #a5501a;
+  padding: 0.7rem;
+  background: #fff2e4;
+}
+.scroll {
+  overflow: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+td,
+th {
+  border-bottom: 1px solid #d5e0d9;
+  padding: 0.6rem;
+  vertical-align: top;
+}
+footer button {
+  margin-right: 0.5rem;
+}
+#reset {
+  color: #8e2c36;
+}
+#status {
+  font-weight: 600;
+}

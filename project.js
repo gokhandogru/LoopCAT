@@ -49,7 +49,7 @@ function defaultAiSettings(settings = {}) {
   const localTargetCode = redactSensitiveText(source.localTargetCode || "").trim();
   const localConcurrency = Number(source.localConcurrency);
   const localTimeoutMs = Number(source.localTimeoutMs);
-  const localPretranslateMode = ["selected", "document", "untranslated", "visible", "project"].includes(String(source.localPretranslateMode || "").trim())
+  const localPretranslateMode = ["selected", "selection", "document", "untranslated", "visible", "project"].includes(String(source.localPretranslateMode || "").trim())
     ? String(source.localPretranslateMode).trim()
     : "untranslated";
   const localVariantMode = ["standard", "formal", "concise", "locale", "plain"].includes(String(source.localVariantMode || "").trim())
@@ -410,9 +410,15 @@ async function createProject(input = {}) {
     termBaseName: firstTb,
     resourceLinks: links,
     activeTermBaseId: plan.activeTermBaseId,
-    qaSettings: defaultQaSettings(),
+    qaSettings: { ...defaultQaSettings(), ...(input.productivityTemplate?.qaSettings || {}) },
+    ...(input.productivityTemplate ? {
+      repetitionMode: input.productivityTemplate.repetitionMode,
+      savedViews: input.productivityTemplate.savedViews,
+      contextLimits: input.productivityTemplate.contextLimits,
+      deliverySuffix: input.productivityTemplate.deliverySuffix
+    } : {}),
     aiSettings: defaultAiSettings(),
-    qualityProfile: defaultQualityProfile(),
+    qualityProfile: defaultQualityProfile(input.productivityTemplate?.qualityProfile),
     exportHistory: [],
     sourceFileName: "",
     documents: [],
@@ -596,11 +602,24 @@ async function renameResource(resourceId, name) {
 async function duplicateResource(resourceId, name = "") {
   const source = await get("resources", resourceId);
   if (!source) throw new Error("Resource not found.");
-  const copy = await createResource({ ...source, id: "", name: name || `${source.name} copy`, archived: false });
+  const rows = await getAllByIndex(source.type === "tm" ? "tmEntries" : "terms", "resourceId", source.id);
+  const entryIds = new Map(rows.map((entry) => [entry.id, makeId(source.type === "tm" ? "tm" : "term")]));
+  const originalFiles = source.originalFiles?.map((file) => ({
+    ...file,
+    id: makeId("resource-file"),
+    occurrences: file.occurrences.map((occurrence) => ({
+      ...occurrence,
+      entryId: entryIds.get(occurrence.entryId) || null
+    }))
+  }));
+  const copy = await createResource({
+    ...source, id: "", storageVersion: 0, name: name || `${source.name} copy`, archived: false,
+    ...(originalFiles ? { originalFiles } : {})
+  });
   if (source.type === "tm") {
-    const entries = (await getAllByIndex("tmEntries", "resourceId", source.id)).map((entry) => ({
+    const entries = rows.map((entry) => ({
       ...entry,
-      id: makeId("tm"),
+      id: entryIds.get(entry.id),
       storageVersion: 0,
       resourceId: copy.id,
       tmName: copy.name,
@@ -624,9 +643,9 @@ async function duplicateResource(resourceId, name = "") {
       conceptId: conceptIds.get(designation.conceptId) || designation.conceptId
     }));
     const designationIds = new Map(designations.map((designation, index) => [sourceDesignations[index].id, designation.id]));
-    const terms = (await getAllByIndex("terms", "resourceId", source.id)).map((term) => ({
+    const terms = rows.map((term) => ({
       ...term,
-      id: makeId("term"),
+      id: entryIds.get(term.id),
       storageVersion: 0,
       resourceId: copy.id,
       conceptId: conceptIds.get(term.conceptId) || makeId("term-concept"),

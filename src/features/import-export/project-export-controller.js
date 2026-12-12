@@ -6,6 +6,7 @@ import { validateProjectExportControllerOptions } from "./project-export-control
  * generic validation DOM, and ImportExportController lifecycle stay injected.
  *
  * @param {{
+ *   confirmReferences?: (count: number) => boolean,
  *   build: {
  *     buildBackupExport: (options?: any) => Promise<{ backup: any, validation: any }>,
  *     buildProjectPackage: (project?: any, segments?: any[] | null, options?: any) => Promise<any>,
@@ -64,8 +65,10 @@ export function createProjectExportController(options) {
       const { backup, validation: backupValidation } = await build.buildBackupExport({ format });
       const written = archive ? await archive.writePackage(backup, destination?.writable) : null;
       const content = archive ? written.data : JSON.stringify(backup, null, 2);
-      if (!archive && new Blob([content]).size > 50 * 1024 * 1024)
+      if (!archive && new Blob([content]).size > 50 * 1024 * 1024) {
+        if (globalThis.window?.CatHan?.archive) return exportBrowserBackup({ format: "archive" });
         throw new Error("JSON compatibility exports are limited to 50 MiB. Use the archive format.");
+      }
       const delivery = destination
         ? await destination.verify(written.digest)
         : await files.download(filename, content, archive ? "application/zip" : "application/json");
@@ -103,6 +106,9 @@ export function createProjectExportController(options) {
 
   async function exportProjectPackage({ format = "archive" } = {}) {
     if (!session.getProject()) return;
+    const shareReferences = session.getProject().contextReferences?.length
+      ? Boolean(options.confirmReferences?.(session.getProject().contextReferences.length))
+      : false;
     const base = files.safeName(session.getProject().name || "project");
     const archive = format === "archive" && globalThis.window?.CatHan?.archive;
     const filename = `${base}${archive ? ".loopcat.zip" : ".loopcat.json"}`;
@@ -115,8 +121,12 @@ export function createProjectExportController(options) {
     }
     let previewPackage = null;
     try {
-      previewPackage = await build.buildProjectPackage();
+      previewPackage = shareReferences
+        ? await build.buildProjectPackage(session.getProject(), null, { shareReferences })
+        : await build.buildProjectPackage();
       build.assertValidProjectPackageForWrite(previewPackage, "export project package");
+      if (previewPackage.resources?.resources?.some((resource) => resource.originalFiles?.length))
+        presentation.renderValidation(previewPackage.validation);
     } catch (error) {
       reportProjectPackageExportFailure(error, previewPackage);
       await destination?.abort?.().catch(() => {});
@@ -143,6 +153,7 @@ export function createProjectExportController(options) {
     let pkg = null;
     try {
       pkg = await build.buildProjectPackage(pendingProject, null, {
+        ...(shareReferences ? { shareReferences } : {}),
         exportHistory: pendingProject.exportHistory,
         activityEvents: pendingActivityEvent ? [pendingActivityEvent] : []
       });
@@ -156,8 +167,11 @@ export function createProjectExportController(options) {
     try {
       const written = archive ? await archive.writePackage(pkg, destination?.writable) : null;
       const content = archive ? written.data : JSON.stringify(pkg, null, 2);
-      if (!archive && new Blob([content]).size > 50 * 1024 * 1024)
+      if (!archive && new Blob([content]).size > 50 * 1024 * 1024) {
+        if (globalThis.window?.CatHan?.archive && session.getProject()?.id === pendingProject.id)
+          return exportProjectPackage({ format: "archive" });
         throw new Error("JSON compatibility exports are limited to 50 MiB. Use the archive format.");
+      }
       const delivery = destination
         ? await destination.verify(written.digest)
         : await files.download(filename, content, archive ? "application/zip" : "application/json");

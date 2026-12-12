@@ -226,6 +226,47 @@ test("structural controller maps split cursors outside protected ranges and owns
   assert.equal(harness.controller.unmount(), true);
 });
 
+test("splitting preserves every space and refuses a cursor inside a grapheme", async () => {
+  const { createStructuralSegmentController } = await loadFactory();
+  const row = {
+    id: "s1",
+    projectId: "p1",
+    documentId: "d1",
+    index: 0,
+    documentIndex: 0,
+    source: "First  second",
+    target: "  Üç  dört  ",
+    status: "draft",
+    targetHistory: [],
+    revision: 1,
+    structure: { type: "paragraph", paragraphIndex: 0 }
+  };
+  const item = createHarness(createStructuralSegmentController, { segments: [row], cursor: 5 });
+  await item.controller.split();
+  assert.equal(item.segments().length, 2);
+  assert.equal(
+    item
+      .segments()
+      .map((s) => s.target)
+      .join(""),
+    row.target
+  );
+  assert.equal(
+    item
+      .segments()
+      .map((s) => s.source)
+      .join(""),
+    row.source
+  );
+  assert.equal(item.segments()[1].structure.joinedToPrevious, true);
+  for (const target of ["  e\u0301 reste", "  🪐 planet"]) {
+    const unsafe = createHarness(createStructuralSegmentController, { segments: [{ ...row, target }], cursor: 3 });
+    assert.equal(await unsafe.controller.split(), null);
+    assert.equal(unsafe.segments().length, 1);
+    assert.equal(unsafe.segments()[0].target, target);
+  }
+});
+
 test("split flushes pending saves, records stable IDs, normalizes order, selects the created segment, and restores Undo", async () => {
   const { createStructuralSegmentController } = await loadFactory();
   const harness = createHarness(createStructuralSegmentController);

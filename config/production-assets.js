@@ -21,6 +21,11 @@
     "src/ui/workspace-shell.css",
     "src/ui/editor-workbench.css",
     "src/ui/workspace-tools.css",
+    "src/ui/spelling.css",
+    "src/ui/spelling-live.css",
+    "src/styles/productivity.css",
+    "src/styles/productivity-context.css",
+    "src/styles/productivity-review.css",
     "manifest.webmanifest",
     "service-worker.js",
     "config/production-assets.js",
@@ -40,12 +45,14 @@
     "LICENSE",
     "NOTICE",
     "docs/mediabunny-LICENSE.txt",
+    "docs/hunspell-LICENSE.txt",
     "src/vendor/package-exchange-THIRD_PARTY_NOTICES.txt",
     "src/vendor/package-exchange-PROVENANCE.json"
   ]);
   const webDistributionAssets = Object.freeze([
     ...offlineAssets,
     "docs/beginner-guide/LoopCAT-Beginners-Guide.docx",
+    "docs/spelling.md",
     "og.png",
     "package.json",
     "scripts/opus-cat-web-bridge.cjs",
@@ -53,7 +60,7 @@
   ]);
 
   return Object.freeze({
-    appVersion: "0.0.4-dev.20261210.1",
+    appVersion: "0.0.4-dev.20261212.1",
     contractVersion: 1,
     runtimeAssets,
     offlineAssets,

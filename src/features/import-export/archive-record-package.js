@@ -1,5 +1,7 @@
 import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js";
 import { separateAssets, combineAssets, digest, externalAsset } from "./record-assets.js";
+import { verifyResourceOriginals } from "./resource-originals.js";
+import { verifyDocumentOriginals } from "./document-fidelity.js";
 const CHUNK = 4 * 1024 * 1024;
 const MAX_RECORD = 64 * 1024 * 1024;
 const LIMIT = 32 * 1024 * 1024 * 1024;
@@ -106,6 +108,9 @@ export async function writeRecordPackage(
     for await (const record of objectRecords(value)) {
       signal?.throwIfAborted();
       if (!RECORD_STORES.has(record.store)) throw new Error("Unsupported archive record store.");
+      if (record.store === "resources") await verifyResourceOriginals(record.value);
+      if (["metadata", "projects", "documentVersions"].includes(record.store))
+        await verifyDocumentOriginals(record.value);
       const separated = await separateAssets(record.value, savePart, signal);
       const bytes = encoder.encode(JSON.stringify({ store: record.store, ...separated }) + "\n");
       if (bytes.length > MAX_RECORD)
@@ -248,6 +253,9 @@ export async function readRecordPackage(
           },
           { signal }
         );
+    if (!verifyOnly && record.store === "resources") await verifyResourceOriginals(value);
+    if (!verifyOnly && ["metadata", "projects", "documentVersions"].includes(record.store))
+      await verifyDocumentOriginals(value);
     if (record.store === "metadata") {
       if (metadata) throw new Error("Duplicate archive metadata.");
       metadata = value;

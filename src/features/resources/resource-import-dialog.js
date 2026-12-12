@@ -8,7 +8,7 @@ export async function openResourceImportDialog({
   onBusyChange = (_busy) => {}
 }) {
   const { node, button, field, select, dialog, t } = ui;
-  const resources = (await storage.getAll("resources")).filter(
+  const resources = (await (storage.readResourceSummaries?.() || storage.getAll("resources"))).filter(
     (item) => item.type === (type === "tm" ? "tm" : "termbase") && !item.archived
   );
   const destination = select(
@@ -20,8 +20,18 @@ export async function openResourceImportDialog({
   const name = node("input", { value: resource?.name || "", required: true });
   const source = node("input", { value: resource?.sourceLang || "", list: "languageOptions", placeholder: "en" });
   const target = node("input", { value: resource?.targetLang || "", list: "languageOptions", placeholder: "tr" });
-  const file = node("input", { type: "file", accept: type === "tm" ? ".tmx" : ".tbx,.csv,.tsv,.xlsx" });
+  const file = node("input", { type: "file", accept: type === "tm" ? ".tmx" : ".tbx,.csv,.tsv,.txt,.xlsx" });
   const message = node("p", { role: "status", "aria-live": "polite" });
+  const encodings = /** @type {any} */ (globalThis).CatHan?.encoding?.TEXT_ENCODING_OPTIONS || [
+    ["auto", "Auto"],
+    ["utf-8", "UTF-8"],
+    ["utf-16le", "UTF-16 LE"],
+    ["utf-16be", "UTF-16 BE"]
+  ];
+  const encoding = select("Encoding", encodings, "auto");
+  const encodingField = field("Encoding", encoding);
+  const sheetArea = node("div");
+  let sheetName = "";
   const previewArea = node("div", { className: "resource-import-preview" });
   const mappingArea = node("div", { className: "resource-fields" });
   let preview = null;
@@ -37,6 +47,15 @@ export async function openResourceImportDialog({
     "div",
     { className: "resource-dialog-form" },
     field("File", file),
+    encodingField,
+    sheetArea,
+    node(
+      "p",
+      {},
+      t(
+        "Only the selected language pair enters the library. The complete original travels with shared project packages."
+      )
+    ),
     field("Destination", destination),
     node(
       "div",
@@ -65,13 +84,16 @@ export async function openResourceImportDialog({
   view.addEventListener("close", () => {
     revision++;
   });
-  for (const input of [name, source, target, file])
+  for (const input of [name, source, target, file, encoding])
     input.addEventListener("input", () => {
       revision++;
       preview = null;
       apply.disabled = true;
     });
   file.addEventListener("change", () => {
+    sheetArea.replaceChildren();
+    sheetName = "";
+    encodingField.hidden = /\.xlsx$/i.test(file.files?.[0]?.name || "");
     mapping = undefined;
     mappingArea.replaceChildren();
     if (!name.value) name.value = file.files?.[0]?.name.replace(/\.[^.]+$/, "") || "";
@@ -106,6 +128,8 @@ export async function openResourceImportDialog({
         name: name.value.trim(),
         sourceLang: ui.languageInput.normalizeElement(source),
         targetLang: ui.languageInput.normalizeElement(target),
+        encoding: encoding.value === "auto" ? "" : encoding.value,
+        sheetName,
         mapping
       });
       if (requestRevision !== revision || !view.isConnected) return;
@@ -113,6 +137,25 @@ export async function openResourceImportDialog({
       if (!source.value) source.value = preview.sourceLang || "";
       if (!target.value) target.value = preview.targetLang || "";
       if (!name.value) name.value = preview.name || "";
+      if (preview.sheetNames?.length && !sheetArea.children.length) {
+        sheetName = preview.sheetName;
+        const sheet = select(
+          "Worksheet",
+          preview.sheetNames.map((name) => [name, name]),
+          sheetName,
+          { literalChoices: true }
+        );
+        sheet.addEventListener("change", () => {
+          revision++;
+          sheetName = sheet.value;
+          mapping = undefined;
+          preview = null;
+          mappingArea.replaceChildren();
+          previewArea.replaceChildren();
+          apply.disabled = true;
+        });
+        sheetArea.append(field("Worksheet", sheet));
+      }
       if (preview.columns?.length && !mappingArea.children.length) {
         mapping = { ...preview.mapping };
         for (const [key, label] of [
@@ -191,6 +234,7 @@ export async function openResourceImportDialog({
           `${preview.total} ${t("entries")} · ${preview.duplicates?.exact || 0} ${t("exact duplicates")} · ${preview.invalid || 0} ${t("invalid entries")}`
         ),
         node("p", {}, `${t("Detected languages")}: ${(preview.detectedLanguages || []).join(" · ") || "—"}`),
+        preview.encoding && node("p", {}, t("Encoding") + " · " + preview.encoding),
         node(
           "p",
           { className: "muted" },

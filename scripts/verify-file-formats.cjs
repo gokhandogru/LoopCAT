@@ -3,6 +3,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const checks = [
+  ["--test", "tests/unit/document-fidelity.test.cjs", "tests/unit/delivery-export-controller.test.cjs", "tests/unit/resource-original-files.test.cjs", "tests/unit/resource-original-packages.test.cjs", "tests/unit/upgrade-rollback.test.cjs"],
+  ["scripts/verify-document-fidelity.cjs"],
+  ["scripts/verify-edit-fidelity.cjs"],
   ["--test", "tests/unit/bilingual-format-resources.test.cjs", "tests/unit/software-format-roundtrip.test.cjs", "tests/unit/po-placeholders.test.cjs", "tests/unit/po-export-placeholders.test.cjs", "tests/unit/tbx-concept-metadata.test.cjs", "tests/unit/localization-download-mime-type-service.test.cjs"],
   ["scripts/web-text-format-review.cjs"],
   ["scripts/verify-native-export-integrity.cjs"],

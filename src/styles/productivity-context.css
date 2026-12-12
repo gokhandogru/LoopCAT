@@ -1,0 +1,276 @@
+/* Document reading and localization context share the full and compact inspector. */
+#editorView #openSegmentContext {
+  flex: none;
+  height: auto;
+  min-height: 26px;
+  min-width: 0;
+  max-width: 44%;
+  padding: 3px var(--space-2);
+  line-height: 1.25;
+  border-color: transparent;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#editorView #openSegmentContext:hover {
+  border-color: var(--color-accent);
+}
+#openSegmentContext[hidden],
+#segmentContextRoot[hidden],
+#segmentContextRoot [hidden],
+#segmentContextRoot :is(.context-feedback, .context-meta, .context-notes, .context-hint):empty {
+  display: none !important;
+}
+#segmentContextRoot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  border-block-end: 1px solid var(--color-line);
+}
+#segmentContextRoot :is(h2, p) {
+  margin: 0;
+}
+#segmentContextRoot .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#segmentContextRoot :is(.context-controls, .context-form, .context-counter) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 6px;
+  align-items: center;
+}
+#segmentContextRoot .context-controls:has(> label[hidden]) {
+  grid-template-columns: 1fr;
+}
+#segmentContextRoot :is(label, input, select) {
+  min-width: 0;
+  width: 100%;
+}
+#segmentContextRoot :is(input, select) {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-control-line);
+  background-color: var(--color-input);
+  color: var(--color-text);
+  min-height: 30px;
+  padding-block: 3px;
+  font: inherit;
+}
+#segmentContextRoot select {
+  text-overflow: ellipsis;
+}
+#segmentContextRoot button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  white-space: normal;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+#segmentContextRoot button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+#segmentContextRoot :is(.context-hint, .context-detail, small, .context-feedback) {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+#segmentContextRoot .context-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 31%) minmax(0, 1fr);
+  gap: 8px;
+  padding-block: 2px;
+}
+#segmentContextRoot .context-detail bdi {
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+  color: var(--color-text);
+}
+#segmentContextRoot .context-viewport {
+  position: relative;
+  height: clamp(14rem, 36vh, 32rem);
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+#segmentContextRoot .context-block {
+  display: flow-root;
+  padding-block: 1px;
+  font-size: var(--font-size-md);
+  line-height: 1.55;
+}
+#segmentContextRoot .context-row {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0;
+  border-inline-start: 3px solid transparent;
+  background: transparent;
+  color: var(--color-text);
+  border-radius: 0;
+  text-align: start;
+  white-space: pre-wrap;
+}
+#segmentContextRoot .context-row:disabled {
+  opacity: 1;
+  cursor: default;
+  color: var(--color-disabled);
+}
+#segmentContextRoot .context-row:hover:enabled {
+  background: var(--color-hover);
+}
+#segmentContextRoot .context-row[aria-current="true"] {
+  border-inline-start-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+#segmentContextRoot .context-number,
+#segmentContextRoot .context-block-label {
+  display: inline-block;
+  margin-inline-end: 6px;
+  color: var(--color-text-muted);
+  font: 500 11px/1.5 var(--font-mono);
+  direction: ltr;
+}
+#segmentContextRoot .context-block > .context-block-label {
+  padding-inline: var(--space-2);
+}
+#segmentContextRoot .context-source ~ span {
+  display: block;
+  padding-block-start: 3px;
+}
+#segmentContextRoot .context-source:has(+ span),
+#segmentContextRoot .context-fallback {
+  color: var(--color-text-muted);
+}
+#segmentContextRoot .context-fallback {
+  font-style: italic;
+}
+#segmentContextRoot .context-heading {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+}
+#segmentContextRoot .context-paragraph {
+  padding-block: var(--space-1);
+}
+#segmentContextRoot .context-table-line {
+  display: flex;
+  overflow-x: auto;
+  border-block: 1px solid var(--color-line);
+  align-items: stretch;
+  font-size: var(--font-size-sm);
+}
+#segmentContextRoot .context-cell {
+  flex: 1 0 7rem;
+  padding: 2px;
+  border-inline-end: 1px solid var(--color-line);
+  background: var(--color-surface-subtle);
+}
+#segmentContextRoot .context-slide-page {
+  width: 100%;
+  position: relative;
+  border: 1px solid var(--color-control-line);
+  background: var(--color-surface-subtle);
+  overflow: hidden;
+}
+#segmentContextRoot .context-box {
+  position: absolute;
+  overflow: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  font-size: var(--font-size-xs);
+}
+#segmentContextRoot .context-box .context-row {
+  padding: 1px 2px;
+  min-height: 0;
+}
+#segmentContextRoot .context-box .context-number {
+  display: none;
+}
+#segmentContextRoot :is(.context-images, .context-image-list, .context-shot) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+#segmentContextRoot .context-picture {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  cursor: crosshair;
+}
+#segmentContextRoot .context-picture img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+#segmentContextRoot .context-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--color-danger);
+  border: 2px solid var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-text);
+  pointer-events: none;
+}
+#segmentContextRoot .context-counter {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+}
+#segmentContextRoot .context-counter > div {
+  padding: 5px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-sm);
+}
+#segmentContextRoot .context-counter bdi {
+  display: block;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#segmentContextRoot .context-counter > :is(strong, small),
+#segmentContextRoot .context-form > small {
+  grid-column: 1 / -1;
+}
+#segmentContextRoot .context-counter strong {
+  color: var(--color-danger);
+}
+#editorView #openSegmentContext[data-over="true"],
+#segmentContextRoot .context-counter > [data-over="true"] {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+#segmentContextRoot summary {
+  cursor: pointer;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+#segmentContextRoot .context-form {
+  padding-top: var(--space-2);
+  align-items: end;
+}
+#segmentContextRoot .context-form label {
+  display: grid;
+  gap: var(--space-1);
+}

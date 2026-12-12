@@ -66,11 +66,14 @@ export function createQaResultsController(options) {
   }
 
   let filter = "";
+  let page = 0;
+  const pageSize = 100;
   let completedChecks;
 
   function clear() {
     // QA, delivery and report runs publish a new result array before resetting the filter.
     completedChecks = session.getQaChecks();
+    page = 0;
     filter = "";
   }
 
@@ -116,6 +119,7 @@ export function createQaResultsController(options) {
     allButton.ariaPressed = String(!filter);
     allButton.textContent = localization.source("All {value1}", { value1: qaChecks.length });
     allButton.addEventListener("click", () => {
+      page = 0;
       filter = "";
       render("");
     });
@@ -128,6 +132,7 @@ export function createQaResultsController(options) {
       button.ariaPressed = String(filter === type);
       button.textContent = `${localization.source(QA_TYPE_LABELS.get(type) || type)} ${count}`;
       button.addEventListener("click", () => {
+        page = 0;
         filter = filter === type ? "" : type;
         render(type);
       });
@@ -140,7 +145,26 @@ export function createQaResultsController(options) {
       fragment.append(notice);
     }
     fragment.append(summaryWrap);
-    checks.slice(0, 100).forEach((check) => {
+    const lastPage = Math.max(0, Math.ceil(checks.length / pageSize) - 1);
+    page = Math.min(page, lastPage);
+    if (lastPage) {
+      for (const [direction, label] of [
+        [-1, "Previous page"],
+        [1, "Next page"]
+      ]) {
+        const pager = dom.createElement("button");
+        pager.type = "button";
+        pager.disabled = page + Number(direction) < 0 || page + Number(direction) > lastPage;
+        pager.textContent = localization.source(String(label)) + " · " + (page + 1) + "/" + (lastPage + 1);
+        pager.addEventListener("click", () => {
+          page += Number(direction);
+          render();
+          root.scrollTop = 0;
+        });
+        summaryWrap.append(pager);
+      }
+    }
+    checks.slice(page * pageSize, (page + 1) * pageSize).forEach((check) => {
       const card = dom.createElement("article");
       card.className = "qa-card";
       const hint = fixHint(check);

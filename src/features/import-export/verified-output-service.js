@@ -1,7 +1,7 @@
 import { readArchive } from "./archive-worker-client.js";
 
 export function createVerifiedOutputService(window) {
-  async function choose(filename, mime, { verification = "archive" } = {}) {
+  async function choose(filename, mime, { verification = "archive", expectedDigest = undefined } = {}) {
     const desktop = window.LoopCATDesktop;
     if (desktop?.beginExport) {
       const session = await desktop.beginExport({ filename });
@@ -14,7 +14,7 @@ export function createVerifiedOutputService(window) {
             await desktop.writeExportChunk({ id: session.id, bytes: bytes.slice(offset, offset + 1024 * 1024) });
         },
         async close() {
-          result = await desktop.finishExport({ id: session.id });
+          result = await desktop.finishExport({ id: session.id, expectedDigest });
         },
         async abort() {
           await desktop.abortExport({ id: session.id });

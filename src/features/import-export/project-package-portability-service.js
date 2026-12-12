@@ -1,3 +1,5 @@
+import { remapResourceOriginals, verifyResourceOriginals } from "./resource-originals.js";
+
 /**
  * Owns project-package validation delegation, preserved-structure detection,
  * portable cloning, copy naming, record-ID collision policy, and import
@@ -19,6 +21,22 @@ export function createProjectPackagePortabilityService(options) {
   const records = options?.records;
   const ids = options?.ids;
   const projects = options?.projects;
+  function remapEditorLinks(project, segments, oldRows, copy) {
+    const ids = new Map(segments.map((row, i) => [oldRows[i].id, row.id]));
+    if (copy) delete project.wordReviews;
+    if (project.contextReferences)
+      project.contextReferences = project.contextReferences
+        .filter((ref) => ids.has(ref.segmentId))
+        .map((ref) => ({ ...ref, segmentId: ids.get(ref.segmentId) }));
+    if (project.contextLimits?.bySegment)
+      project.contextLimits.bySegment = Object.fromEntries(
+        Object.entries(project.contextLimits.bySegment)
+          .filter(([id]) => ids.has(id))
+          .map(([id, value]) => [ids.get(id), value])
+      );
+    for (const row of segments)
+      if (row.reuseOrigin?.seedId) row.reuseOrigin.seedId = ids.get(row.reuseOrigin.seedId) || "";
+  }
   const clock = options?.clock;
 
   if (
@@ -41,6 +59,7 @@ export function createProjectPackagePortabilityService(options) {
   function hasOriginalLocalizationStructure(structure) {
     return Boolean(
       structure?.source ||
+      structure?.originalFile?.bytesBase64 ||
       structure?.sourceLines ||
       structure?.sourceJson !== undefined ||
       structure?.rows ||
@@ -249,6 +268,7 @@ export function createProjectPackagePortabilityService(options) {
           }));
     };
     const packagedResources = pkg.resources || {};
+    for (const resource of packagedResources.resources || []) await verifyResourceOriginals(resource);
     const modernResourceGraph = ["resources", "tmContributions", "termConcepts", "termDesignations"].some((field) =>
       Object.hasOwn(packagedResources, field)
     );
@@ -279,6 +299,7 @@ export function createProjectPackagePortabilityService(options) {
         ...remapRecordId(segment, "segment", segmentIds, reservedSegmentIds, importAsCopy),
         projectId: project.id
       }));
+      remapEditorLinks(project, segments, pkg.segments, importAsCopy);
       const activityEvents = (pkg.activityEvents || []).map((event) => ({
         ...remapRecordId(event, "activity", activityIds, reservedActivityIds, importAsCopy),
         projectId: project.id
@@ -338,6 +359,7 @@ export function createProjectPackagePortabilityService(options) {
     const reservedDesignationIds = new Set();
     const resourceIdMap = new Map();
     const tmEntryIdMap = new Map();
+    const termIdMap = new Map();
     const segmentIdMap = new Map();
     const conceptIdMap = new Map();
     const segments = (pkg.segments || [])
@@ -354,14 +376,34 @@ export function createProjectPackagePortabilityService(options) {
       ...remapRecordId(event, "activity", activityIds, reservedActivityIds, importAsCopy),
       projectId: project.id
     }));
+    remapEditorLinks(project, segments, pkg.segments, importAsCopy);
     const existingResourceById = new Map((existingResources || []).map((resource) => [resource.id, resource]));
     const copiedResourceNames = new Map();
+    const editedResources = new Set();
+    for (const [incomingRows, localRows] of [
+      [packagedResources.tmEntries, existingTmEntries],
+      [packagedResources.terms, existingTerms]
+    ]) {
+      const local = new Map((localRows || []).map((row) => [row.id, row]));
+      for (const row of incomingRows || []) {
+        const other = local.get(row.id);
+        if (other && comparableRecord(other) !== comparableRecord(row)) editedResources.add(row.resourceId);
+      }
+    }
     const stableResources = (packagedResources.resources || []).map((resource) => {
       const incoming = cloneRecord(resource);
       const oldId = String(incoming.id || "");
       const existing = existingResourceById.get(oldId);
       let next = incoming;
-      if (importAsCopy && copiedAssignmentResources.has(oldId)) {
+      // Reusing an unrelated or differently edited local resource would attach
+      // portable occurrence links to the wrong translations. Fork that graph.
+      const forkOriginals =
+        incoming.originalFiles?.length &&
+        (importAsCopy ||
+          (existing &&
+            (editedResources.has(oldId) ||
+              JSON.stringify(incoming.originalFiles) !== JSON.stringify(existing.originalFiles))));
+      if ((importAsCopy && copiedAssignmentResources.has(oldId)) || forkOriginals) {
         const name = `${incoming.name} (copy ${project.id})`;
         next = { ...incoming, id: ids.make("resource"), name, cachedName: name };
         copiedResourceNames.set(oldId, name);
@@ -418,29 +460,36 @@ export function createProjectPackagePortabilityService(options) {
       conceptIdMap,
       (concept) => ({ ...concept, resourceId: resourceIdMap.get(concept.resourceId) || concept.resourceId })
     );
-    const terms = remapPackageRecords(
-      packagedResources.terms,
-      "term",
-      existingTerms,
-      reservedTermIds,
-      new Map(),
-      (term) => ({
-        ...term,
-        resourceId: resourceIdMap.get(term.resourceId) || term.resourceId,
-        ...(copiedResourceNames.has(term.resourceId) ? { termBaseName: copiedResourceNames.get(term.resourceId) } : {}),
-        conceptId: conceptIdMap.get(term.conceptId) || term.conceptId
-      })
-    );
+    const designationIdMap = new Map();
     const termDesignations = remapPackageRecords(
       packagedResources.termDesignations,
       "designation",
       existingTermDesignations,
       reservedDesignationIds,
-      new Map(),
+      designationIdMap,
       (designation) => ({
         ...designation,
         resourceId: resourceIdMap.get(designation.resourceId) || designation.resourceId,
         conceptId: conceptIdMap.get(designation.conceptId) || designation.conceptId
+      })
+    );
+    const terms = remapPackageRecords(
+      packagedResources.terms,
+      "term",
+      existingTerms,
+      reservedTermIds,
+      termIdMap,
+      (term) => ({
+        ...term,
+        resourceId: resourceIdMap.get(term.resourceId) || term.resourceId,
+        ...(copiedResourceNames.has(term.resourceId) ? { termBaseName: copiedResourceNames.get(term.resourceId) } : {}),
+        conceptId: conceptIdMap.get(term.conceptId) || term.conceptId,
+        ...(term.sourceDesignationId
+          ? { sourceDesignationId: designationIdMap.get(term.sourceDesignationId) || term.sourceDesignationId }
+          : {}),
+        ...(term.targetDesignationId
+          ? { targetDesignationId: designationIdMap.get(term.targetDesignationId) || term.targetDesignationId }
+          : {})
       })
     );
     const tmContributions = remapPackageRecords(
@@ -457,6 +506,21 @@ export function createProjectPackagePortabilityService(options) {
         resourceId: resourceIdMap.get(contribution.resourceId) || contribution.resourceId
       })
     );
+    const entryMaps = new Map();
+    for (const [rows, mapped] of [
+      [packagedResources.tmEntries, tmEntryIdMap],
+      [packagedResources.terms, termIdMap]
+    ]) {
+      for (const row of rows || []) {
+        if (!entryMaps.has(row.resourceId)) entryMaps.set(row.resourceId, new Map());
+        entryMaps.get(row.resourceId).set(row.id, mapped.get(row.id));
+      }
+    }
+    for (const [index, original] of (packagedResources.resources || []).entries()) {
+      const resource = stableResources[index];
+      if (!original.originalFiles?.length || existingResourceById.has(resource.id)) continue;
+      stableResources[index] = remapResourceOriginals(resource, entryMaps.get(original.id) || new Map());
+    }
     if (
       !importAsCopy &&
       pkg.assignmentRecords?.length &&

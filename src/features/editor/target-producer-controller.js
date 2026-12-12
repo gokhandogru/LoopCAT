@@ -157,13 +157,40 @@ export function createTargetProducerController(options) {
 
   function insertTmTarget(target, insertOptions = {}) {
     const channel = insertOptions.channel === "concordance" ? "concordance" : "match";
+    const segment = currentSegment();
+    if (
+      !segment ||
+      segment.locked ||
+      segment.isLocked ||
+      segment.readOnly ||
+      segment.readonly ||
+      segment.status === "locked" ||
+      segment.status === "confirmed" ||
+      segment.reviewState === "reviewed"
+    ) {
+      return Promise.resolve(null);
+    }
+    let targetSelection = null;
+    if (insertOptions.atCaret) {
+      const current = String(segment.target || "");
+      const selected = insertOptions.selection ||
+        selection.active(segment) || { start: current.length, end: current.length };
+      if (selected.start < 0 || selected.end < selected.start || selected.end > current.length)
+        return Promise.resolve(null);
+      const end = selected.start + target.length;
+      target = current.slice(0, selected.start) + target + current.slice(selected.end);
+      targetSelection = { start: end, end };
+    }
     return run({
       createCommand: commands.createTmTarget,
       target,
+      targetSelection,
       reason: "insert-target",
       provenance: {
         origin: "translation-memory",
         channel,
+        ...(insertOptions.atCaret ? { insertion: "selection" } : {}),
+        ...(insertOptions.repaired ? { repaired: true } : {}),
         ...(insertOptions.resourceId ? { resourceId: String(insertOptions.resourceId) } : {})
       }
     });

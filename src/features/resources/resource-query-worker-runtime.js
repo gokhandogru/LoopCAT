@@ -52,17 +52,44 @@ async function openDatabase() {
   return database;
 }
 
+// An IndexedDB secondary-index getAll must look up each matching object by
+// primary key. For large, densely stored imports a sequential range read is
+// cheaper. Keep every read (including the bounds) in the metadata snapshot.
+async function readResourceRows(store, resourceId) {
+  const index = store.index("resourceId");
+  const only = IDBKeyRange.only(resourceId);
+  const rows = await requestValue(index.getAll(only, 128));
+  if (rows.length < 128) return rows;
+  const last = await requestValue(index.openKeyCursor(only, "prev"));
+  const end = last.primaryKey;
+  let after = rows.at(-1).id;
+  const size = 2048;
+  while (indexedDB.cmp(after, end) < 0) {
+    const batch = await requestValue(store.getAll(IDBKeyRange.bound(after, end, true), size));
+    const before = rows.length;
+    for (const row of batch) if (row.resourceId === resourceId) rows.push(row);
+    if (batch.length < size) break;
+    after = batch.at(-1).id;
+    // Interleaved keys can make a sequential read far larger than the
+    // resource. Stop scanning and use the exact index in that case.
+    if (rows.length - before < size / 2 && indexedDB.cmp(after, end) < 0) return requestValue(index.getAll(only));
+  }
+  return rows;
+}
+
 async function snapshot(input) {
   const db = await openDatabase();
   const store = input.type === "tm" ? "tmEntries" : "terms";
   const transaction = db.transaction([store, "appMeta", "resources"], "readonly");
   const meta = transaction.objectStore("appMeta");
-  const [generationRecord, epoch, resource] = await Promise.all([
+  const [generationRecord, epoch, resourceKey] = await Promise.all([
     requestValue(meta.get(`resource-generation:${input.resourceId}`)),
     requestValue(meta.get("catalog-epoch")),
-    requestValue(transaction.objectStore("resources").get(input.resourceId))
+    // Resource records can include the full source files. A page, search or
+    // filter needs only proof that the resource still exists in this snapshot.
+    requestValue(transaction.objectStore("resources").getKey(input.resourceId))
   ]);
-  if (!resource) throw new Error("This resource no longer exists.");
+  if (resourceKey === undefined) throw new Error("This resource no longer exists.");
   const generation = `${Number(generationRecord?.value || 0)}:${epoch?.value || ""}`;
   const key = `${input.type}:${input.resourceId}`;
   if (cached?.key === key && cached.generation === generation) return cached;
@@ -71,9 +98,7 @@ async function snapshot(input) {
   // the same memory. Every caller still applies its own cancellation/query.
   if (loading?.key === loadKey) return loading.promise;
   const epochAtStart = cacheEpoch;
-  const promise = requestValue(
-    transaction.objectStore(store).index("resourceId").getAll(IDBKeyRange.only(input.resourceId))
-  )
+  const promise = readResourceRows(transaction.objectStore(store), input.resourceId)
     .then((rows) => {
       const snapshot = { key, generation, rows };
       if (epochAtStart === cacheEpoch) {

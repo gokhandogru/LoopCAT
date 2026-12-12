@@ -1,6 +1,12 @@
 import { resourcePairKey, resourceSourceKey } from "./resource-query-core.js";
 
-const MAX_FILE_BYTES = 150 * 1024 * 1024;
+import {
+  decodeResource,
+  retainOriginalBytes,
+  MAX_RESOURCE_FILE_BYTES as MAX_FILE_BYTES
+} from "./resource-file-codec.js";
+import { parseDelimitedTable, readWorkbookRows } from "./resource-original-table.js";
+import { exportResourceOriginal, recoveryFile } from "./resource-original-export.js";
 const pause = () =>
   new Promise((resolve) => {
     setTimeout(resolve, 0);
@@ -26,135 +32,7 @@ const FIELD_ALIASES = {
 };
 
 export function readDelimitedResourceRows(text, fileName = "") {
-  const firstLine = String(text).split(/\r?\n/, 1)[0];
-  const delimiter =
-    /\.tsv$/i.test(fileName) || firstLine.includes("\t")
-      ? "\t"
-      : (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
-        ? ";"
-        : ",";
-  const rows = [];
-  let row = [],
-    value = "",
-    quoted = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (char === '"') {
-      if (quoted && text[index + 1] === '"') {
-        value += '"';
-        index += 1;
-      } else if (quoted || !value.length) quoted = !quoted;
-      else value += char;
-    } else if (!quoted && char === delimiter) {
-      row.push(value);
-      value = "";
-    } else if (!quoted && (char === "\n" || char === "\r")) {
-      if (char === "\r" && text[index + 1] === "\n") index += 1;
-      row.push(value);
-      if (row.some((cell) => clean(cell))) rows.push(row);
-      row = [];
-      value = "";
-    } else value += char;
-  }
-  if (quoted) throw new Error("The term list contains an unclosed quoted field.");
-  row.push(value);
-  if (row.some((cell) => clean(cell))) rows.push(row);
-  if (rows[0]?.[0]) rows[0][0] = rows[0][0].replace(/^\uFEFF/, "");
-  return rows;
-}
-
-function xmlDocument(text, label) {
-  if (/<!DOCTYPE/i.test(text)) throw new Error(`${label} must not contain a document type declaration.`);
-  const host = /** @type {any} */ (globalThis);
-  const trusted = host.CatHan?.appRuntime?.safeHtml?.trusted?.(text) || text;
-  const document = new DOMParser().parseFromString(trusted, "application/xml");
-  if (document.getElementsByTagName("parsererror").length) throw new Error(`Could not parse ${label}.`);
-  return document;
-}
-
-function decodeWorkbookText(value) {
-  return String(value || "").replace(/_x([0-9a-f]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
-}
-
-function workbookStringText(element) {
-  const children = Array.from(element?.children || []);
-  const text =
-    children
-      .filter((child) => child.localName === "t")
-      .map((child) => child.textContent || "")
-      .join("") ||
-    children
-      .filter((child) => child.localName === "r")
-      .map((run) =>
-        Array.from(run.children)
-          .filter((child) => child.localName === "t")
-          .map((child) => child.textContent || "")
-          .join("")
-      )
-      .join("");
-  return decodeWorkbookText(text);
-}
-
-function workbookPartPath(target) {
-  if (!target || target.includes("\\") || target.split("/").includes(".."))
-    throw new Error("The worksheet path is invalid.");
-  return target.startsWith("/") ? target.slice(1) : target.startsWith("xl/") ? target : `xl/${target}`;
-}
-
-async function readWorkbookRows(file) {
-  const { readEntries } = await import("../import-export/archive-adapter.js");
-  const entries = await readEntries(await file.arrayBuffer(), { maxBytes: MAX_FILE_BYTES });
-  const decoder = new TextDecoder();
-  const content = (path) => (entries.has(path) ? decoder.decode(entries.get(path).data) : "");
-  const workbook = xmlDocument(content("xl/workbook.xml"), "Excel workbook");
-  const relationships = xmlDocument(content("xl/_rels/workbook.xml.rels"), "Excel workbook relationships");
-  const first = workbook.getElementsByTagNameNS("*", "sheet")[0];
-  if (!first) throw new Error("No worksheet was found in the Excel workbook.");
-  const relationId = Array.from(first.attributes).find((attribute) => attribute.localName === "id")?.value;
-  const relation = Array.from(relationships.getElementsByTagNameNS("*", "Relationship")).find(
-    (item) => item.getAttribute("Id") === relationId
-  );
-  if (!relation || relation.getAttribute("TargetMode") === "External")
-    throw new Error("The first worksheet is not stored in the workbook.");
-  const target = relation.getAttribute("Target") || "";
-  const path = workbookPartPath(target);
-  if (!entries.has(path)) throw new Error("The first worksheet could not be read.");
-  const sharedRelation = Array.from(relationships.getElementsByTagNameNS("*", "Relationship")).find(
-    (item) => item.getAttribute("TargetMode") !== "External" && /\/sharedStrings$/.test(item.getAttribute("Type") || "")
-  );
-  const sharedText = content(
-    sharedRelation ? workbookPartPath(sharedRelation.getAttribute("Target")) : "xl/sharedStrings.xml"
-  );
-  const shared = sharedText
-    ? Array.from(xmlDocument(sharedText, "Excel shared strings").getElementsByTagNameNS("*", "si"), workbookStringText)
-    : [];
-  const sheet = xmlDocument(content(path), "Excel worksheet");
-  const rows = [];
-  for (const rowElement of Array.from(sheet.getElementsByTagNameNS("*", "row"))) {
-    const row = [];
-    for (const cell of Array.from(rowElement.getElementsByTagNameNS("*", "c"))) {
-      const letters = cell.getAttribute("r")?.match(/^[A-Z]+/i)?.[0];
-      const index = letters
-        ? Array.from(letters.toUpperCase()).reduce((number, letter) => number * 26 + letter.charCodeAt(0) - 64, 0) - 1
-        : row.length;
-      if (index > 16383) throw new Error("The worksheet contains an invalid column reference.");
-      if (cell.getElementsByTagNameNS("*", "f").length) {
-        row[index] = "";
-        continue;
-      }
-      const value = cell.getElementsByTagNameNS("*", "v")[0]?.textContent || "";
-      if (cell.getAttribute("t") === "s" && (!/^\d+$/.test(value.trim()) || Number(value) >= shared.length))
-        throw new Error("Excel cell has an invalid shared-string reference.");
-      row[index] =
-        cell.getAttribute("t") === "s"
-          ? shared[Number(value)]
-          : cell.getAttribute("t") === "inlineStr"
-            ? workbookStringText(cell.getElementsByTagNameNS("*", "is")[0])
-            : decodeWorkbookText(value);
-    }
-    if (row.some((cell) => clean(cell))) rows.push(row);
-  }
-  return { rows, sheetName: first.getAttribute("name") || "" };
+  return parseDelimitedTable(text, fileName).rows;
 }
 
 function inferredMapping(rows, options) {
@@ -180,87 +58,52 @@ function inferredMapping(rows, options) {
   return { ...result, ...options.mapping };
 }
 
-async function textFile(file) {
-  if (typeof file.arrayBuffer !== "function") return file.text();
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const encoding =
-    bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
-  return new TextDecoder(encoding).decode(buffer);
-}
-
 function xmlLanguages(text) {
+  const pattern = /<(?:[\w.-]+:)?(?:tuv|langset|langsec)\s[^>]*?(?:xml:lang|\blang)\s*=\s*["']([^"']+)["']/gi;
+  const xml = text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g, "");
   return [
-    ...new Set(
-      Array.from(text.matchAll(/(?:xml:lang|\blang)\s*=\s*["']([^"']+)["']/gi), (match) => match[1]).filter(
-        (language) => language !== "*all*"
-      )
-    )
+    ...new Set(Array.from(xml.matchAll(pattern), (match) => match[1]).filter((language) => language !== "*all*"))
   ];
 }
 
-function selectedLanguageUnits(text, format, sourceLang, targetLang) {
-  const names = format === "tmx" ? "tu" : "termEntry|conceptEntry";
-  const blocks = new RegExp(`<((?:[\\w.-]+:)?(?:${names}))\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, "gi");
-  const canonical = (language) => clean(language).replaceAll("_", "-").toLowerCase();
-  let total = 0;
-  const filtered = text.replace(blocks, (block) => {
-    total += 1;
-    const languages = xmlLanguages(block).map(canonical);
-    const source = canonical(sourceLang),
-      target = canonical(targetLang);
-    const pick = (expected, excluded = -1) => {
-      const exact = languages.findIndex((language, index) => index !== excluded && language === expected);
-      return exact >= 0
-        ? exact
-        : languages.findIndex(
-            (language, index) => index !== excluded && language.split("-")[0] === expected.split("-")[0]
-          );
-    };
-    const sourceIndex = pick(source);
-    return sourceIndex >= 0 && pick(target, sourceIndex) >= 0 ? block : "";
-  });
-  return { text: filtered, total };
-}
-
-function duplicateSummary(rows, existing, type, preserveConcepts = false) {
-  const pairs = new Set(existing.map((row) => resourcePairKey(row, type)));
-  const concepts = new Map();
-  const sources = new Map();
-  for (const row of existing) {
-    const pair = resourcePairKey(row, type);
-    if (!concepts.has(pair)) concepts.set(pair, new Set());
-    concepts.get(pair).add(row.conceptId || "");
+function duplicateSummary(rows, existing, type, preserveConcepts = false, previous = null) {
+  const owners = [],
+    unique = [],
+    sources = new Map(),
+    pairs = new Map();
+  const byId = new Map(existing.map((entry) => [entry.id, entry]));
+  const pairKey = (row) =>
+    JSON.stringify([
+      resourcePairKey(row, type),
+      preserveConcepts ? row.conceptId || "" : "",
+      type === "tm" ? row.source : row.sourceTerm,
+      type === "tm" ? row.target : row.targetTerm
+    ]);
+  function remember(row) {
     const source = resourceSourceKey(row, type);
     if (!sources.has(source)) sources.set(source, new Set());
     sources.get(source).add(type === "tm" ? row.target : row.targetTerm);
+    const key = pairKey(row);
+    pairs.set(key, pairs.has(key) ? null : row);
   }
-  let exact = 0,
-    alternatives = 0;
-  const unique = [];
-  for (const row of rows) {
-    const pair = resourcePairKey(row, type);
-    const source = resourceSourceKey(row, type);
-    const target = type === "tm" ? row.target : row.targetTerm;
-    const distinctConcept =
-      type === "tb" &&
-      preserveConcepts &&
-      row.conceptId &&
-      concepts.has(pair) &&
-      !concepts.get(pair).has(row.conceptId);
-    if (pairs.has(pair) && !distinctConcept) {
-      exact += 1;
+  for (const entry of existing) remember(entry);
+  let alternatives = 0;
+  for (const [index, row] of rows.entries()) {
+    const pair = pairKey(row);
+    const owner = byId.get(previous?.occurrences?.[index]?.entryId) || pairs.get(pair);
+    if (owner) {
+      owners.push(owner);
       continue;
     }
-    if (sources.has(source) && !sources.get(source).has(target)) alternatives += 1;
-    pairs.add(pair);
-    if (!concepts.has(pair)) concepts.set(pair, new Set());
-    concepts.get(pair).add(row.conceptId || "");
-    if (!sources.has(source)) sources.set(source, new Set());
-    sources.get(source).add(target);
+    const source = resourceSourceKey(row, type);
+    if (sources.has(source) && !sources.get(source).has(type === "tm" ? row.target : row.targetTerm)) alternatives++;
     unique.push(row);
+    owners.push(row);
+    remember(row);
+    // Ambiguous preexisting duplicates never receive a new occurrence link.
+    pairs.set(pair, row);
   }
-  return { exact, alternatives, unique };
+  return { exact: rows.length - unique.length, alternatives, unique, owners };
 }
 
 /** @param {{storage:any,tm:any,termbase:any,tmx:any,tbx:any,project:any}} dependencies */
@@ -278,23 +121,18 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
     const options = /** @type {any} */ (input);
     if (!file || Number(file.size) > MAX_FILE_BYTES) throw new Error("Choose a resource file smaller than 150 MB.");
     const type = options.type === "tm" ? "tm" : "tb";
-    const resource = options.resourceId ? await storage.get("resources", options.resourceId) : null;
+    const resource = options.resourceId
+      ? storage.readResourceSummaries
+        ? (await storage.readResourceSummaries(options.resourceId))[0]
+        : await storage.get("resources", options.resourceId)
+      : null;
     if (options.resourceId && !resource) throw new Error("The destination resource no longer exists.");
     if (resource && resource.type !== (type === "tm" ? "tm" : "termbase"))
       throw new Error("The destination resource has the wrong type.");
     if (resource?.archived) throw new Error("Restore this resource before importing entries.");
     const fileName = String(file.name || "resource");
     const extension = fileName.split(".").at(-1).toLowerCase();
-    const format =
-      type === "tm"
-        ? "tmx"
-        : extension === "xlsx"
-          ? "xlsx"
-          : extension === "tbx"
-            ? "tbx"
-            : extension === "tsv"
-              ? "tsv"
-              : "csv";
+    const format = extension;
     if (
       (type === "tm" && extension !== "tmx") ||
       (type === "tb" && !["tbx", "xlsx", "csv", "tsv", "txt"].includes(extension))
@@ -302,7 +140,14 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       throw new Error(
         type === "tm" ? "Choose a TMX translation-memory file." : "Choose a TBX, CSV, TSV or XLSX termbase file."
       );
-    const source = format === "xlsx" ? "" : await textFile(file);
+    const bytes =
+      typeof file.arrayBuffer === "function"
+        ? new Uint8Array(await file.arrayBuffer())
+        : new TextEncoder().encode(await file.text());
+    if (bytes.length > MAX_FILE_BYTES) throw new Error("Choose a resource file smaller than 150 MB.");
+    const decoded = format === "xlsx" ? null : decodeResource(bytes, fileName, options.encoding);
+    const source = decoded?.text || "";
+    const projectName = options.projectName || "Resources import";
     const detectedLanguages = ["tmx", "tbx"].includes(format) ? xmlLanguages(source) : [];
     const sourceLang = clean(resource?.sourceLang || options.sourceLang || detectedLanguages[0]);
     const targetLang = clean(
@@ -316,13 +161,15 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       columns = [],
       mapping = null,
       sheetName = "",
+      sheetNames = [],
       rawRows = [];
-    if (["csv", "tsv", "xlsx"].includes(format)) {
+    if (["csv", "tsv", "txt", "xlsx"].includes(format)) {
       if (format === "xlsx") {
-        const workbook = await readWorkbookRows(file);
+        const workbook = await readWorkbookRows(bytes, options.sheetName);
         rawRows = workbook.rows;
         sheetName = workbook.sheetName;
-        validation.warnings.push("The first worksheet is used. Formula cells are not imported.");
+        sheetNames = workbook.sheetNames;
+        validation.warnings.push("Only the selected worksheet is imported. Formula cells stay in the original.");
       } else rawRows = readDelimitedResourceRows(source, fileName);
       mapping = inferredMapping(rawRows, { sourceLang, targetLang, mapping: options.mapping });
       const width = rawRows.reduce((max, row) => Math.max(max, row.length), 0);
@@ -342,7 +189,8 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
         validation.errors.push("Choose different source and target columns.");
       if (!validation.errors.length) {
         const data = rawRows.slice(mapping.hasHeader ? 1 : 0);
-        const valid = [];
+        const valid = [],
+          indices = [];
         for (let index = 0; index < data.length; index += 1) {
           const row = data[index];
           if (!clean(row[mapping.source]) || !clean(row[mapping.target])) {
@@ -353,6 +201,7 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
             continue;
           }
           valid.push(row);
+          indices.push(index + (mapping.hasHeader ? 1 : 0));
         }
         if (valid.length) {
           const quote = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
@@ -378,26 +227,43 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
                 .map((field) => [field, clean(raw[mapping[field]])])
             );
             const status = clean(raw[mapping.status]).toLowerCase();
-            return { ...term, ...metadata, ...(status === "admitted" ? { status, isForbidden: false } : {}) };
+            return {
+              ...term,
+              ...metadata,
+              originalLocation: { row: indices[index] },
+              ...(status === "admitted" ? { status, isForbidden: false } : {}),
+              matchMode: ["exact", "prefix", "fuzzy"].includes(metadata.matchMode) ? metadata.matchMode : "exact",
+              caseSensitivity: ["sensitive", "initial-sensitive", "insensitive"].includes(metadata.caseSensitivity)
+                ? metadata.caseSensitivity
+                : "insensitive",
+              fuzzyThreshold: Math.max(50, Math.min(100, Number(metadata.fuzzyThreshold) || 85))
+            };
           });
         }
       }
       invalidCount = validation.invalidRows.length;
     } else if (!validation.errors.length) {
-      const units = selectedLanguageUnits(source, format, sourceLang, targetLang);
+      let total = 0;
+      const tracking = {
+        includeOriginalLocation: true,
+        requireLanguagePair: true,
+        onUnitCount: (count) => {
+          total = count;
+        }
+      };
       if (format === "tmx")
         rows = await (tmx.parseTmxAsync || tmx.parseTmx)(
-          units.text,
-          { sourceLang, targetLang, tmName: name, projectName: "Resources import" },
+          source,
+          { sourceLang, targetLang, tmName: name, projectName, ...tracking },
           { yieldFn: pause }
         );
       else
         rows = await (tbx.parseTbxAsync || tbx.parseTbx)(
-          units.text,
-          { sourceLang, targetLang, termBaseName: name },
+          source,
+          { sourceLang, targetLang, termBaseName: name, ...tracking },
           { yieldFn: pause }
         );
-      invalidCount = Math.max(0, units.total - rows.length);
+      invalidCount = Math.max(0, total - new Set(rows.map((row) => row.originalLocation?.unit)).size);
       if (invalidCount)
         validation.invalidRows.push({
           count: invalidCount,
@@ -422,6 +288,8 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       fileName,
       format,
       sheetName,
+      sheetNames,
+      encoding: decoded?.encoding || "",
       rows,
       sampleRows: rows.slice(0, 10),
       rawSampleRows: rawRows.slice(0, 6),
@@ -433,8 +301,32 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       valid: rows.length,
       invalid: invalidCount
     };
-    originals.set(preview, structuredClone(preview));
+    originals.set(preview, { ...structuredClone(preview), bytes, projectName, encoding: decoded?.encoding || "" });
     return preview;
+  }
+
+  async function storeOriginal(resource, file) {
+    const live = await storage.get("resources", resource.id);
+    if (
+      !live ||
+      live.archived ||
+      live.type !== resource.type ||
+      live.sourceLang !== resource.sourceLang ||
+      live.targetLang !== resource.targetLang
+    )
+      throw new Error("The destination was removed or archived. Prepare the import again.");
+    const originalFiles = [...(live.originalFiles || [])];
+    const index = originalFiles.findIndex((item) => item.id === file.id);
+    if (index >= 0) originalFiles[index] = file;
+    else originalFiles.push(file);
+    const updated = { ...live, originalFiles, updatedAt: new Date().toISOString() };
+    if (storage.commitMutation)
+      await storage.commitMutation(null, null, {
+        changes: [{ store: "resources", value: updated, assertValue: live }]
+      });
+    else if (storage.put) await storage.put("resources", updated);
+    else Object.assign(live, updated);
+    return storage.get("resources", resource.id);
   }
 
   async function commitImport(preview, options = {}) {
@@ -448,11 +340,25 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       throw new Error("The destination was removed or archived. Prepare the import again.");
     if (resource && (resource.sourceLang !== original.sourceLang || resource.targetLang !== original.targetLang))
       throw new Error("The destination languages changed. Prepare the import again.");
+    const payload = await retainOriginalBytes(original.bytes);
+    const previous = resource?.originalFiles?.find(
+      (item) =>
+        item.complete === false &&
+        item.sha256 === payload.sha256 &&
+        item.fileName === original.fileName &&
+        item.sourceLang === original.sourceLang &&
+        item.targetLang === original.targetLang &&
+        item.encoding === original.encoding &&
+        item.sheetName === original.sheetName &&
+        JSON.stringify(item.mapping) === JSON.stringify(original.mapping) &&
+        item.occurrences.length === original.rows.length
+    );
     const duplicateCheck = duplicateSummary(
       original.rows,
       await readExisting(original.type, resource?.id),
       original.type,
-      original.format === "tbx"
+      original.format === "tbx",
+      previous
     );
     signal?.throwIfAborted();
     if (!resource)
@@ -475,6 +381,24 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
     };
     const concepts = new Map();
     const makeId = (prefix) => storage.makeId?.(prefix) || `${prefix}-${crypto.randomUUID()}`;
+    const identities = new Map(
+      duplicateCheck.unique.map((row) => [row, makeId(original.type === "tm" ? "tm" : "term")])
+    );
+    const retained = {
+      id: previous?.id || makeId("resource-file"),
+      fileName: original.fileName,
+      format: original.format,
+      sourceLang: original.sourceLang,
+      targetLang: original.targetLang,
+      projectName: original.projectName,
+      sheetName: original.sheetName,
+      mapping: original.mapping,
+      encoding: original.encoding,
+      ...payload,
+      complete: false,
+      occurrences: duplicateCheck.owners.map((owner, index) => ({ index, entryId: identities.get(owner) || owner.id }))
+    };
+    result.resource = await storeOriginal(resource, retained);
     for (let offset = 0; offset < duplicateCheck.unique.length; offset += 100) {
       if (signal?.aborted) {
         result.cancelled = true;
@@ -483,17 +407,20 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       const batch = duplicateCheck.unique.slice(offset, offset + 100).map((row) => {
         const entry = {
           ...row,
-          id: makeId(original.type === "tm" ? "tm" : "term"),
+          id: identities.get(row),
           resourceId: resource.id,
           sourceLang: resource.sourceLang,
           targetLang: resource.targetLang,
           ...(original.type === "tm" ? { tmName: resource.name, isSeeded: true } : { termBaseName: resource.name })
         };
+        delete entry.originalLocation;
         delete entry.storageVersion;
         delete entry.storageWriter;
         delete entry.storageGeneration;
         if (original.type === "tb") {
-          const concept = row.conceptId || row.id || entry.id;
+          const concept =
+            row.conceptId ||
+            (original.format === "tbx" ? (row.originalLocation?.unit ?? entry.id) : row.id || entry.id);
           if (!concepts.has(concept)) concepts.set(concept, makeId("concept"));
           entry.conceptId = concepts.get(concept);
           entry.sourceDesignationId = makeId("term-designation");
@@ -520,11 +447,11 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
             groups[index].push(entry);
           }
           for (const group of groups) {
-            const count = await tm.importTmEntries(group);
+            const count = await tm.importTmEntries(group, { originalPending: true });
             result.imported += typeof count === "number" ? count : group.length;
           }
         } else {
-          const count = await termbase.importTerms(batch);
+          const count = await termbase.importTerms(batch, { originalPending: true });
           result.imported += typeof count === "number" ? count : batch.length;
         }
       } catch (error) {
@@ -541,7 +468,71 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
       await onProgress?.({ saved: result.imported, total: duplicateCheck.unique.length, skipped: result.skipped });
       await pause();
     }
+    if (!result.cancelled && !result.errors.length && result.imported === duplicateCheck.unique.length)
+      result.resource = await storeOriginal(resource, { ...retained, complete: true });
     return result;
+  }
+
+  async function importFile(file, settings) {
+    if (settings.projectResource && !settings.resourceId) {
+      const candidates = (await (storage.readResourceSummaries?.() || storage.getAll("resources"))).filter(
+        (resource) =>
+          resource.type === (settings.type === "tm" ? "tm" : "termbase") &&
+          resource.name === settings.name &&
+          resource.sourceLang === settings.sourceLang &&
+          resource.targetLang === settings.targetLang
+      );
+      if (candidates.length > 1) throw new Error("An original occurrence is missing or ambiguous.");
+      if (candidates.length) settings = { ...settings, resourceId: candidates[0].id };
+    }
+    const preview = await prepareImport(file, settings);
+    if (
+      settings.projectResource &&
+      (preview.sourceLang !== settings.sourceLang || preview.targetLang !== settings.targetLang)
+    )
+      throw new Error("The destination languages changed. Prepare the import again.");
+    const result = await commitImport(preview, settings);
+    if (result.errors.length) throw new Error(result.errors.join(" "));
+    return result;
+  }
+
+  function exportOriginal(type, resource, entries, fileId, options = {}) {
+    return exportResourceOriginal(prepareImport, type, resource, entries, fileId, options);
+  }
+
+  async function exportLocatedOriginal(type, resource, entries, file, options = {}) {
+    const preview = await prepareImport(file, { type, resourceId: resource.id });
+    if (preview.validation.errors.length) throw new Error(preview.validation.errors.join(" "));
+    const source = type === "tm" ? "source" : "sourceTerm";
+    const target = type === "tm" ? "target" : "targetTerm";
+    const bySource = new Map();
+    for (const entry of entries) bySource.set(entry[source], bySource.has(entry[source]) ? null : entry);
+    const seen = new Map();
+    const occurrences = preview.rows.map((row, index) => {
+      const owner = bySource.get(row[source]);
+      if (!owner || (seen.has(row[source]) && seen.get(row[source]) !== row[target]))
+        throw new Error("An original occurrence is missing or ambiguous.");
+      seen.set(row[source], row[target]);
+      return { index, entryId: owner.id };
+    });
+    const original = originals.get(preview);
+    const located = {
+      id: storage.makeId("resource-file"),
+      fileName: preview.fileName,
+      format: preview.format,
+      sheetName: preview.sheetName,
+      sourceLang: preview.sourceLang,
+      targetLang: preview.targetLang,
+      encoding: original.encoding,
+      mapping: preview.mapping,
+      projectName: type === "tm" ? bySource.get(preview.rows[0][source]).projectName : original.projectName,
+      ...(await retainOriginalBytes(original.bytes)),
+      complete: true,
+      occurrences
+    };
+    const output = await exportOriginal(type, { ...resource, originalFiles: [located] }, entries, located.id, options);
+    if (output) await storeOriginal(resource, located);
+    return output;
   }
 
   function exportEntries(type, resource, entries, format = type === "tm" ? "tmx" : "tbx") {
@@ -603,5 +594,13 @@ export function createResourceTransferService({ storage, tm, termbase, tmx, tbx,
     }
     throw new Error("Choose a supported export format.");
   }
-  return Object.freeze({ prepareImport, commitImport, exportEntries });
+  return Object.freeze({
+    prepareImport,
+    commitImport,
+    importFile,
+    exportEntries,
+    exportOriginal,
+    exportLocatedOriginal,
+    recoveryFile
+  });
 }

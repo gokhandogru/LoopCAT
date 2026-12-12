@@ -8,6 +8,7 @@ const moduleAt = (relativePath) => import(pathToFileURL(path.join(root, relative
 
 const apiOrder = [
   "canRun",
+  "prepareNative",
   "exportBilingualDocx",
   "exportLocalization",
   "exportTargetDocx",

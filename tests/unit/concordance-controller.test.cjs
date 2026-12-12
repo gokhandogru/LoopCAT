@@ -76,8 +76,10 @@ function createHarness(createConcordanceController, overrides = {}) {
     overrides.project === undefined ? { id: "p1", sourceLang: "en", targetLang: "tr" } : overrides.project;
   const entries = overrides.entries || [];
   const controller = createConcordanceController({
-    elements: { overlay, closeButton, meta, results, queryInput: overrides.queryInput },
+    elements: { overlay, closeButton, meta, results, queryInput: overrides.queryInput, pages: overrides.pages },
     session: {
+      getSegment: () => overrides.segment,
+      selection: () => overrides.selection,
       getProject() {
         calls.push(["getProject"]);
         return project;
@@ -85,6 +87,7 @@ function createHarness(createConcordanceController, overrides = {}) {
     },
     navigation: { getView: () => overrides.view || "editor" },
     tm: {
+      search: overrides.search,
       ...(overrides.tmLinks ? { getLinks: () => overrides.tmLinks } : {}),
       listEntries() {
         calls.push(["listEntries"]);
@@ -334,6 +337,85 @@ test("ConcordanceController propagates repository failure before changing overla
   const harness = createHarness(createConcordanceController, { selectionText: "term", listError });
   await assert.rejects(() => harness.controller.open(), listError);
   assert.equal(harness.overlay.classList.contains("hidden"), true);
+});
+
+test("Concordance pages both sides, captures the selection for Enter and offers separate replacement", async () => {
+  const { createConcordanceController } = await moduleAt("src/features/editor/concordance-controller.js");
+  const pages = fakeElement();
+  const segment = { id: "s1", source: "Ship", target: "Human work" };
+  const selection = { start: 2, end: 4 };
+  const h = createHarness(createConcordanceController, {
+    selectionText: "Ship",
+    segment,
+    selection,
+    pages,
+    search: ({ side, cursor }) => {
+      assert.equal(side, "both");
+      return cursor
+        ? { items: [{ id: "two", source: "Ship", target: "İki" }] }
+        : { items: [{ id: "one", source: "Ship", target: "Bir" }], next: { scope: 0, after: "one" } };
+    }
+  });
+  h.controller.mount();
+  await h.controller.open();
+  assert.equal(pages.hidden, false);
+  assert.equal(pages.children[0].disabled, true);
+  pages.children[2].click();
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  assert.equal(pages.children[2].disabled, true);
+  const action = h.results.children[0].children[0].footer.children[0];
+  assert.match(action.textContent, /Insert at caret/);
+  h.overlay.dispatch("keydown", { key: "Enter", target: action });
+  await h.controller.open();
+  const replace = h.results.children[0].children[0].footer.children[1];
+  assert.match(replace.textContent, /Replace target/);
+  replace.click();
+  await h.controller.open();
+  const stale = h.results.children[0].children[0].footer.children[0];
+  segment.target = "Changed";
+  stale.click();
+  assert.deepEqual(
+    h.calls.filter(([name]) => name === "insert"),
+    [
+      ["insert", "İki", { channel: "concordance", resourceId: "two", atCaret: true, selection }],
+      ["insert", "Bir", { channel: "concordance", resourceId: "one" }]
+    ]
+  );
+  assert.equal(
+    h.calls.some(([name]) => name === "listEntries"),
+    false
+  );
+});
+
+test("Concordance cancels superseded queries and withholds raw serialized codes", async () => {
+  const { createConcordanceController } = await moduleAt("src/features/editor/concordance-controller.js");
+  let release, firstSignal;
+  const h = createHarness(createConcordanceController, {
+    selectionText: "First",
+    search({ query, signal }) {
+      if (query === "First") {
+        firstSignal = signal;
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      }
+      return { items: [{ id: "code", source: "Second", target: '<ph id="7"/>' }] };
+    }
+  });
+  const pending = h.controller.open();
+  await h.controller.search("Second");
+  assert.equal(firstSignal.aborted, true);
+  release({ items: [{ id: "stale", source: "First", target: "Eski" }] });
+  await pending;
+  const row = h.results.children[0].children[0];
+  assert.match(row.html, /Second/);
+  assert.match(row.footer.children[0].textContent, /manual review/);
+  assert.equal(
+    h.calls.some(([name]) => name === "insert"),
+    false
+  );
 });
 
 test("ConcordanceController validates collaborators and exposes an immutable API", async () => {

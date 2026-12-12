@@ -18,3 +18,6 @@ dist-web-arabic/
 
 # Separately versioned Sites source checkout.
 /sites/
+
+# Local, independently signed spelling release.
+/artifacts/spelling/

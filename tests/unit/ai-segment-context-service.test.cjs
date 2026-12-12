@@ -9,6 +9,25 @@ function loadFactory() {
   return import(pathToFileURL(path.join(root, "src/features/ai/ai-segment-context-service.js")).href);
 }
 
+test("AI context uses adapted targets and omits forbidden, incomplete, unsafe and review-only suggestions", async () => {
+  const { createAiSegmentContextService } = await loadFactory();
+  const { service } = createHarness(createAiSegmentContextService, {
+    tmResult: [
+      { target: "Raw", adaptedTarget: "Remapped" },
+      { target: "Unsafe", safeToApply: false },
+      { target: "Uncertain", searchComplete: false },
+      { target: "Old number", numericMismatch: true },
+      { target: "Blocked", isForbidden: true }
+    ],
+    termResult: [{ targetTerm: "Not approved", status: "forbidden" }, { targetTerm: "Approved" }]
+  });
+  const segment = { source: "Text" };
+  const context = await service.resourceContextForSegment(segment, { useTermbaseContext: true, useTmContext: true });
+  assert.deepEqual(context, [[{ target: "Remapped", adaptedTarget: "Remapped" }], [{ targetTerm: "Approved" }]]);
+  assert.deepEqual(await service.tmMatchesForSegment(segment), context[0]);
+  assert.deepEqual(await service.glossaryTermsForSegment(segment), context[1]);
+});
+
 function createHarness(createService, overrides = {}) {
   const project = {
     id: "project-1",

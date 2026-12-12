@@ -133,8 +133,9 @@ async function parserChecks() {
   assert(decoded.segments[0].target === parsed.segments[0].target, "UTF-16 import");
   const plan = window.CatHan.validation.planDeliveryExport({ format: "tmx", segments: parsed.segments });
   assert(
-    plan.policy === "preserve-empty" && plan.preservedEmptyTargetCount === 2,
-    "TMX delivery must preserve missing targets"
+    plan.policy === "preserve-empty" && plan.preservedEmptyTargetCount === 1 &&
+      plan.segments[1].target === "" && plan.segments[2].target === " ",
+    "TMX delivery must preserve both a missing target and a space-only translation"
   );
   return fixture;
 }

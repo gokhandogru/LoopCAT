@@ -3,7 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
+const { IDBFactory, IDBKeyRange, IDBObjectStore } = require("fake-indexeddb");
 
 function harness() {
   const cache = new Map();
@@ -173,4 +173,37 @@ test("Catalog metadata tolerates malformed legacy document containers without bl
   await storage.put("projects", { id: "legacy", name: "Legacy", documents: { invalid: true } });
   assert.deepEqual(plain((await storage.readCatalog()).projects[0].documents), []);
   assert.deepEqual(plain((await storage.get("projects", "legacy")).documents), { invalid: true });
+});
+
+test("resource previews avoid original files and reject stale catalog generations without losing stored originals", async (t) => {
+  const storage = harness();
+  await storage.rebuildCatalog();
+  await seed(storage);
+  const originalFiles = [{ id: "original", bytesBase64: "ZXhhbXBsZQ==", occurrences: [{ index: 0, entryId: "e" }] }];
+  await storage.put("resources", { ...(await storage.get("resources", "r")), originalFiles });
+  const read = t.mock.method(IDBObjectStore.prototype, "get");
+  const readAll = t.mock.method(IDBObjectStore.prototype, "getAll");
+  const summary = (await storage.readResourceSummaries("r"))[0];
+  assert.equal(summary.name, "Memory");
+  assert.equal(summary.originalFileCount, 1);
+  assert.equal(summary.originalFiles, undefined);
+  assert.equal((await storage.readResourceSummaries()).length, 1);
+  assert.equal((await storage.readResourceSummaries("missing")).length, 0);
+  const reads = (mock) => mock.mock.calls.filter((call) => call.this.name === "resources");
+  assert.equal(reads(read).length, 0);
+  assert.equal(reads(readAll).length, 0);
+  const catalog = await storage.get("appMeta", "workspace-catalog:v1");
+  catalog.value.generation--;
+  catalog.value.resources[0].name = "Stale";
+  await storage.put("appMeta", catalog);
+  const [fresh] = await storage.readResourceSummaries("r");
+  assert.equal(fresh.name, "Memory");
+  assert.equal(fresh.originalFiles, undefined);
+  assert.equal(reads(read).length, 1);
+  assert.equal(reads(readAll).length, 0);
+  await storage.put("resources", { ...fresh, name: "Updated" });
+  const live = await storage.get("resources", "r");
+  assert.deepEqual(plain(live.originalFiles), originalFiles);
+  assert.equal(live.originalFileCount, undefined);
+  assert.equal((await storage.readCatalog()).resources[0].originalFiles, undefined);
 });

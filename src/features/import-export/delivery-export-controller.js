@@ -3,6 +3,8 @@ import {
   validateDeliveryExportControllerOptions
 } from "./delivery-export-controller-contract.js";
 import { runProjectOperation } from "../editor/project-operation.js";
+import { recoveryFile, unchangedDocumentBytes } from "./document-fidelity.js";
+import { digest } from "./record-assets.js";
 
 /**
  * Owns Target TXT, target DOCX, bilingual DOCX, Other formats, and XLIFF
@@ -21,6 +23,8 @@ import { runProjectOperation } from "../editor/project-operation.js";
  *   documents: { list: () => any[], type: (documentInfo: any) => string },
  *   terms: { listForValidation: () => Promise<any[]> },
  *   exchange?: any,
+ *   recoveryEnabled?: boolean,
+ *   verifyNativeWrites?: boolean,
  *   exportPackageNative?: (projectId: string, documentId: string, segments: any[], project?: any) => Promise<any>,
  *   savePackageNative?: (filename: string, result: any, operation?: any) => Promise<any>,
  *   delivery: {
@@ -99,6 +103,27 @@ export function createDeliveryExportController(options) {
       );
       const workflow = createDeliveryExportWorkflow({
         ...options,
+        recover(reason, id) {
+          if (!options.recoveryEnabled || !currentSnapshot()) return;
+          const project = options.session.getProject();
+          const rows = options.session.getSegments();
+          const file = recoveryFile(project, rows, id, reason, !snapshot);
+          if (!file) return;
+          const prompt = options.localization.source(
+            "Download a recovery file with the available source and target text? Original formatting is not included."
+          );
+          if (!options.confirm(options.displaySafeText(reason) + "\n\n" + prompt) || !currentSnapshot()) return;
+          const name = options.fileSafeName(file.name || project.name || "translations");
+          try {
+            options.download(name + ".recovery.json", file.content, "application/json;charset=utf-8");
+            options.status.set("Recovery download requested. The original export is still blocked.", "dirty");
+          } catch (error) {
+            options.status.set(
+              error.message || "Recovery download failed. Your translations remain in the editor.",
+              "dirty"
+            );
+          }
+        },
         session: {
           getProject: guard(() => snapshot?.project || options.session.getProject()),
           getSegments: guard(() => snapshot.segments),
@@ -154,6 +179,58 @@ export function createDeliveryExportController(options) {
 
   return Object.freeze({
     canRun: createDeliveryCanRun({ delivery: options.delivery, status: options.status }),
+    async prepareNative(documentId) {
+      const file = options.documents.list().find((d) => d.id === documentId);
+      if (!file) throw Error("File not found.");
+      let prepared,
+        failure,
+        canceled = false;
+      const notices = new Set();
+      // Reuse every native validation and reconstruction step. Keep the output
+      // private until the complete selection has passed preflight.
+      const staging = createDeliveryExportController({
+        ...options,
+        recoveryEnabled: false,
+        verifyNativeWrites: true,
+        presentation: {
+          ...options.presentation,
+          renderValidationReport(report) {
+            for (const warning of report?.warnings || []) {
+              if (typeof warning === "string") notices.add(warning);
+            }
+          }
+        },
+        savePackageNative: (name, result) => {
+          if (prepared) throw Error("Duplicate output.");
+          prepared = { name, ...result };
+          return Promise.resolve({ verified: true });
+        },
+        download: () => {
+          throw Error("Unexpected delivery route.");
+        },
+        status: {
+          ...options.status,
+          set: (message, mode) => {
+            if (mode === "dirty") failure = message;
+          }
+        },
+        activity: { logOptionalProject: () => Promise.resolve(true) },
+        confirm: (message) => {
+          const ok = options.confirm(message);
+          if (ok) {
+            const question = options.localization.source("Export anyway?");
+            for (const line of message.split("\n\n")) if (line && line !== question) notices.add(line);
+          }
+          if (!ok) canceled = true;
+          return ok;
+        }
+      });
+      if (options.documents.type(file) === "docx") await staging.exportTargetDocx(documentId);
+      else await staging.exportLocalization(documentId);
+      if (canceled) throw new DOMException("Export canceled", "AbortError");
+      if (!prepared) throw Error(failure || "The selected file could not be exported.");
+      return { ...prepared, notices: [...notices] };
+    },
     exportBilingualDocx: (...args) => invoke("exportBilingualDocx", args),
     exportLocalization: (...args) => invoke("exportLocalization", args),
     exportTargetDocx: (...args) => invoke("exportTargetDocx", args),
@@ -182,6 +259,30 @@ function createDeliveryExportWorkflow(options) {
   const status = options?.status;
   validateDeliveryExportControllerOptions(options);
   const canRun = createDeliveryCanRun({ delivery, status });
+  let written = false;
+  let requested = false;
+  async function deliver(filename, content, mime) {
+    if (options.verifyNativeWrites && options.savePackageNative) {
+      const bytes = typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
+      const receipt = await options.savePackageNative(filename, { bytes, mime, digest: await digest(bytes) });
+      if (!receipt?.verified && !receipt?.requested) throw new Error("The exported file could not be verified.");
+      requested = !receipt.verified;
+    } else {
+      requested = Boolean((await download(filename, content, mime))?.requested);
+    }
+    written = true;
+  }
+
+  function blocked(report, documentId) {
+    options.recover(delivery.reportSummary(report), documentId);
+  }
+
+  function failed(error, fallback, documentId) {
+    if (error?.name === "AbortError") return cancelIncomplete();
+    const reason = error?.message || fallback;
+    status.set(reason, "dirty");
+    if (!written) options.recover(reason, documentId);
+  }
 
   function selectedDocumentForTypes(supportedTypes, selectedTypeMessage, missingMessage, explicitDocumentId) {
     const projectDocuments = documents.list();
@@ -318,6 +419,10 @@ function createDeliveryExportWorkflow(options) {
   }
 
   function finish(message, plan, activityLogged) {
+    if (requested) {
+      const details = completedMessage("", plan).trim();
+      message = "File download requested. Check the downloaded file." + (details ? " Prepared " + details + "." : "");
+    }
     status.set(
       status.appendActivityWarning(message, activityLogged),
       status.exportMode(hasWarnings(plan) ? "dirty" : "saved", activityLogged)
@@ -339,14 +444,14 @@ function createDeliveryExportWorkflow(options) {
       });
       addScopeNote(report, documentInfo, "Target TXT");
       presentation.renderValidationReport(report);
-      if (!canRun(report)) return;
+      if (!canRun(report)) return blocked(report, documentInfo?.id);
       if (!(await confirmIncomplete(exportPlan, documentInfo, session.getProject().name || "project", segments))) {
         cancelIncomplete();
         return;
       }
-      const content = exportPlan.segments.map((segment) => segment.target.trim()).join("\n\n");
+      const content = exportPlan.segments.map((segment) => segment.target).join("\n\n");
       const base = scopedBaseName(session.getProject().name || "project", documentInfo);
-      download(`${base}_${session.getProject().targetLang}.txt`, content, "text/plain");
+      await deliver(`${base}_${session.getProject().targetLang}.txt`, content, "text/plain");
       const activityLogged = await activity.logOptionalProject(
         "export",
         "Target TXT exported",
@@ -360,7 +465,7 @@ function createDeliveryExportWorkflow(options) {
       );
       finish(completedMessage("Target TXT exported", exportPlan), exportPlan, activityLogged);
     } catch (error) {
-      status.set(error.message || "Target TXT export failed", "dirty");
+      failed(error, "Target TXT export failed", application.getDocumentId());
     }
   }
 
@@ -377,8 +482,8 @@ function createDeliveryExportWorkflow(options) {
       return false;
     const rows = session.getSegments().filter((segment) => segment.documentId === documentInfo.id);
     const editable = rows.filter((row) => row.structure?.editable !== false);
-    const sourceFallbackCount = editable.filter((row) => !row.target?.trim()).length;
-    const draftTargetCount = editable.filter((row) => row.target?.trim() && row.status !== "confirmed").length;
+    const sourceFallbackCount = editable.filter((row) => !row.target && !row.targetCleared).length;
+    const draftTargetCount = editable.filter((row) => row.target && row.status !== "confirmed").length;
     const plan = {
       requiresConfirmation: Boolean(sourceFallbackCount || draftTargetCount),
       sourceFallbackCount,
@@ -432,7 +537,7 @@ function createDeliveryExportWorkflow(options) {
         exportPlan
       });
       presentation.renderValidationReport(report);
-      if (!canRun(report)) return;
+      if (!canRun(report)) return blocked(report, documentInfo.id);
       if (!(await confirmIncomplete(exportPlan, documentInfo, session.getProject().name || "project", segments))) {
         cancelIncomplete();
         return;
@@ -440,8 +545,10 @@ function createDeliveryExportWorkflow(options) {
       const docxStructure =
         session.getProject().docxStructures?.[documentInfo.id] || session.getProject().docxStructure;
       const base = fileSafeName(session.getProject().name || "project");
-      const bytes = await formats.buildTargetDocx({ ...session.getProject(), docxStructure }, exportPlan.segments);
-      download(
+      const bytes =
+        (await unchangedDocumentBytes(docxStructure, segments, "docx")) ??
+        (await formats.buildTargetDocx({ ...session.getProject(), docxStructure }, exportPlan.segments));
+      await deliver(
         `${base}_${fileSafeName(documentInfo.name)}_${session.getProject().targetLang}.docx`,
         bytes,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -459,7 +566,7 @@ function createDeliveryExportWorkflow(options) {
       );
       finish(completedMessage("DOCX exported", exportPlan), exportPlan, activityLogged);
     } catch (error) {
-      status.set(error.message || "DOCX export failed", "dirty");
+      failed(error, "DOCX export failed", explicitDocumentId || application.getDocumentId());
     }
   }
 
@@ -475,7 +582,7 @@ function createDeliveryExportWorkflow(options) {
         terms: validationTerms
       });
       presentation.renderValidationReport(report);
-      if (!canRunBilingual(report)) return;
+      if (!canRunBilingual(report)) return blocked(report, null);
       const qaSegments = session.getSegments().map((segment) => ({
         ...segment,
         tags: qa.tagsForSegment(segment)
@@ -495,7 +602,7 @@ function createDeliveryExportWorkflow(options) {
         qaChecks,
         translate: localization.source
       });
-      download(
+      await deliver(
         `${base}_bilingual.docx`,
         bytes,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -513,13 +620,17 @@ function createDeliveryExportWorkflow(options) {
       const hasNotes = delivery.reportCount(report) || qaChecks.length;
       status.set(
         status.appendActivityWarning(
-          hasNotes ? "Bilingual DOCX exported with notes" : "Bilingual DOCX exported",
+          requested
+            ? "File download requested. Check the downloaded file."
+            : hasNotes
+              ? "Bilingual DOCX exported with notes"
+              : "Bilingual DOCX exported",
           activityLogged
         ),
         status.exportMode(hasNotes ? "dirty" : "saved", activityLogged)
       );
     } catch (error) {
-      status.set(error.message || "Bilingual DOCX export failed", "dirty");
+      failed(error, "Bilingual DOCX export failed", null);
     }
   }
 
@@ -555,19 +666,27 @@ function createDeliveryExportWorkflow(options) {
         structure
       });
       presentation.renderValidationReport(report);
-      if (!canRun(report)) return;
+      if (!canRun(report)) return blocked(report, documentInfo.id);
       if (
         !(await confirmIncomplete(exportPlan, exportDocumentInfo, session.getProject().name || "project", segments))
       ) {
         cancelIncomplete();
         return;
       }
-      const content = formats.xliffDocumentTypes.has(documentType)
-        ? await formats.buildTargetXliff(session.getProject(), exportPlan.segments, structure, { output: "bytes" })
-        : await formats.buildLocalizationFile(documentType, exportPlan.segments, structure);
-      const extension = documentType === "yml" ? "yaml" : documentType === "markdown" ? "md" : documentType;
-      const type = formats.localizationMimeType(extension, structure);
-      download(`${fileSafeName(documentInfo.name)}_${session.getProject().targetLang}.${extension}`, content, type);
+      const original = await unchangedDocumentBytes(structure, segments, documentType);
+      const content =
+        original ??
+        (formats.xliffDocumentTypes.has(documentType)
+          ? await formats.buildTargetXliff(session.getProject(), exportPlan.segments, structure, { output: "bytes" })
+          : await formats.buildLocalizationFile(documentType, exportPlan.segments, structure));
+      const mimeExtension = documentType === "yml" ? "yaml" : documentType === "markdown" ? "md" : documentType;
+      const extension = structure?.originalFile?.extension || mimeExtension;
+      const type = formats.localizationMimeType(mimeExtension, structure);
+      await deliver(
+        `${fileSafeName(documentInfo.name)}_${session.getProject().targetLang}.${extension}`,
+        content,
+        type
+      );
       const activityLogged = await activity.logOptionalProject(
         "export",
         "Localization file exported",
@@ -581,7 +700,7 @@ function createDeliveryExportWorkflow(options) {
       );
       finish(completedMessage("Localization file exported", exportPlan), exportPlan, activityLogged);
     } catch (error) {
-      status.set(error.message || "Localization export failed", "dirty");
+      failed(error, "Localization export failed", explicitDocumentId || application.getDocumentId());
     }
   }
 
@@ -600,7 +719,7 @@ function createDeliveryExportWorkflow(options) {
       });
       addScopeNote(report, documentInfo, "XLIFF");
       presentation.renderValidationReport(report);
-      if (!canRun(report)) return;
+      if (!canRun(report)) return blocked(report, documentInfo?.id);
       if (!(await confirmIncomplete(exportPlan, documentInfo, session.getProject().name || "project", segments))) {
         cancelIncomplete();
         return;
@@ -615,7 +734,7 @@ function createDeliveryExportWorkflow(options) {
         : await formats.buildXliff12(exportProject, exportPlan.segments);
       const label = isXliff22 ? "XLIFF 2.2" : "XLIFF";
       const exportedMessage = isXliff22 ? "XLIFF 2.2 exported" : "XLIFF exported";
-      download(
+      await deliver(
         `${base}_${session.getProject().sourceLang}-${session.getProject().targetLang}.xlf`,
         content,
         formats.xliffMimeType(version)
@@ -634,7 +753,7 @@ function createDeliveryExportWorkflow(options) {
       );
       finish(completedMessage(exportedMessage, exportPlan), exportPlan, activityLogged);
     } catch (error) {
-      status.set(error.message || (version === "2.2" ? "XLIFF 2.2 export failed" : "XLIFF export failed"), "dirty");
+      failed(error, version === "2.2" ? "XLIFF 2.2 export failed" : "XLIFF export failed", application.getDocumentId());
     }
   }
 

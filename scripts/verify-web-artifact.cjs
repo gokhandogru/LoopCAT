@@ -167,6 +167,8 @@ for (const entry of entries.keys()) {
   const allowedScript = entry === "scripts/opus-cat-web-bridge.cjs";
   const allowedGuide = [
     "docs/mediabunny-LICENSE.txt",
+    "docs/hunspell-LICENSE.txt",
+    "docs/spelling.md",
     "docs/beginner-guide/index.html",
     "docs/beginner-guide/ar.html",
     "docs/beginner-guide/guide.css",

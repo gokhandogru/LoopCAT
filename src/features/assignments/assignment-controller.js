@@ -234,11 +234,22 @@ export function createAssignmentController(options) {
     }
     if (pkg.resources) {
       node("h3", "Included resources", included);
+      if (pkg.project?.spelling)
+        node("p", countLabel("Project dictionary words", pkg.project.spelling.words?.length), included, true);
       const counts = new Map();
       for (const rows of [pkg.resources.tmEntries || [], pkg.resources.terms || []])
         for (const row of rows) counts.set(row.resourceId, (counts.get(row.resourceId) || 0) + 1);
       const resources = node("ul", "", included);
       resources.className = "assignment-resource-list";
+      const originals = (pkg.resources.resources || []).flatMap((resource) => resource.originalFiles || []);
+      if (originals.length) {
+        node(
+          "p",
+          "Includes complete original resource files, including unselected languages and hidden sheets.",
+          included
+        );
+        node("p", countLabel("Original resource files", originals.length), included, true);
+      }
       for (const resource of pkg.resources.resources || []) {
         const row = node("li", "", resources);
         node("span", resource.name, row, true).dir = "auto";
@@ -251,8 +262,17 @@ export function createAssignmentController(options) {
           row,
           true
         );
+        if (resource.originalFiles?.length) {
+          const names = node("ul", "", row);
+          for (const original of resource.originalFiles) node("li", original.fileName, names, true).dir = "auto";
+        }
       }
-      if (!(pkg.resources.resources || []).length) node("p", "No resources included.", included);
+      if (!(pkg.resources.resources || []).length && !pkg.project?.spelling?.words?.length)
+        node("p", "No resources included.", included);
+    } else if (pkg.files.some((file) => file.spellingAdditions?.length)) {
+      const additions = new Set();
+      for (const file of pkg.files) for (const word of file.spellingAdditions || []) additions.add(word);
+      node("p", countLabel("New project words", additions.size), included, true);
     }
     const size = node("details", "", body);
     node("summary", "Package size", size);
@@ -420,6 +440,11 @@ export function createAssignmentController(options) {
     reassign.parentElement.hidden = reassignmentHelp.hidden = !activeByFile.size;
     const resources = node("fieldset", "", form);
     node("legend", "Resources to include", resources);
+    node(
+      "p",
+      "Every assignment includes the full project dictionary, even when you select only some files.",
+      resources
+    );
     const legacyDefaults = (project.resourceLinks || []).some(
       (link) => ["tm", "termbase"].includes(link.type) && !link.resourceId
     );
@@ -652,6 +677,11 @@ export function createAssignmentController(options) {
         : "Default policy: returned changes need owner review before they enter the main TM.",
       body
     );
+    if (
+      owner.files?.some((file) => dispatchIds.includes(file.dispatchId) && file.returnedFile?.spellingAdditions?.length)
+    )
+      node("p", "Accepting a file adds its new words to the project dictionary automatically.", body).className =
+        "assignment-help";
     for (const result of preview.results) {
       const section = node("section", "", body);
       section.className = "assignment-file-review";
@@ -978,6 +1008,12 @@ export function createAssignmentController(options) {
         body
       ).className = "assignment-help";
 
+      if (recipient.wirePackage?.project?.spelling || recipient.spellingBaseline)
+        node(
+          "p",
+          "New project words travel with each returned file. Personal words and ignored spellings stay on this device.",
+          body
+        ).className = "assignment-help";
       const summary = node("p", "", footer);
       summary.className = "assignment-selection-summary";
       summary.setAttribute("role", "status");

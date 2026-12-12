@@ -4,6 +4,7 @@ import { createResourceEditRepository } from "./resource-edit-repository.js";
 import { createResourceQueryService } from "./resource-query-service.js";
 import { createResourceTransferService } from "./resource-transfer-service.js";
 import { openResourceImportDialog } from "./resource-import-dialog.js";
+import { updatedResourceCopy } from "./resource-original-dialog.js";
 import { planResourceChanges, planDuplicateRemoval } from "./resource-maintenance.js";
 import { createThemeController } from "../../ui/theme-controller.js";
 
@@ -42,7 +43,11 @@ export async function installResourceEditorComposition({ appRuntime, compatibili
   const store = type === "tm" ? "tmEntries" : "terms";
   const sourceKey = type === "tm" ? "source" : "sourceTerm";
   const targetKey = type === "tm" ? "target" : "targetTerm";
-  let resource = await storage.get("resources", route.resourceId);
+  const readSummary = async () =>
+    storage.readResourceSummaries
+      ? (await storage.readResourceSummaries(route.resourceId))[0]
+      : storage.get("resources", route.resourceId);
+  let resource = await readSummary();
   if (!resource || resource.type !== (type === "tm" ? "tm" : "termbase")) {
     root.append(
       node("h1", {}, t("Resource unavailable")),
@@ -1088,12 +1093,28 @@ export async function installResourceEditorComposition({ appRuntime, compatibili
       if (!choice || choice === "cancel" || (choice === "save" && !(await save()))) return;
     }
     const scope = await choose("Export entries", "Choose which committed entries to export.", [
+      { label: "Update a copy of the original", value: "original" },
       { label: "All entries", value: "all", primary: true },
       { label: "Filtered entries", value: "filtered" },
       ...(checked.size ? [{ label: "Selected entries", value: "selected" }] : []),
       { label: "Cancel", value: "cancel" }
     ]);
     if (!scope || scope === "cancel") return;
+    if (scope === "original") {
+      setBusy(true);
+      try {
+        const live = await storage.get("resources", resource.id);
+        const entries = await storage.getAllByIndex(store, "resourceId", resource.id);
+        const output = await updatedResourceCopy(ui, transfer, type, live, entries);
+        if (output) {
+          ui.download(output);
+          message(t("Download requested") + " · " + safeMetadata(output.filename));
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     let entries = await queryService.getMatchingEntries(
       scope === "all" ? { type, resourceId: resource.id } : { ...queryOptions(), cursor: null }
     );
@@ -1180,7 +1201,7 @@ export async function installResourceEditorComposition({ appRuntime, compatibili
       refreshTimer = setTimeout(() => run(refreshExternal), 200);
       return;
     }
-    const current = await storage.get("resources", route.resourceId);
+    const current = await readSummary();
     if (!current) {
       resource = { ...resource, archived: true };
       updateActions();

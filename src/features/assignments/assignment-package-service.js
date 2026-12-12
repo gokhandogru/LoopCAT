@@ -1,4 +1,6 @@
 import { createFileBaseline, sha256, validateTranslationPackage } from "./assignment-contract.js";
+import { spellingSnapshot } from "./assignment-spelling.js";
+import { remapResourceOriginals, verifyResourceOriginals } from "../import-export/resource-originals.js";
 
 const RESOURCE_STORES = ["resources", "tmEntries", "terms", "termConcepts", "termDesignations"];
 const PROJECT_FIELDS = [
@@ -35,6 +37,8 @@ const SEGMENT_FIELDS = [
   "comments",
   "revision",
   "tags",
+  "targetCleared",
+  "subtitle",
   "structure",
   "sourceDescriptor",
   "createdAt",
@@ -180,9 +184,11 @@ export function createAssignmentPackageService({ sanitize, makeId, now = () => n
     const documents = documentIds.map((id) => documentsById.get(id));
     if (documents.some((document) => !document)) throw new Error("An assigned file is no longer in the project.");
     const resourceScope = selectResources(snapshot, ownerProject, assignment.resourceIds);
+    for (const resource of resourceScope.resources.resources) await verifyResourceOriginals(resource);
     const selected = new Set(documentIds);
     const project = {
       ...pick(ownerProject, PROJECT_FIELDS),
+      spelling: spellingSnapshot(ownerProject.spelling),
       documents: documents.map((document) => pick(document, DOCUMENT_FIELDS)),
       resourceLinks: resourceScope.links,
       sourceFileName: documents[0].name,
@@ -214,6 +220,9 @@ export function createAssignmentPackageService({ sanitize, makeId, now = () => n
     });
     const segments = (snapshot.segments || [])
       .filter((segment) => selected.has(segment.documentId))
+      // IndexedDB returns this project index in segment-ID order. Translation
+      // locations and their fingerprints must follow document reading order.
+      .sort((left, right) => (left.index ?? left.documentIndex ?? 0) - (right.index ?? right.documentIndex ?? 0))
       .map((segment) => pick(segment, SEGMENT_FIELDS));
     const pkg = clone({
       app: "LoopCAT",
@@ -264,6 +273,7 @@ export function createAssignmentPackageService({ sanitize, makeId, now = () => n
     const validation = await validateTranslationPackage(pkg);
     if (!validation.ok) throw new Error(validation.errors.join(" "));
     const input = clone(pkg);
+    for (const resource of input.resources.resources || []) await verifyResourceOriginals(resource);
     const sanitizedValidation = await validateTranslationPackage(input);
     if (!sanitizedValidation.ok) throw new Error(sanitizedValidation.errors.join(" "));
     return input;
@@ -313,11 +323,20 @@ export function createAssignmentPackageService({ sanitize, makeId, now = () => n
     const resourceNames = new Map(
       (input.resources.resources || []).map((resource) => [resource.id, `${resource.name} [${projectId}]`])
     );
+    const entryIds = new Map();
+    for (const name of ["tmEntries", "terms"]) {
+      for (const record of input.resources[name] || []) {
+        if (!entryIds.has(record.resourceId)) entryIds.set(record.resourceId, new Map());
+        entryIds.get(record.resourceId).set(record.id, originMap[name][record.id]);
+      }
+    }
     const resources = Object.fromEntries(
       RESOURCE_STORES.map((name) => [
         name,
         (input.resources?.[name] || []).map((record) => ({
-          ...plain(record),
+          ...plain(
+            name === "resources" ? remapResourceOriginals(record, entryIds.get(record.id) || new Map()) : record
+          ),
           id: originMap[name][record.id],
           originId: record.id,
           assignmentId,
@@ -355,6 +374,7 @@ export function createAssignmentPackageService({ sanitize, makeId, now = () => n
     resources.tmContributions = [];
     const project = {
       ...pick(input.project, PROJECT_FIELDS),
+      ...(input.project.spelling ? { spelling: spellingSnapshot(input.project.spelling) } : {}),
       id: projectId,
       name: `${input.project.name} — ${input.assignment.assignee || input.assignment.recipientName || "assignment"}`,
       sourceFileName: input.project.documents[0]?.name || "",

@@ -16,7 +16,7 @@ export function createInlineTagEditor(textarea, { detectTags }) {
   editor.contentEditable = "true";
   editor.setAttribute("role", "textbox");
   editor.setAttribute("aria-multiline", "true");
-  editor.spellcheck = true;
+  editor.spellcheck = false;
   editor.tabIndex = 0;
   const rawTags = new WeakMap();
   let remembered = { start: 0, end: 0 };
@@ -156,6 +156,26 @@ export function createInlineTagEditor(textarea, { detectTags }) {
     },
     setSelectionRange: { value: setSelectionRange },
     setRangeText: { value: setRangeText },
+    // Keep spelling offsets in raw UTF-16 units. Only return ranges wholly
+    // inside one text run so a chip (including its display label) cannot be
+    // highlighted or selected for a spelling correction.
+    getPlainTextRange: {
+      value: (start, end) => {
+        let offset = 0;
+        for (const child of editor.childNodes) {
+          const next = offset + raw(child).length;
+          if (start >= offset && end <= next && child.nodeType === 3) {
+            const range = doc.createRange();
+            range.setStart(child, start - offset);
+            range.setEnd(child, end - offset);
+            return range;
+          }
+          if (start < next) return null;
+          offset = next;
+        }
+        return null;
+      }
+    },
     refreshTokens: { value: refreshTokens },
     getCaretRect: {
       value: () => {

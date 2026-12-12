@@ -197,6 +197,32 @@ function tm(index) {
   return { id: `tm-${index}`, score: 100 - index, source: `source ${index}`, target: `target ${index}` };
 }
 
+test("Quick Insert honors structural adaptation and blocks hidden forbidden values and stale results", async () => {
+  const { createQuickInsertController } = await loadFactory();
+  const matches = [
+    { ...tm(1), safeToApply: false },
+    { ...tm(2), target: "Old wording" },
+    { ...tm(3), numericMismatch: true },
+    { ...tm(4), adaptedTarget: "Correct codes" }
+  ];
+  const harness = createHarness(createQuickInsertController, {
+    tm: matches,
+    terms: [{ status: "forbidden", targetTerm: "old" }],
+    ai: [{ id: "bad", suggestedTarget: "  " }]
+  });
+  assert.equal(await harness.controller.open(), true);
+  assert.equal(harness.results.children.length, 1);
+  assert.equal(harness.results.children[0].children[3].textContent, "Correct codes");
+  await harness.controller.execute(0);
+  await harness.controller.open();
+  matches[3].safeToApply = false;
+  assert.equal(await harness.controller.execute(0), false);
+  assert.deepEqual(
+    harness.calls.filter(([name]) => name === "insertTm"),
+    [["insertTm", "Correct codes", { channel: "match", resourceId: "tm-4" }]]
+  );
+});
+
 function term(index, overrides = {}) {
   return {
     id: `term-${index}`,
@@ -230,13 +256,13 @@ test("Quick Insert ranks four TM, three approved terms, and two newest saved AI 
   assert.deepEqual(
     harness.results.children.map((button) => button.children[3].textContent),
     [
+      "target term 1",
+      "target term 3",
+      "target term 4",
       "target 1",
       "target 2",
       "target 3",
       "target 4",
-      "target term 1",
-      "target term 3",
-      "target term 4",
       "newest",
       "newer"
     ]

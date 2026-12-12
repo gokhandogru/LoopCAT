@@ -185,7 +185,7 @@ export function createInsertProtectedTagCommand(options) {
 
 const BATCH_RECEIPT_ID_LIMIT = 100;
 
-function createBatchTargetCommand({
+export function createBatchTargetCommand({
   id,
   label,
   undoLabel,
@@ -218,7 +218,7 @@ function createBatchTargetCommand({
     undoLabel,
     projectId,
     scope: "selection",
-    affectedIds: Object.freeze(affectedSegmentIds.slice(0, BATCH_RECEIPT_ID_LIMIT)),
+    affectedIds: Object.freeze(affectedSegmentIds),
     provenance: Object.freeze({
       ...(provenance || { origin: "user" }),
       affectedCount: affectedSegmentIds.length,

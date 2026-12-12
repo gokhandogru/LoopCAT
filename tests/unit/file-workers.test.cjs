@@ -15,7 +15,10 @@ test("file workers accept only bundled sources and revoke cached URLs on unload"
         handlers[event] = callback;
       }
     },
-    sources: { "./cat-worker.js": "self.postMessage('trusted')" },
+    sources: {
+      "./cat-worker.js": "self.postMessage('trusted')",
+      "./spelling-worker.js": "self.postMessage('spelling')"
+    },
     Blob,
     URL: {
       createObjectURL: (blob) => {
@@ -44,12 +47,13 @@ test("file workers accept only bundled sources and revoke cached URLs on unload"
   assert.equal(create("./cat-worker.js").url, "blob:null/1");
   assert.equal(create("./cat-worker.js").url, "blob:null/1");
   assert.equal(created.length, 1);
+  assert.equal(create("./spelling-worker.js").url, "blob:null/2");
   assert.throws(() => create("https://example.com/worker.js"), /Unrecognized/);
   assert.throws(() => create("toString"), /Unrecognized/);
   assert.throws(() => rules.createScriptURL("blob:null/untrusted"), /Unrecognized/);
   handlers.pagehide({ persisted: true });
   assert.equal(revoked.length, 0);
   handlers.pagehide({ persisted: false });
-  assert.deepEqual(revoked, ["blob:null/1"]);
+  assert.deepEqual(revoked, ["blob:null/1", "blob:null/2"]);
   assert.throws(() => rules.createScriptURL("blob:null/1"), /Unrecognized/);
 });

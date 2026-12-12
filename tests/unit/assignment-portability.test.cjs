@@ -117,7 +117,7 @@ test("assignment schema upgrade preserves existing data and adds the indexed ass
   });
   const { storage } = harness(indexedDB);
   const db = await storage.openDatabase();
-  assert.equal(db.version, 11);
+  assert.equal(db.version, 12);
   assert.equal((await storage.get("projects", "legacy")).name, "Legacy");
   assert(db.transaction("assignmentRecords").objectStore("assignmentRecords").indexNames.contains("projectId"));
   db.close();

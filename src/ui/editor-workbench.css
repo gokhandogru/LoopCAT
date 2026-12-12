@@ -1,5 +1,7 @@
 /* Shared reading surfaces for the live grid, inspector and its narrow dialog. */
 #editorView {
+  --cell-padding: 8px;
+  --target-padding: 5px;
   background: var(--color-canvas);
 }
 
@@ -25,13 +27,14 @@
 }
 
 #editorView .editor-heading {
+  display: flex;
+  flex-wrap: wrap;
   flex: 1 1 auto;
-  grid-template-columns: auto minmax(0, 1fr);
   gap: 1px 7px;
 }
 
 #editorView .editor-document-picker {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   min-inline-size: 0;
 }
 
@@ -44,10 +47,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-#editorView #editorProjectDetails {
-  justify-self: start;
 }
 
 @media (min-width: 1000px) {
@@ -80,6 +79,15 @@
   flex: 0 1 auto;
 }
 
+#editorView :is(.editor-context-actions, .editor-confirm-actions) {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+#editorView .editor-confirm-actions {
+  justify-content: flex-end;
+}
+
 #editorView .editor-language-pair {
   padding-inline-start: 5px;
   font-size: var(--font-size-xs);
@@ -95,9 +103,24 @@
   border-block-start: 1px solid var(--color-line);
 }
 
-html[lang^="es"] #editorView #segmentStatusFilter {
-  flex: 0 0 200px;
-  max-width: 200px;
+#editorView .segment-controls :is(input, select, button, summary) {
+  border-radius: var(--radius-sm);
+}
+
+#editorView .editor-search {
+  flex: 1 1 240px;
+  gap: 6px;
+}
+
+#editorView #segmentSearchInput:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+@container editor (width > 620px) {
+  html[lang^="es"] #editorView #segmentStatusFilter {
+    flex: 0 0 200px;
+    max-width: 200px;
+  }
 }
 
 #editorView .progress-wrap {
@@ -106,6 +129,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 }
 
 #editorView .progress-label {
+  gap: var(--space-2);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -119,10 +143,15 @@ html[lang^="es"] #editorView #segmentStatusFilter {
   background: var(--color-accent);
 }
 
-#editorView #confirmBtn {
+#editorView #confirmBtn:enabled {
   background: var(--color-accent);
   color: var(--color-on-accent);
   border-color: var(--color-accent);
+}
+
+#editorView #confirmBtn:enabled:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
 }
 
 #editorView #inspectorToggleBtn[aria-expanded="true"] {
@@ -162,7 +191,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 }
 
 #editorView .segment-grid td {
-  padding: 8px 12px;
+  padding: var(--cell-padding) 12px;
   border-color: var(--color-line);
   background: var(--color-surface);
   color: var(--color-text);
@@ -193,6 +222,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 
 #editorView .segment-grid tr.active > .num-col {
   border-inline-start: 3px solid var(--color-accent);
+  padding-inline-start: 2px;
   color: var(--color-accent-hover);
 }
 
@@ -206,12 +236,16 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 
 #editorView .target-cell :is(.target-editor, textarea) {
   min-height: 45px;
-  padding: 5px 8px;
+  padding: var(--target-padding) 8px;
   background: transparent;
   color: var(--color-text);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   box-shadow: none;
+}
+
+#editorView tr:not(.active, :hover, :focus-within) .target-cell :is(.target-editor, textarea) {
+  resize: none;
 }
 
 #editorView .active .target-cell :is(.target-editor, textarea) {
@@ -221,7 +255,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 
 #editorView .target-cell :is(.target-editor, textarea):focus {
   outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 
 #editorView .tag-chip,
@@ -255,6 +289,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
 }
 
 #editorInspector {
+  align-items: stretch;
   padding: 8px;
   gap: 6px;
   background: var(--color-canvas);
@@ -290,6 +325,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
   flex: 0 0 auto;
   width: 30px;
   min-width: 30px;
+  min-height: 30px;
   height: 30px;
   margin: 0;
   padding: 0;
@@ -297,6 +333,7 @@ html[lang^="es"] #editorView #segmentStatusFilter {
   background: transparent;
   color: var(--color-text);
   font-size: 1.2rem;
+  line-height: 1;
 }
 
 #editorInspector .inspector-tabs {
@@ -325,13 +362,13 @@ html[lang^="es"] #editorView #segmentStatusFilter {
   font-weight: 600;
 }
 
-html[data-density="compact"] #editorView .segment-grid td {
-  padding-block: 4px;
+html[data-density="compact"] #editorView {
+  --cell-padding: 4px;
+  --target-padding: 3px;
 }
 
 html[data-density="compact"] #editorView .target-cell :is(.target-editor, textarea) {
   min-height: 34px;
-  padding-block: 3px;
 }
 
 body.focus-mode #workspace:not(.projects-mode),
@@ -353,6 +390,10 @@ body.focus-mode #workspace:not(.projects-mode) {
     inset: auto;
     width: auto;
     box-shadow: none;
+  }
+
+  #workspace:not(.projects-mode, .inspector-closed, .focus-mode) #editorInspector {
+    display: flex;
   }
 }
 
@@ -437,6 +478,12 @@ body.focus-mode #workspace:not(.projects-mode) {
     grid-row: 1 / span 2;
   }
 
+  /* Match the target's inset and 1px border without increasing row height. */
+  #editorView .segment-grid tr[data-index] > .source-cell {
+    padding-block: calc(var(--cell-padding) + var(--target-padding) + 1px)
+      calc(var(--cell-padding) - var(--target-padding) - 1px);
+  }
+
   #editorView .segment-grid tr[data-index] > .target-cell {
     grid-column: 3;
     grid-row: 1;
@@ -475,26 +522,15 @@ body.focus-mode #workspace:not(.projects-mode) {
   }
 }
 
-@container editor (max-width: 760px) {
-  #editorView .editor-context-actions,
-  #editorView .editor-file-context {
-    flex: 0 1 auto;
+@container editor (max-width: 800px) {
+  #editorView #focusModeBtn::after {
+    display: none;
   }
+}
 
+@container editor (621px <= width <= 760px) {
   #editorView .editor-identity {
-    flex: 2 1 190px;
-  }
-
-  #editorView .editor-search {
-    flex: 2 1 150px;
-  }
-
-  #editorView .segment-grid .num-col {
-    width: 42px;
-  }
-
-  #editorView .segment-grid .status-col {
-    width: 86px;
+    flex-basis: 190px;
   }
 }
 
@@ -503,6 +539,59 @@ body.focus-mode #workspace:not(.projects-mode) {
   #editorView .segment-controls {
     gap: 4px;
     padding-inline: 6px;
+  }
+
+  #editorView .editor-identity {
+    flex-basis: 16rem;
+  }
+
+  /* Let File actions share a line with the other menus when the title needs its own row. */
+  #editorView .editor-context-actions {
+    display: contents;
+  }
+
+  #editorView .editor-search,
+  #editorView .editor-confirm-actions {
+    flex-basis: 100%;
+  }
+
+  #editorView .editor-confirm-actions {
+    gap: var(--space-1);
+    align-items: stretch;
+    flex-wrap: nowrap;
+  }
+
+  #editorView .editor-confirm-actions > button,
+  #editorView .editor-context-actions > :is(button, details) {
+    flex: 1 1 auto;
+  }
+
+  #editorView .editor-context-actions > details > summary {
+    width: 100%;
+  }
+
+  #editorView .editor-confirm-actions > button,
+  #editorView .editor-context-actions > button,
+  #editorView .editor-context-actions > details > summary {
+    height: auto;
+    padding: var(--space-1) 6px;
+    white-space: normal;
+    line-height: var(--line-height-tight);
+  }
+
+  #editorView #segmentStatusFilter {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  #editorView .progress-scope {
+    flex: 1 1 0;
+    overflow-wrap: anywhere;
+  }
+
+  #editorView #wordCountText {
+    max-inline-size: 25%;
+    text-align: end;
   }
 
   #editorView .segment-grid thead th:not(.num-col) {
@@ -558,9 +647,23 @@ body.focus-mode #workspace:not(.projects-mode) {
     width: auto;
   }
 
+  #editorView .segment-grid tr[data-index] > .status-col {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+    padding-block-end: var(--space-2);
+  }
+
+  #editorView .status-col > * {
+    margin: 0;
+  }
+
   #editorView .source-cell::before,
   #editorView .target-cell::before {
     display: block;
+    margin-block-end: var(--space-1);
     color: var(--color-text-muted);
     font: 600 var(--font-size-xs) var(--font-sans);
   }
@@ -826,7 +929,7 @@ html[data-density="compact"] #inspectorAiPanel .ai-contextual-workflow {
   inline-size: 100%;
   min-inline-size: 0;
   margin: 0;
-  background: var(--color-input);
+  background-color: var(--color-input);
   color: var(--color-text);
 }
 

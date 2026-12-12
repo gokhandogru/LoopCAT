@@ -544,6 +544,50 @@ function assertCompositionReferences(member, owners) {
   );
 }
 const appWorkflowDriverJs = readText("tests/app-workflow/workflow-driver.inc.js");
+// Preserve the original aggregate counts below and identify every additional
+// productivity binding, so a duplicate cannot stand in for a missing consumer.
+for (const [owner, bindings] of Object.entries({
+  "const applyProductivityBatch =": {
+    "applicationActiveSegmentService.get": 1,
+    "workspaceDirtyStateController.mark": 1,
+    "segmentGridPresentationController.render": 1,
+    "segmentProgressPresentationService.render": 1,
+    "revisionHistoryPresentationService.render": 1
+  },
+  "const productivityHost =": {
+    "projectQaController.run": 1,
+    "applicationDownloadController.download": 2,
+    "applicationTextSafetyService.fileSafeName": 1,
+    "workspaceDirtyStateController.mark": 1,
+    "segmentGridPresentationController.render": 1,
+    "projectDocumentOpenController.open": 1,
+    "segmentNavigationController.select": 1
+  },
+  "installClientTools(": {
+    "fileImportService.assertSize": 1,
+    "projectCollectionLoadController.load": 1,
+    "projectOpenController.open": 1
+  },
+  "installProductivityReview(": {
+    "applicationActiveSegmentService.get": 1,
+    "applicationDownloadController.download": 1,
+    "workspaceDirtyStateController.mark": 1
+  },
+  "installSegmentContext(": {
+    "workspaceDirtyStateController.mark": 1,
+    "segmentNavigationController.select": 1
+  },
+  "const concordanceController =": { "applicationActiveSegmentService.get": 1 }
+})) {
+  const statements = compositionStatements.filter((statement) => statement.startsWith(`  ${owner}`));
+  for (const [member, count] of Object.entries(bindings)) {
+    const reference = new RegExp(`\\b${regexEscape(member)}\\b`, "g");
+    assert(
+      statements.length === 1 && (statements[0].match(reference) || []).length === count,
+      `Application composition must reference ${member} ${count} time(s) in ${owner}.`
+    );
+  }
+}
 const appBootstrapJs = readText("src/app/bootstrap.js");
 const appStoreJs = readText("src/app/app-store.js");
 const appStoreUnitTests = readText("tests/unit/app-store.test.cjs");
@@ -2159,12 +2203,17 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/createProjectOpenController\(/g) || []).length === 1 &&
-    (appJs.match(/\bprojectOpenController\.open\b/g) || []).length === 8 &&
+    (appJs.match(/\bprojectOpenController\.open\b/g) || []).length === 9 &&
     (appWorkflowDriverJs.match(/\bprojectOpenController\.open\b/g) || []).length === 12,
   "app.js must compose one project-open controller and all characterized application and workflow consumers must call it directly."
 );
 const assignmentProjectOpenAdapter =
   "openProject: async (projectId) => { await projectCollectionLoadController.load(false); await projectOpenController.open(projectId); }";
+assertIncludes(
+  applicationCompositionJs.replace(/\s+/g, " "),
+  "async openCreatedProject(id) { await projectCollectionLoadController.load(false); await projectOpenController.open(id); }",
+  "client project creation must reload the collection before delegating navigation to ProjectOpenController."
+);
 assertIncludes(
   applicationCompositionJs.replace(/\s+/g, " "),
   assignmentProjectOpenAdapter,
@@ -2255,7 +2304,7 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/createProjectDocumentOpenController\(/g) || []).length === 1 &&
-    (appJs.match(/\bprojectDocumentOpenController\.open\b/g) || []).length === 5 &&
+    (appJs.match(/\bprojectDocumentOpenController\.open\b/g) || []).length === 6 &&
     (appWorkflowDriverJs.match(/\bprojectDocumentOpenController\.open\b/g) || []).length === 13,
   "app.js must compose one project-document-open controller and the application and all thirteen workflow consumers must call it directly."
 );
@@ -2356,9 +2405,9 @@ for (const boundary of [
 }
 assert(
   (appJs.match(/createProjectCollectionLoadController\(/g) || []).length === 1 &&
-    (appJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 9 &&
+    (appJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 10 &&
     (appWorkflowDriverJs.match(/\bprojectCollectionLoadController\.load\b/g) || []).length === 12,
-  "app.js must compose one project-collection load controller and all nine application and twelve workflow consumers must call it directly."
+  "app.js must compose one project-collection load controller and all ten application and twelve workflow consumers must call it directly."
 );
 assert(
   !/\bloadProjects\b/.test(appJs) && !/\bloadProjects\b/.test(appWorkflowDriverJs),
@@ -2714,6 +2763,7 @@ assertIncludes(
 assertCompositionReferences("applicationDateTimeService.dateTime", [
   "const reportDocumentCompositionService =",
   "const revisionHistoryPresentationService =",
+  "installProductivityReview(",
   "const renderSegmentInfo =",
   "const aiSuggestionListController =",
   "const recoveryWorkspaceController ="
@@ -2857,9 +2907,9 @@ for (const [method, appCount, workflowCount] of [
 // Check those identities and execute the dirty-state regressions below; the
 // number of workflow fixture marks is not an application contract.
 assert(
-  (appJs.match(/\bworkspaceDirtyStateController\.mark\b/g) || []).length === 45 &&
+  (appJs.match(/\bworkspaceDirtyStateController\.mark\b/g) || []).length === 50 &&
     !/\bworkspaceDirtyStateController\.markProjects\b/.test(appWorkflowDriverJs),
-  "unchanged single-project application marking and workflow ownership boundaries must remain intact."
+  "single-project application marking must include reviewed edits, project preferences, Word exports and segment context."
 );
 for (const boundary of [
   "dirty: { markProjects: workspaceDirtyStateController.markProjects }",
@@ -3348,7 +3398,8 @@ for (const snippet of [
   "return Promise.all(requests.map((matchOptions) => find(matchOptions)))",
   "const candidateBatches = await findCandidateBatches(requests)",
   "return rankBatch(candidateBatches, requests)",
-  "return Object.freeze({ rank, find, rankBatch, findBatch })"
+  "return Object.freeze({",
+  'typeof candidates.fragments === "function" ? { findFragments: candidates.fragments }'
 ]) {
   assertIncludes(
     projectTmMatchServiceJs,
@@ -3359,6 +3410,7 @@ for (const snippet of [
 for (const boundary of [
   "appRuntime.featureFactories.createProjectTmMatchService({",
   "single: getTmMatchCandidates",
+  "fragments: findTmFragments",
   "batch: getTmMatchCandidateBatches",
   "scoring: { score: scoreTmEntries }",
   "worker: workerClient"
@@ -3367,6 +3419,7 @@ for (const boundary of [
 }
 for (const [method, appCount, workflowCount] of [
   ["find", 2, 0],
+  ["findFragments", 1, 0],
   ["findBatch", 1, 0]
 ]) {
   assert(
@@ -4264,7 +4317,8 @@ for (const snippet of [
   "if (type) typeCounts.set(type, (typeCounts.get(type) || 0) + 1);",
   "button.ariaPressed = String(filter === type);",
   'filter = filter === type ? "" : type;',
-  "checks.slice(0, 100).forEach((check) => {",
+  "checks.slice(page * pageSize, (page + 1) * pageSize).forEach((check) => {",
+  "const pageSize = 100;",
   'card.className = "qa-card";',
   'check.severity || "info"',
   'button.textContent = localization.source("Go to segment {value1}", { value1: check.label });',
@@ -4312,6 +4366,7 @@ const qaRunOwners = ["projectQaController =", "const reportExportController =", 
 assertCompositionReferences("qaResultsController.clear", qaRunOwners);
 assertCompositionReferences("qaResultsController.render", [
   ...qaRunOwners,
+  "installSegmentContext(",
   "applicationStore.subscribe((next, previous)",
   "const exchange =",
   "const uiLocaleOrchestrationController =",
@@ -4436,8 +4491,8 @@ assertIncludes(
   "scheduled revision-history presentation must call the checked render boundary directly."
 );
 assert(
-  (appJs.match(/\brevisionHistoryPresentationService\.render\b/g) || []).length === 15,
-  "all fifteen autosave, command, editor-context, refresh, scheduled, and presentation consumers must call RevisionHistoryPresentationService directly."
+  (appJs.match(/\brevisionHistoryPresentationService\.render\b/g) || []).length === 16,
+  "all sixteen autosave, command, editor-context, reviewed batch, refresh, scheduled, and presentation consumers must call RevisionHistoryPresentationService directly."
 );
 for (const removedHelper of ["revisionReasonLabel", "renderRevisionHistory"]) {
   const directHelper = new RegExp(`function\\s+${removedHelper}\\b`);
@@ -7366,7 +7421,7 @@ assert(
   "SegmentGridPresentationController must follow virtual feature creation and precede all direct controller consumers."
 );
 assert(
-  (appJs.match(/\bsegmentGridPresentationController\.render\b/g) || []).length === 20 &&
+  (appJs.match(/\bsegmentGridPresentationController\.render\b/g) || []).length === 22 &&
     (appWorkflowDriverJs.match(/\bsegmentGridPresentationController\.render\b/g) || []).length === 15 &&
     (appJs.match(/\bsegmentGridPresentationController\.scheduleRowUpdate\b/g) || []).length === 1 &&
     (appJs.match(/\bsegmentGridPresentationController\.cancelRowUpdate\b/g) || []).length === 1,
@@ -7655,7 +7710,7 @@ assert(
 
 assertIncludes(
   storageJs,
-  "const DB_VERSION = 11;",
+  "const DB_VERSION = 12;",
   "storage.js local database schema must be version 11 after adding assignment records."
 );
 assertIncludes(
@@ -7665,13 +7720,13 @@ assertIncludes(
 );
 assertIncludes(
   validationJs,
-  "const MAX_PACKAGE_SCHEMA_VERSION = 9;",
-  "validation.js must identify assignment-aware package schema version 9 as the current maximum."
+  "const MAX_PACKAGE_SCHEMA_VERSION = 11;",
+  "validation.js must accept project packages with original resources."
 );
 assertIncludes(
   validationJs,
-  "const MAX_BACKUP_SCHEMA_VERSION = 10;",
-  "validation.js must accept schema-10 assignment backups while preserving legacy history and Trash data."
+  "const MAX_BACKUP_SCHEMA_VERSION = 12;",
+  "validation.js must accept backups with original resources and preserve legacy history and Trash data."
 );
 assertIncludes(
   workspaceStorageJs,
@@ -7682,11 +7737,11 @@ assert(
   !appJs.includes("storageConstants?.SCHEMA_VERSION ||"),
   "app.js must not use a stale numeric schema fallback when writing packages or backups."
 );
-assertIncludes(packageFormatDocs, "Current version: `9`", "Project-package documentation must name schema version 9.");
+assertIncludes(packageFormatDocs, "`schemaVersion` is currently `11`", "Project-package documentation must name schema version 11.");
 assertIncludes(
   packageFormatDocs,
-  "`3` through `9`",
-  "Project-package documentation must describe the accepted schema range 3 through 9."
+  "`3` through `11`",
+  "Project-package documentation must describe the accepted schema range 3 through 11."
 );
 assert(
   modernizationFixture.schemaVersion === 5,
@@ -8308,6 +8363,11 @@ assertIncludes(
   tmPretranslationDialogControllerJs,
   'dialog.returnValue === "apply" ? thresholdInput.value : null',
   "the checked TM prompt controller must preserve apply-versus-cancel intent without owning TM data."
+);
+assertIncludes(
+  tmPretranslationDialogControllerJs,
+  "settle({ threshold: thresholdInput.value, segmentIds })",
+  "the scoped TM prompt must apply only the IDs shown in its preview."
 );
 assertIncludes(
   opusCatHelpControllerJs,
@@ -10791,10 +10851,15 @@ for (const snippet of [
   "QuickInsertController requires project and active-segment boundaries.",
   "QuickInsertController requires TM, termbase, and saved-AI result boundaries.",
   ".slice(0, 4)",
-  ".filter((term) => !term.isForbidden && text(term.targetTerm))",
+  "const blocked = forbiddenTargetFilter(terms, session.getProject()?.targetLang)",
+  "!forbidden(term)",
+  "!blocked(term.targetTerm)",
+  "target: reusableTarget(match)",
+  "!match.numericMismatch",
+  "displayedContext !== currentContext()",
   ".slice(0, 3)",
   ".slice(0, 2)",
-  "return [...tmResults, ...termResults, ...aiResults].slice(0, 9)",
+  "return [...termResults, ...tmResults, ...fragmentResults, ...aiResults].slice(0, 9)",
   "await Promise.allSettled([sources.refreshTm(), sources.refreshTerms()])",
   "return Object.freeze({ close, execute, handleKeydown, hasSuggestions, isOpen, mount, open, render, unmount })"
 ]) {
@@ -10802,6 +10867,7 @@ for (const snippet of [
 }
 for (const testName of [
   "Quick Insert ranks four TM, three approved terms, and two newest saved AI results",
+  "Quick Insert honors structural adaptation and blocks hidden forbidden values and stale results",
   "Quick Insert applies TM replacement, term insertion metadata, and saved AI identity",
   "Quick Insert keyboard navigation supports wrap, direct numbers, Enter, Escape, and IME safety",
   "Quick Insert keeps the editor closed for empty or stale contexts and reports empty results",
@@ -12168,7 +12234,7 @@ for (const snippet of [
   '["high", "critical"].includes(provenance.aiRiskLevel(segment))',
   "const result = await (options.evaluateRegex || evaluateRegex)(",
   "return () => false",
-  "return normalizeCase(haystack).includes(foldedQuery)",
+  "normalizeCase(searchSegmentText(segment, scope)).includes(foldedQuery)",
   "segment.documentId !== getDocumentId()",
   'const comments = (segment.comments || []).length + ((segment.reviewNote || "").trim() ? 1 : 0)',
   'status === "all" || (status === "open" && isOpen(segment)) || segment.status === status',
@@ -12421,8 +12487,8 @@ assert(
   "SegmentProgressPresentationService must follow progress derivation and precede every presentation consumer."
 );
 assert(
-  (appJs.match(/\bsegmentProgressPresentationService\.render\b/g) || []).length === 14,
-  "all 14 application progress consumers must call SegmentProgressPresentationService.render directly."
+  (appJs.match(/\bsegmentProgressPresentationService\.render\b/g) || []).length === 15,
+  "all 15 application progress consumers including reviewed batches must call SegmentProgressPresentationService.render directly."
 );
 assert(
   !/function\s+renderProgress\b/.test(appJs) && !/function\s+renderProgress\b/.test(appWorkflowDriverJs),
@@ -12889,26 +12955,32 @@ for (const snippet of [
   'root.textContent = localization.source("No active segment.")',
   'root.classList.add("muted")',
   "const segmentId = segment.id",
-  "const projectId = session.getProject().id",
-  "const matches = await tm.findMatches({",
+  "const projectId = project.id",
+  "const context = suggestionContext(project, segment)",
+  "const matches = (await tm.findMatches(lookup)).slice()",
+  "phrases = await tm.findFragments({ ...lookup, signal: request.signal })",
   "source: segment.source",
   "sourceLang: session.getProject().sourceLang",
   "targetLang: session.getProject().targetLang",
   "tmNames: tm.getNames()",
-  "session.getProject()?.id !== projectId || session.getActiveSegment()?.id !== segmentId",
-  'root.classList.toggle("muted", !matches.length)',
+  "if (request.signal.aborted || signature() !== context) return",
+  'root.classList.toggle("muted", !currentResults.length && !fragments.length)',
   'root.textContent = localization.source("No TM matches.")',
   'card.className = "match-card compact-match-row"',
   "Number(match.effectiveScore ?? match.score)",
   'text.escapeHtml(match.tmName || match.resourceName || "")',
   'card.addEventListener("dblclick", insert)',
   'card.addEventListener("keydown", (event) => {',
-  "if (match.safeToApply === false || !getResults().includes(match)) return",
-  "target.insert(match.adaptedTarget || match.target, {",
+  "if (!reusableTarget(match) || !getResults().includes(match)) return",
+  "target.insert(reusableTarget(match), {",
+  "if (proposal?.safe && proposal.requiresReview && !blocked(proposal.target))",
+  "if (!getResults().includes(match) || match.substitution !== proposal) return",
+  "if (!getFragments().includes(phrase)) return",
+  'target.insert(phrase.target, { channel: "match", resourceId: phrase.id, atCaret: true })',
   'channel: "match"',
   'resourceId: match.id || ""',
   "root.replaceChildren(fragment)",
-  "return Object.freeze({ getResults, refresh, insertMatch })"
+  "return Object.freeze({ getResults, getFragments, refresh, insertMatch })"
 ]) {
   assertIncludes(
     tmMatchesControllerJs,
@@ -12923,8 +12995,9 @@ assert(
     !tmMatchesControllerJs.includes("targetProducerController") &&
     !tmMatchesControllerJs.includes("findProjectTmMatches") &&
     !tmMatchesControllerJs.includes("projectTmNames") &&
-    !tmMatchesControllerJs.includes('dom.createElement("button")'),
-  "the checked TM-matches controller must use injected boundaries and compact rows without visible action buttons."
+    tmMatchesControllerJs.includes('repair.addEventListener("click",') &&
+    tmMatchesControllerJs.includes('button.addEventListener("click",'),
+  "the TM-matches controller must use injected boundaries and explicit actions for reviewed repairs and phrases."
 );
 for (const boundary of [
   "appRuntime.featureFactories.createTmMatchesController({",
@@ -12933,6 +13006,7 @@ for (const boundary of [
   "getActiveSegment: applicationActiveSegmentService.get",
   "getNames: projectResourceContextService.tmNames",
   "findMatches: projectTmMatchService.find",
+  "findFragments: projectTmMatchService.findFragments",
   "localization: uiLocalizationService",
   "text: { escapeHtml: applicationTextSafetyService.escapeHtml }",
   "safeHtml: { replace: replaceSafeHtml }",
@@ -13205,11 +13279,12 @@ for (const snippet of [
   "sourceLang: session.getProject().sourceLang",
   "targetLang: session.getProject().targetLang",
   "termBaseNames: terms.getNames()",
-  "const qaSegments = documents.currentSegments().map((segment) => ({",
+  "const selected = Array.isArray(request?.rows) ? request.rows : documents.currentSegments()",
+  "const qaSegments = selected.map((segment) => ({",
   "tags: tags.sourceTags(segment)",
   "const fallback = () =>",
   "Promise.resolve(",
-  "qa.runChecks(documents.currentSegments(), termRecords, {",
+  "qa.runChecks(selected, termRecords, {",
   "missingTags: tags.missing",
   "const checks = worker?.runQaChecks",
   "await worker.runQaChecks({ segments: qaSegments, terms: termRecords, fallback })",
@@ -13224,7 +13299,9 @@ for (const snippet of [
   "issueCount: checks.length",
   "documentId: navigation.getDocumentId()",
   'logger.warn("QA activity log failed.", activityError)',
-  '`QA found ${checks.length} issue${checks.length === 1 ? "" : "s"}`',
+  'const total = checks.length + (spelling?.status === "complete" ? spelling.findings.length : 0);',
+  '`QA found ${total} issue${total === 1 ? "" : "s"}`',
+  '"Spelling not checked"',
   '"QA found no issues"',
   'checks.length || packRun?.incomplete ? "dirty" : "saved"',
   'status.set(error.message || "QA checks failed", "dirty")',
@@ -13289,9 +13366,9 @@ for (const boundary of [
 }
 assert(
   (applicationEventWiringControllerJs.match(/\blifecycles\.projectQa\.mount\b/g) || []).length === 1 &&
-    (appJs.match(/\bprojectQaController\.run\b/g) || []).length === 2 &&
+    (appJs.match(/\bprojectQaController\.run\b/g) || []).length === 3 &&
     (appWorkflowDriverJs.match(/\bprojectQaController\.run\b/g) || []).length === 3,
-  "the Run QA lifecycle must mount once and EditorContext, palette, global keyboard, and all three workflow consumers must call ProjectQaController directly."
+  "the Run QA lifecycle must mount once and the quality workbench, global keyboard, productivity tools and all three workflow consumers must call ProjectQaController directly."
 );
 assert(
   !/async\s+function\s+runProjectQa\b/.test(appJs) &&
@@ -13677,7 +13754,7 @@ for (const removedHelper of [
   );
 }
 assert(
-  (appJs.match(/\bfileImportService\.assertSize\b/g) || []).length === 5 &&
+  (appJs.match(/\bfileImportService\.assertSize\b/g) || []).length === 6 &&
     (appJs.match(/\bfileImportService\.readText\b/g) || []).length === 2 &&
     (appJs.match(/\bfileImportService\.progressDetail\b/g) || []).length === 2 &&
     (appJs.match(/\bfileImportService\.errorReport\b/g) || []).length === 2 &&
@@ -13729,7 +13806,8 @@ for (const snippet of [
   "schemaVersion: constants.projectPackageSchemaVersion",
   "exportedAt: clock.now()",
   'storageMode: workspace.isConnected() ? "workspace-folder" : "browser-cache"',
-  "resourceLinks: resources.getLinks(project)",
+  "const resourceLinks = resources.getLinks(project).map(",
+  "const resourceIds = new Set(resourceLinks.map(",
   "aiSettings: ai.normalizeProjectSettings(project.aiSettings)",
   'portable.sanitize(projectSegments, "", [], portableContext)',
   '"resourceReferences"',
@@ -13866,7 +13944,8 @@ for (const snippet of [
   "error?.validation || pkg?.validation || validation.errorReport(message)",
   "if (!session.getProject()) return",
   'files.safeName(session.getProject().name || "project")',
-  "previewPackage = await build.buildProjectPackage()",
+  "await build.buildProjectPackage()",
+  "shareReferences",
   'build.assertValidProjectPackageForWrite(previewPackage, "export project package")',
   "id: `export-${clock.nowMs()}`",
   'type: "project-package"',
@@ -15010,7 +15089,12 @@ for (const snippet of [
   'status.set("Select source or target text, then press F4 or Ctrl/Cmd+Shift+K.", "dirty")',
   "const query = text.normalizeCase(keyword)",
   "const entries = await tm.listEntries()",
-  "const results = selectedResourceEntries(entries)",
+  "results = selectedResourceEntries(entries)",
+  "const page = await tm.search({",
+  "cursor: history.at(-1)",
+  "activeRequest?.abort()",
+  "renderPages(keyword, history, page.next, version)",
+  "if (version !== searchVersion || editorContext !== context()) return",
   "entry.sourceLang === project.sourceLang",
   "entry.targetLang === project.targetLang",
   "if (hasResourceLinks && !links.length) return []",
@@ -15027,7 +15111,11 @@ for (const snippet of [
   "text.escapeHtml(provenance)",
   "version !== searchVersion || session.getProject()?.id !== project.id",
   'insertButton.textContent = localization.source("Insert target")',
-  "target.insert(entry.target, {",
+  "const value = reusableTarget(entry)",
+  "if (!value || !plainSuggestion(value))",
+  "target.insert(value, {",
+  "atCaret: true, selection: editorSelection",
+  'replace.textContent = localization.source("Replace target")',
   'channel: "concordance"',
   'resourceId: entry.id || ""',
   "elements.results.replaceChildren(fragment)",
@@ -15115,6 +15203,8 @@ for (const testName of [
   "ConcordanceController filters linked language-pair results, sorts newest first, renders safely, inserts, and closes",
   "ConcordanceController renders the localized safe empty state and opens the overlay",
   "ConcordanceController supports keyboard result navigation, insertion, cancellation, and focus restoration",
+  "Concordance pages both sides, captures the selection for Enter and offers separate replacement",
+  "Concordance cancels superseded queries and withholds raw serialized codes",
   "ConcordanceController propagates repository failure before changing overlay visibility",
   "ConcordanceController validates collaborators and exposes an immutable API"
 ]) {
@@ -15229,9 +15319,9 @@ for (const directConsumer of [
   );
 }
 assert(
-  appJs.split("segmentNavigationController.select(").length - 1 === 9 &&
+  appJs.split("segmentNavigationController.select(").length - 1 === 11 &&
     segmentRowPresentationServiceJs.includes('row.addEventListener("click", () => navigation.select(index))'),
-  "all nine application selection adapters and the checked row listener must route to SegmentNavigationController."
+  "all eleven application selection adapters, including productivity and segment context, and the checked row listener must route to SegmentNavigationController."
 );
 assert(
   appWorkflowDriverJs.split("segmentNavigationController.select(").length - 1 === 24,
@@ -15698,6 +15788,8 @@ assertIncludes(
   "The application runtime must expose the checked TM-pretranslation controller boundary."
 );
 for (const boundary of [
+  "isUntouchedTarget(segment)",
+  "reusableTarget(match, { automatic: true })",
   "const uniqueLookups = Array.from(",
   "for (let offset = 0; offset < uniqueLookups.length; offset += batchSize)",
   "const command = commands.create({",
@@ -16117,17 +16209,21 @@ assertIncludes(
 for (const boundary of [
   "async function glossaryTermsForSegment(segment)",
   "project.normalizeAiSettings(selectedProject.aiSettings).useTermbaseContext === false",
-  "return await lookup.findTerms({",
+  "const terms = await lookup.findTerms({",
+  "return terms.filter((row) => !forbidden(row))",
   "termBaseNames: resources.getTermBaseNames()",
   'logger.warn?.("Local AI pretranslation termbase lookup failed.", error)',
   "async function tmMatchesForSegment(segment)",
   "project.normalizeAiSettings(selectedProject.aiSettings).useTmContext === false",
-  "return await lookup.findTmMatches({",
+  "const matches = await lookup.findTmMatches({",
+  "return safeMemories(matches)",
+  "const target = reusableTarget(row)",
   "tmNames: resources.getTmNames()",
   "limit: 3",
   'logger.warn?.("Local AI pretranslation TM lookup failed.", error)',
   "async function resourceContextForSegment(segment, settings)",
-  "return await Promise.all([",
+  "const [matches, terms] = await Promise.all([",
+  "return [safeMemories(matches), terms.filter((row) => !forbidden(row))]",
   "settings.useTmContext",
   "tmNames: resources.getTmNames()",
   "settings.useTermbaseContext",
@@ -16196,7 +16292,7 @@ for (const boundary of [
   ".map((index) => segments.getAll()[index])",
   'if (settings.mode === "project") return segments.getAll()',
   'if (settings.mode === "untranslated")',
-  'return documentSegments().filter((segment) => !String(segment.target || "").trim())',
+  'return documentSegments().filter(isUntouchedTarget)',
   'if (settings.mode === "document") return documentSegments()',
   "function projectBriefSampleSegments(limit = 6)",
   "const source = scoped.length ? scoped : segments.getAll()",
@@ -16205,7 +16301,9 @@ for (const boundary of [
   "function pretranslationSegments(settings)",
   'settings.mode === "project" || settings.mode === "visible" || settings.mode === "selected"',
   "function pretranslationOptions(settings)",
-  "selectedSegmentIds: segments.getActive()?.id ? [segments.getActive().id] : []",
+  'if (settings.mode === "selection") return terminologySegments(settings)',
+  "const selected = new Set(segments.selectedIds?.() || [])",
+  "hidden: ids.filter((id) => !visible.has(id)).length",
   ".map((index) => segments.getAll()[index]?.id)",
   "return projectBriefSampleSegments(1).length > 0"
 ]) {
@@ -16217,6 +16315,9 @@ for (const boundary of [
 }
 for (const consumer of [
   "getSegments: aiScopeSelectionService.pretranslationSegments",
+  "selectedIds: segmentSelection.ids",
+  "preview: previewPretranslationScope",
+  "segmentSelection.subscribe(refreshAiScopeCount)",
   "getOptions: aiScopeSelectionService.pretranslationOptions",
   "getSegments: aiScopeSelectionService.terminologySegments",
   "getSampleSegments: aiScopeSelectionService.projectBriefSampleSegments",
@@ -16498,7 +16599,7 @@ assertIncludes(
   "The application runtime must expose the checked AI runtime-settings service boundary."
 );
 for (const boundary of [
-  'const LOCAL_PRETRANSLATION_MODES = new Set(["selected", "document", "untranslated", "visible", "project"])',
+  'const LOCAL_PRETRANSLATION_MODES = new Set(["selected", "selection", "document", "untranslated", "visible", "project"])',
   'const LOCAL_VARIANT_MODES = new Set(["standard", "formal", "concise", "locale", "plain"])',
   'const LOCAL_ADAPT_MODES = new Set(["simplify", "formalize", "localize", "shorten"])',
   "function normalizeProjectSettings(settings = {})",
@@ -17167,6 +17268,7 @@ assertIncludes(
   "The application runtime must expose the checked AI-suggestion-application controller factory."
 );
 for (const boundary of [
+  "if (!project || !segment || !suggestion?.suggestedTarget?.trim()) return false",
   "await persistence.flush(project.id)",
   'status.set("Confirmed or locked segments must be reopened before applying an AI suggestion", "dirty")',
   "const command = commands.create({",
@@ -21585,7 +21687,8 @@ for (const workflowConsumer of [
   );
 }
 assert(
-  (appJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 12 &&
+  (appJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 16 &&
+    appJs.includes("saveFile: applicationDownloadController.download") &&
     (appWorkflowDriverJs.match(/\bapplicationDownloadController\.download\b/g) || []).length === 3,
   "all application and workflow browser-download consumers must call ApplicationDownloadController directly or through the exact argument-order adapter."
 );
@@ -21731,6 +21834,7 @@ assertCompositionReferences("editorShellPresentationController.render", [
 assertCompositionReferences("openInspectorTab", [
   "function openInspectorTab(",
   "const filterPresetController =",
+  "installSegmentContext(",
   "const openReviewComment ="
 ]);
 assertIncludes(appJs, 'openInspectorTab("review");', "the review-comment action must open the Review tab.");
@@ -22231,11 +22335,11 @@ for (const boundary of [
   assertIncludes(appJs, boundary, `application active-segment composition and consumers must retain ${boundary}.`);
 }
 assert(
-  (appJs.match(/\bapplicationActiveSegmentService\.get\b/g) || []).length === 36 &&
+  (appJs.match(/\bapplicationActiveSegmentService\.get\b/g) || []).length === 39 &&
     /refreshInfo:\s*\(\)\s*=>\s*renderSegmentInfo\(\{\s*project:\s*editorSessionStore\.getProject\(\),\s*segment:\s*applicationActiveSegmentService\.get\(\),\s*evidence:\s*qualityWorkbenchController\.evidence\(\)/.test(
       appJs
     ),
-  "the original 35 active-segment consumers and the Info tab refresh must read the current segment directly."
+  "the 39 active-segment consumers including Info, concordance, reviewed batches and Word review must read the current segment directly."
 );
 assert(
   (appWorkflowDriverJs.match(/\bapplicationActiveSegmentService\.get\b/g) || []).length === 9,
@@ -22317,7 +22421,7 @@ for (const [method, count] of [
   ["displaySafeText", 12],
   ["displaySafeHtml", 6],
   ["escapeRegExp", 1],
-  ["fileSafeName", 5],
+  ["fileSafeName", 6],
   ["redactSensitiveText", 20]
 ]) {
   assert(
@@ -26119,7 +26223,7 @@ assertIncludes(
     "function targetFor(segment, fallbackToSource = false)",
     "async function extractDocxSegments(file)"
   ),
-  "return target.trim() ? target",
+  "return target.length || segment?.targetCleared ? target",
   "docx.js must preserve exact non-empty target text, including leading/trailing Word controls, during DOCX reconstruction."
 );
 assertIncludes(

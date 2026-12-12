@@ -4,7 +4,9 @@ function commandReceipt(command, result) {
     commandId: command.id,
     projectId: command.projectId || null,
     scope: command.scope || "workspace",
-    affectedIds: Object.freeze([...(command.affectedIds || [])]),
+    affectedIds: Object.freeze(
+      command.provenance?.affectedIdsTruncated ? command.affectedIds.slice(0, 100) : [...(command.affectedIds || [])]
+    ),
     provenance: Object.freeze({ ...(command.provenance || { origin: "user" }) }),
     reversible: typeof command.undo === "function",
     undoLabel: String(command.undoLabel || `Undo ${command.label || command.id}`),

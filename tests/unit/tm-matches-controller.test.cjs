@@ -71,6 +71,7 @@ function createHarness(createTmMatchesController, overrides = {}) {
       }
     },
     tm: {
+      findFragments: overrides.findFragments,
       getNames() {
         calls.push(["getNames"]);
         if (overrides.namesError) throw overrides.namesError;
@@ -423,4 +424,43 @@ test("TmMatchesController labels incomplete results and keeps manual review avai
   assert.equal(card.attributes["aria-disabled"], "false");
   card.listeners.get("dblclick")();
   assert.ok(harness.calls.some(([name, value]) => name === "insert" && value === "Target"));
+});
+
+test("TM repair preview and whole-unit phrases require explicit current-segment actions", async () => {
+  const { createTmMatchesController } = await loadFactory();
+  const segment = { id: "s", source: "Ship 12 boxes to the billing address." };
+  const harness = createHarness(createTmMatchesController, {
+    segment,
+    matches: [
+      {
+        id: "repair",
+        source: "Ship 10 boxes to the billing address.",
+        target: "10 kutu",
+        score: 91,
+        numericMismatch: true,
+        substitution: { safe: true, requiresReview: true, changes: [{ from: "10", to: "12" }], target: "12 kutu" }
+      }
+    ],
+    findFragments: () => [{ id: "phrase", source: "billing address", target: "fatura adresi", tmName: "Main" }]
+  });
+  await harness.controller.refresh();
+  const [repair, phrase] = harness.cards().filter((node) => node.tagName === "button");
+  assert.match(repair.textContent, /10 → 12.*12 kutu/u);
+  assert.match(phrase.textContent, /billing address.*fatura adresi.*Main/);
+  assert.equal(
+    harness.calls.some(([name]) => name === "insert"),
+    false
+  );
+  repair.listeners.get("click")();
+  phrase.listeners.get("click")();
+  segment.source = "Changed but same segment.";
+  repair.listeners.get("click")();
+  phrase.listeners.get("click")();
+  assert.deepEqual(
+    harness.calls.filter(([name]) => name === "insert"),
+    [
+      ["insert", "12 kutu", { channel: "match", resourceId: "repair", repaired: true }],
+      ["insert", "fatura adresi", { channel: "match", resourceId: "phrase", atCaret: true }]
+    ]
+  );
 });

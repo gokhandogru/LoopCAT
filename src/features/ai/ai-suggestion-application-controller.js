@@ -80,7 +80,7 @@ export function createAiSuggestionApplicationController(options) {
       candidate?.id === suggestionId
         ? candidate
         : (segment?.aiSuggestions || []).find((item) => item.id === suggestionId);
-    if (!project || !segment || !suggestion?.suggestedTarget) return false;
+    if (!project || !segment || !suggestion?.suggestedTarget?.trim()) return false;
     if (segment.locked || segment.status === "confirmed") {
       status.set("Confirmed or locked segments must be reopened before applying an AI suggestion", "dirty");
       return false;

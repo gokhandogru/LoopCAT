@@ -1,0 +1,120 @@
+.pt-dialog {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0;
+  width: min(940px, 94vw);
+  max-height: 90vh;
+  box-shadow: 0 18px 60px rgb(0 0 0 / 24%);
+}
+.pt-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.pt-dialog::backdrop {
+  background: rgb(10 20 34 / 42%);
+}
+.pt-dialog header,
+.pt-dialog footer,
+.pt-tools,
+.pt-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pt-dialog header,
+.pt-dialog footer,
+.pt-tools {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.pt-dialog header {
+  justify-content: space-between;
+}
+.pt-dialog h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.pt-dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+.pt-dialog footer:empty {
+  display: none;
+}
+.pt-body {
+  overflow: auto;
+  padding: 14px 18px;
+  min-height: 84px;
+  overscroll-behavior: contain;
+}
+.pt-error:not(:empty) {
+  padding: 8px 18px;
+  color: var(--danger, #bc4141);
+  overflow-wrap: anywhere;
+}
+.pt-item {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pt-dialog :is(input:not([type="checkbox"]), select, textarea) {
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  padding: 7px;
+  color: inherit;
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+}
+.pt-dialog input[type="file"] {
+  display: block;
+  width: min(17rem, 70vw);
+  min-height: 36px;
+  cursor: pointer;
+}
+.pt-dialog input[type="file"]::file-selector-button {
+  background: var(--color-accent-soft);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+  margin-inline-end: 8px;
+  cursor: pointer;
+}
+.pt-dialog input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+}
+.pt-dialog select {
+  max-width: min(420px, 80vw);
+}
+.pt-row :is(input[type="text"], textarea, small, span) {
+  flex: 1 1 155px;
+  overflow-wrap: anywhere;
+}
+.pt-row + .pt-row {
+  margin-top: 8px;
+}
+.pt-dialog textarea {
+  min-height: 74px;
+}
+.pt-dialog small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pt-repeats {
+  position: fixed;
+  z-index: 12;
+  inset-inline-start: 24px;
+  bottom: 44px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 15%);
+}
+#projectHomeView .toolbar-actions {
+  flex-wrap: wrap;
+}

@@ -308,6 +308,67 @@
     if (stack.length) return;
     return target.replace(markupTokens, (token) => mapping.get(token) ?? token);
   }
+  // Only repair a unique value in an otherwise unchanged source. Offsets
+  // belong to the remapped target, so neither markup IDs nor repeated values
+  // can be changed by a global search and replace.
+  function numericValues(value) {
+    const masked = value.replace(markupTokens, (code) => " ".repeat(code.length));
+    const tokens = [];
+    for (const match of masked.matchAll(/\p{Nd}+(?:[.,:/\-\u066b\u066c]\p{Nd}+)*/gu)) {
+      const text = match[0], start = match.index, end = start + text.length;
+      const before = masked.slice(0, start), after = masked.slice(end);
+      const iso = /^\d{4}-\d{2}-\d{2}$/u.test(text);
+      const scalar = /^\p{Nd}+(?:[.,\u066b]\p{Nd}{1,2})?$/u.test(text);
+      const invalid = /[\p{L}\p{M}\p{N}_#%+$\-/]$/u.test(before) ||
+        /^[\p{L}\p{M}\p{N}_/\-]/u.test(after) || /\d[ \u00a0\u202f]$/u.test(before) ||
+        /^[ \u00a0\u202f]\d/u.test(after);
+      const unit = /^\s*(kg|km|cm|mm|mg|ml|lb|oz|ft|mph|°[cf]|m|g|l|%)(?![\p{L}\p{M}])/iu.exec(after)?.[1]?.toLowerCase();
+      const validDate = iso && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().slice(0, 10) === text;
+      const kind = invalid ? "" : validDate ? "date" : scalar ? (unit ? "measurement" : "number") : "";
+      tokens.push({ text, start, end, kind, unit });
+    }
+    return tokens;
+  }
+
+  function reviewedSubstitution(match, active, activeDescriptor) {
+    const stored = match.source;
+    if (stored === active || !/\p{Nd}/u.test(stored + active)) return {};
+    if (stored.length + active.length + match.target.length > 32768) return { numericMismatch: true };
+    activeDescriptor ||= descriptorFor({ source: active });
+    const old = numericValues(stored), next = numericValues(active);
+    if (JSON.stringify(old.map((item) => item.text)) === JSON.stringify(next.map((item) => item.text))) return {};
+    const review = { numericMismatch: true };
+    if (!old.length || old.length !== next.length || old.length > 32 ||
+        [stored, active, match.target].some((value) => /[\uE000]|<\s*(?:ph|bpt|ept|it)\b(?![^>]*\/>)/iu.test(value))) return review;
+    const mask = (value, tokens) => {
+      for (const item of tokens.slice().reverse()) value = value.slice(0, item.start) + "\uE000" + value.slice(item.end);
+      return value;
+    };
+    const maskedOld = mask(stored, old), maskedNew = mask(active, next);
+    const descriptor = descriptorFor(match);
+    if (projectSource(maskedOld, descriptor).canonical !== projectSource(maskedNew, activeDescriptor).canonical) return review;
+    const original = remapTarget(maskedOld, maskedNew, match.target, descriptor, activeDescriptor, match.targetDescriptor);
+    if (!original) return review;
+    const destinations = numericValues(original);
+    const changes = [];
+    for (let i = 0; i < old.length; i++) {
+      const a = old[i], b = next[i];
+      if (a.text === b.text) continue;
+      const locations = destinations.filter((item) => item.text === a.text);
+      if (!a.kind || b.kind !== a.kind || a.unit !== b.unit || locations.length !== 1 ||
+          locations[0].kind !== a.kind || locations[0].unit !== a.unit ||
+          old.filter((item) => item.text === a.text).length !== 1 ||
+          next.filter((item) => item.text === b.text).length !== 1 ||
+          old.some((item) => item.text === b.text) || destinations.some((item) => item.text === b.text)) return review;
+      changes.push({ from: a.text, to: b.text, kind: a.kind, start: locations[0].start });
+    }
+    let target = original;
+    for (const change of changes.slice().sort((a, b) => b.start - a.start)) {
+      target = target.slice(0, change.start) + change.to + target.slice(change.start + change.from.length);
+    }
+    return { ...review, substitution: { target, changes, requiresReview: true, safe: true } };
+  }
+
   function languageLocale(locale = "en") {
     try {
       return Intl.getCanonicalLocales(locale.replaceAll("_", "-"))[0] || "en";
@@ -742,6 +803,7 @@
         const sourceDiff = options.differences === false ? [] : sourceDifference(match.source, source, locale);
         return {
           ...match,
+          ...reviewedSubstitution(match, source, activeContext.sourceDescriptor),
           sourceDiff,
           sourceDifferences: sourceDiff
             .filter((item) => item.kind !== "equal")
@@ -883,6 +945,7 @@
     scoreEntries,
     rankScoredEntries,
     remapTarget,
+    reviewedSubstitution,
     resourceWords,
     retrievalTokens,
     createSearchIndex

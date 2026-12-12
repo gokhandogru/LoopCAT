@@ -47,7 +47,7 @@
         assert(!connectSrc.includes("https:"), "CSP connect-src rejects generic secure network origins");
         assert(!connectSrc.includes("http:"), "CSP connect-src rejects generic insecure network origins");
         assert(!connectSrc.includes("http://example.com:11434"), "CSP connect-src rejects non-loopback local AI origins");
-        assert(directives.get("script-src")?.join(" ") === "'self'", "CSP script-src stays local-only");
+        assert(directives.get("script-src")?.join(" ") === "'self' 'wasm-unsafe-eval'", "CSP script-src stays local-only with compiled WebAssembly for the bundled spelling worker");
         assert(directives.get("worker-src")?.join(" ") === "'self' blob:", "Web CSP permits only local and bundled Blob workers");
         assert(directives.get("trusted-types")?.includes("loopcat-file-workers"), "Web CSP permits the bundled worker URL policy");
         const desktopHtml = await fetch("./desktop-index.html").then((response) => response.text());

@@ -3,6 +3,7 @@ import { runProjectOperation } from "../features/editor/project-operation.js";
 // eslint-disable-next-line no-unused-vars -- LANGUAGE_CODES is consumed by the isolated workflow driver injected during its test build.
 import { LANGUAGE_ENTRIES, LANGUAGE_CODES, LANGUAGE_ALIAS_CODES } from "../i18n/language-catalog.js";
 import { createExchangeHost } from "../features/exchange/host.js";
+import { installSpelling } from "../features/spelling/host.js";
 import { createResourceLibraryController } from "../features/resources/resource-library-controller.js";
 import { createResourceTransferService } from "../features/resources/resource-transfer-service.js";
 import { createResourceUi } from "../features/resources/resource-ui.js";
@@ -15,6 +16,12 @@ import { createTmBulkUpdateController } from "../features/editor/tm-bulk-update-
 import { createFileLifecycleService } from "../features/projects/file-lifecycle-service.js";
 import { prepareXliffResegmentation } from "../features/import-export/resegment-xliff.js";
 import { createFileManagementController } from "../features/projects/file-management-controller.js";
+import { createProductivityBatch } from "../features/productivity/batch.js";
+import { createProductivityTools } from "../features/productivity/tools.js";
+import { installDelivery } from "../features/productivity/delivery.js";
+import { installClientTools } from "../features/productivity/clients.js";
+import { recoveryFile } from "../features/import-export/document-fidelity.js";
+import { extendedChecks, unresolved } from "../features/productivity/consistency.js";
 import { createWorkspaceToolbarController } from "../ui/workspace-toolbar-controller.js";
 import { installWorkspaceShell } from "../ui/workspace-shell-controller.js";
 import { linguistics } from "../features/linguistics/core.js";
@@ -26,10 +33,12 @@ import { createSegmentSelectionStore } from "../features/editor/segment-selectio
 /* eslint-disable no-unused-vars -- The isolated workflow driver consumes test-only lexical bindings at build time. */
 import { createReliabilityControls } from "./reliability-controls.js";
 import { createVerifiedOutputService } from "../features/import-export/verified-output-service.js";
+import { installProductivityReview } from "../features/quality/productivity-review.js";
 import { createCommandPersistenceService } from "../features/editor/command-persistence-service.js";
 import { createRecentProjectCache } from "../features/projects/recent-project-cache.js";
 import { sortProjects } from "../features/projects/project-order.js";
 import { installSubtitleController } from "../features/editor/subtitle-controller.js";
+import { installSegmentContext } from "../features/editor/context-controller.js";
 import { installTutorialInvitation } from "../features/workspace/tutorial-invitation-controller.js";
 import { createAssignmentPackageService } from "../features/assignments/assignment-package-service.js";
 import { createAssignmentService } from "../features/assignments/assignment-service.js";
@@ -119,6 +128,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     deleteTmEntries,
     getTmMatchCandidates,
     getTmMatchCandidateBatches,
+    findTmFragments,
+    searchTmEntries,
     importTmEntries,
     listTmEntries,
     rebuildAllTmIndexes,
@@ -487,6 +498,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   const projectTmMatchService = appRuntime.featureFactories.createProjectTmMatchService({
     candidates: {
       single: getTmMatchCandidates,
+      fragments: findTmFragments,
       batch: getTmMatchCandidateBatches
     },
     scoring: { score: scoreTmEntries },
@@ -1804,8 +1816,11 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           domain: editorSessionStore.getProject()?.domain || ""
         };
       },
-      findMatches: projectTmMatchService.find
+      findMatches: projectTmMatchService.find,
+      findFragments: projectTmMatchService.findFragments,
+      getTerms: () => termSuggestionsController.getResults()
     },
+    onError: (error) => applicationSaveStatusController.set(error.message, "dirty"),
     localization: uiLocalizationService,
     text: { escapeHtml: applicationTextSafetyService.escapeHtml },
     safeHtml: { replace: replaceSafeHtml },
@@ -2457,8 +2472,10 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     clone: structuredClone,
     now: () => new Date().toISOString()
   });
+  let spelling;
   const lazyReportServices = appRuntime.featureFactories.createLazyReportServices({
     data: {
+      spelling: () => spelling?.scan(),
       session: {
         getProject: editorSessionStore.getProject,
         getSegments: editorSessionStore.getSegments
@@ -2534,6 +2551,12 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     status: { set: applicationSaveStatusController.set }
   });
   projectQaController = appRuntime.featureFactories.createProjectQaController({
+    extendChecks: (checks, rows) =>
+      unresolved(
+        [...checks, ...extendedChecks(rows, editorSessionStore.getProject(), editorSessionStore.getSegments())],
+        rows
+      ),
+    spelling: () => spelling?.scan(),
     elements: { runButton: els.runQaBtn },
     session: {
       getProject: editorSessionStore.getProject,
@@ -2605,11 +2628,14 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   const deliveryExportController = appRuntime.featureFactories.createDeliveryExportController({
     exchange,
+    recoveryEnabled: true,
+    verifyNativeWrites: Boolean(window.LoopCATDesktop?.beginExport),
     exportPackageNative: (projectId, documentId, rows, project) =>
       assignmentService.exportNative(projectId, documentId, rows, project),
     savePackageNative: async (filename, result, operation) => {
       const destination = await createVerifiedOutputService(window).choose(filename, result.mime, {
-        verification: "bytes"
+        verification: "bytes",
+        expectedDigest: result.digest
       });
       try {
         operation?.assertCurrent();
@@ -2685,6 +2711,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     }
   });
   const projectResourceTransferController = appRuntime.featureFactories.createProjectResourceTransferController({
+    transfer: createResourceTransferService({ ...compatibilityModules }),
+    decodingOptions: textEncodingInputService.decodingOptions,
     session: { getProject: editorSessionStore.getProject },
     files: {
       assertSize: (file, label) => fileImportService.assertSize(file, label, MAX_RESOURCE_IMPORT_BYTES),
@@ -2732,7 +2760,29 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       set: applicationSaveStatusController.set
     }
   });
+  const applyProductivityBatch = createProductivityBatch({
+    session: editorSessionStore,
+    state: segmentTargetStateService,
+    tags: protectedTagInspectionService,
+    bus: appRuntime.commands.bus,
+    flush: autosaveService.flush,
+    getMany: storageApi.getMany,
+    save: saveSegments,
+    restore: segmentCommandRestorationController.restorePatches,
+    activeId: () => applicationActiveSegmentService.get()?.id,
+    refresh(projectId) {
+      workspaceDirtyStateController.mark(projectId);
+      applicationCommandHistoryController.render();
+      segmentFilterService.invalidate();
+      segmentGridPresentationController.render({ preserveScroll: true });
+      segmentProgressPresentationService.render();
+      revisionHistoryPresentationService.render();
+      void editorContextController.refresh().catch(console.warn);
+    }
+  });
+  let productivityTools;
   const segmentConfirmationController = appRuntime.featureFactories.createSegmentConfirmationController({
+    onConfirmed: (project, segment) => productivityTools?.confirmed(project, segment),
     element: els.confirmBtn,
     editorSessionStore,
     commands: {
@@ -2880,6 +2930,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     sources: {
       getTm: tmMatchesController.getResults,
+      getFragments: tmMatchesController.getFragments,
       getTerms: termSuggestionsController.getResults
     },
     apply: (index, value, selection) => {
@@ -3001,12 +3052,18 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       queryInput: els.concordanceQueryInput,
       scopeSelect: els.concordanceScopeSelect,
       resourceSelect: els.concordanceResourceSelect,
+      pages: document.querySelector("#concordancePages"),
       searchButton: els.concordanceSearchBtn
     },
-    session: { getProject: editorSessionStore.getProject },
+    session: {
+      getProject: editorSessionStore.getProject,
+      getSegment: applicationActiveSegmentService.get,
+      selection: (segment) => targetEditController.activeSelection(segment)
+    },
     navigation: { getView: () => applicationStore.getState().navigation.view },
     tm: {
       listEntries: listTmEntries,
+      search: searchTmEntries,
       getNames: projectResourceContextService.tmNames,
       getLinks: projectResourceContextService.lookupTmLinks
     },
@@ -3280,7 +3337,9 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     },
     resources: {
       getTermBaseNames: projectResourceContextService.termBaseNames,
-      getTmNames: projectResourceContextService.tmNames
+      getTmNames: projectResourceContextService.tmNames,
+      getTmLinks: projectResourceContextService.lookupTmLinks,
+      getTermBaseLinks: projectResourceContextService.lookupTermbaseLinks
     },
     lookup: {
       findTerms,
@@ -3296,10 +3355,26 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     segments: {
       getAll: editorSessionStore.getSegments,
       getDocument: projectDocumentCatalogService.currentSegments,
+      selectedIds: segmentSelection.ids,
       getActive: applicationActiveSegmentService.get
     },
     filters: { getVisibleIndexes: segmentFilterService.visibleIndexes }
   });
+  const previewPretranslationScope = (mode) => {
+    const { ids, hidden } = aiScopeSelectionService.preview(mode);
+    const summary = ids.length + " · " + uiLocalizationService.source("Outside current view") + " " + hidden;
+    return { ids, summary };
+  };
+  const aiScopeCount = document.querySelector("#localAiScopeCount");
+  function refreshAiScopeCount() {
+    const mode = els.localAiModeSelect?.value;
+    if (!aiScopeCount) return;
+    aiScopeCount.hidden = !mode || mode === "selected";
+    if (!aiScopeCount.hidden) aiScopeCount.textContent = previewPretranslationScope(mode).summary;
+  }
+  els.localAiModeSelect?.addEventListener("change", refreshAiScopeCount);
+  els.contextualAiTranslateBtn?.addEventListener("focus", refreshAiScopeCount);
+  segmentSelection.subscribe(refreshAiScopeCount);
   const externalAiConsentService = appRuntime.featureFactories.createExternalAiConsentService({
     confirm: createAiConsentDialog({ document, focusController, translate: uiLocalizationService.source })
   });
@@ -3433,6 +3508,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     sources: {
       refreshTm: tmMatchesController.refresh,
       getTm: tmMatchesController.getResults,
+      getFragments: tmMatchesController.getFragments,
       refreshTerms: termSuggestionsController.refresh,
       getTerms: termSuggestionsController.getResults,
       getAi: () => applicationActiveSegmentService.get()?.aiSuggestions || []
@@ -3555,6 +3631,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           .visibleIndexes()
           .map((index) => editorSessionStore.getSegments()[index])
           .filter(Boolean),
+      getSelectionSegments: () => aiScopeSelectionService.terminologySegments({ mode: "selection" }),
       getDocumentSegments: () => aiScopeSelectionService.terminologySegments({ mode: "document" }),
       isLocked: (segment) => Boolean(preTranslationService.isLockedSegment?.(segment))
     },
@@ -3635,6 +3712,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           .visibleIndexes()
           .map((index) => editorSessionStore.getSegments()[index])
           .filter(Boolean),
+      getSelectionSegments: () => aiScopeSelectionService.terminologySegments({ mode: "selection" }),
       getDocumentSegments: () => aiScopeSelectionService.terminologySegments({ mode: "document" }),
       isLocked: (segment) => Boolean(preTranslationService.isLockedSegment?.(segment)),
       getTags: protectedTagInspectionService.sourceTags,
@@ -3716,6 +3794,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           .visibleIndexes()
           .map((index) => editorSessionStore.getSegments()[index])
           .filter(Boolean),
+      getSelectionSegments: () => aiScopeSelectionService.terminologySegments({ mode: "selection" }),
       getDocumentSegments: () => aiScopeSelectionService.terminologySegments({ mode: "document" }),
       isLocked: (segment) => Boolean(preTranslationService.isLockedSegment?.(segment)),
       getTags: protectedTagInspectionService.sourceTags
@@ -3809,6 +3888,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           .visibleIndexes()
           .map((index) => editorSessionStore.getSegments()[index])
           .filter(Boolean),
+      getSelectionSegments: () => aiScopeSelectionService.terminologySegments({ mode: "selection" }),
       getDocumentSegments: () => aiScopeSelectionService.terminologySegments({ mode: "document" }),
       isLocked: (segment) => Boolean(preTranslationService.isLockedSegment?.(segment)),
       getTags: protectedTagInspectionService.sourceTags
@@ -3888,6 +3968,7 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
           .visibleIndexes()
           .map((index) => editorSessionStore.getSegments()[index])
           .filter(Boolean),
+      getSelectionSegments: () => aiScopeSelectionService.terminologySegments({ mode: "selection" }),
       getDocumentSegments: () => aiScopeSelectionService.terminologySegments({ mode: "document" }),
       isLocked: (segment) => Boolean(preTranslationService.isLockedSegment?.(segment)),
       getTags: protectedTagInspectionService.sourceTags
@@ -5268,6 +5349,10 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     status: { set: applicationSaveStatusController.set }
   });
   projectExportController = appRuntime.featureFactories.createProjectExportController({
+    confirmReferences: (count) =>
+      window.confirm(
+        uiLocalizationService.source("Include linked screenshots in this shared project?") + " (" + count + ")"
+      ),
     build: projectExportBuildService,
     session: editorSessionStore,
     persistence: {
@@ -5835,8 +5920,11 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   projectResourceSelectionController.mount();
   const tmPretranslationDialogController = appRuntime?.featureFactories?.createTmPretranslationDialogController?.({
     dialogLifecycle: dialogLifecycleController,
+    preview: previewPretranslationScope,
     elements: {
       dialog: els.tmPretranslateDialog,
+      scopeSelect: document.querySelector("#tmPretranslateScope"),
+      scopeCount: document.querySelector("#tmPretranslateScopeCount"),
       thresholdInput: els.tmPretranslateThresholdInput
     },
     defaultThreshold: 85,
@@ -5861,6 +5949,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   });
   opusCatHelpController?.mount?.();
   const resourceLibraryImportController = appRuntime.featureFactories.createResourceLibraryImportController({
+    transfer: createResourceTransferService({ ...compatibilityModules }),
+    decodingOptions: textEncodingInputService.decodingOptions,
     forms: {
       tmName: () => els.tmResourceNameInput.value,
       tbName: () => els.tbResourceNameInput.value,
@@ -6453,6 +6543,132 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     translate: uiLocalizationService.source,
     getProject: () => editorSessionStore.getProject()
   });
+  const productivityHost = {
+    session: editorSessionStore,
+    document,
+    window,
+    apply: applyProductivityBatch,
+    translate: uiLocalizationService.source,
+    status: applicationSaveStatusController.set,
+    qa: projectQaController.run,
+    message: qaResultsController.message,
+    flush: autosaveService.flush,
+    download: applicationDownloadController.download,
+    selection: () => fileManagementController.selectedFileIds(),
+    documents: projectDocumentCatalogService.list,
+    prepare: deliveryExportController.prepareNative,
+    recover(file) {
+      const result = recoveryFile(
+        editorSessionStore.getProject(),
+        editorSessionStore.getSegments(),
+        file.id,
+        "Batch delivery failed",
+        false
+      );
+      if (!result) throw Error("No translations to recover.");
+      return applicationDownloadController.download(
+        applicationTextSafetyService.fileSafeName(file.name) + ".recovery.json",
+        result.content,
+        "application/json"
+      );
+    },
+    async saveProject(p) {
+      if (p.id !== editorSessionStore.getProject()?.id) throw Error("Project changed.");
+      const updated = await updateProject(p);
+      if (p.id === editorSessionStore.getProject()?.id) editorSessionStore.replaceProject(updated);
+      workspaceDirtyStateController.mark(p.id);
+      return updated;
+    },
+    scopeRows(scope) {
+      const all = editorSessionStore.getSegments();
+      if (scope === "project") return all;
+      if (scope === "file") return projectDocumentCatalogService.currentSegments();
+      if (scope === "visible") return segmentFilterService.visibleIndexes().map((i) => all[i]);
+      return all.filter((s) => segmentSelection.has(s.id));
+    },
+    filters: () => ({ ...editorFilterStore.getState() }),
+    applyFilters(filters) {
+      const {
+        query = "",
+        status = "all",
+        scope = "both",
+        regex = false,
+        caseSensitive = false,
+        reviewState = "",
+        aiState = ""
+      } = filters || {};
+      editorFilterStore.update({ query, status, scope, regex, caseSensitive, reviewState, aiState });
+      els.segmentSearchInput.value = query;
+      els.segmentStatusFilter.value = status;
+      els.segmentSearchScope.value = scope;
+      els.segmentRegexInput.checked = regex;
+      els.segmentCaseInput.checked = caseSensitive;
+      els.reviewStateFilter.value = reviewState;
+      els.aiSegmentFilter.value = aiState;
+      segmentFilterService.invalidate();
+      segmentGridPresentationController.render();
+    },
+    async open(id) {
+      const i = editorSessionStore.getSegments().findIndex((s) => s.id === id);
+      if (i < 0) throw Error("Segment no longer available.");
+      productivityHost.applyFilters({});
+      await projectDocumentOpenController.open(editorSessionStore.getSegments()[i].documentId);
+      await segmentNavigationController.select(i);
+      targetEditController.focusActive();
+    }
+  };
+  productivityTools = createProductivityTools(productivityHost);
+  installDelivery(productivityHost, productivityTools.ui);
+  installClientTools(
+    {
+      ...productivityHost,
+      localStorage,
+      createProject,
+      buildTmx,
+      listResources: () => storageApi.readResourceSummaries?.() || storageApi.getAll("resources"),
+      transfer: createResourceTransferService({ ...compatibilityModules }),
+      async openCreatedProject(id) {
+        await projectCollectionLoadController.load(false);
+        await projectOpenController.open(id);
+      },
+      async parse(file, sourceLang, targetLang) {
+        fileImportService.assertSize(file, "Project file", MAX_PROJECT_IMPORT_BYTES);
+        const ext = file.name.split(".").at(-1).toLowerCase();
+        const result =
+          ext === "docx"
+            ? await extractDocxSegments(file)
+            : XLIFF_DOCUMENT_TYPES.has(ext)
+              ? await parseXliffFile(file, { sourceLang, targetLang })
+              : await parseLocalizationFile(file, { encoding: "auto", sourceLang, targetLang });
+        return result.segments;
+      }
+    },
+    productivityTools.ui
+  );
+  installProductivityReview({
+    document,
+    session: editorSessionStore,
+    translate: uiLocalizationService.source,
+    status: applicationSaveStatusController.set,
+    active: applicationActiveSegmentService.get,
+    selected: segmentSelection.ids,
+    current: projectDocumentCatalogService.currentSegments,
+    filtered: () => segmentFilterService.visibleIndexes().map((i) => editorSessionStore.getSegments()[i]),
+    flush: autosaveService.flush,
+    apply: applyProductivityBatch,
+    tags: protectedTagInspectionService,
+    reason: revisionHistoryPresentationService.reasonLabel,
+    date: applicationDateTimeService.dateTime,
+    trusted: appRuntime.safeHtml.trusted,
+    download: applicationDownloadController.download,
+    choose: createVerifiedOutputService(window).choose,
+    async saveBaseline(project, baseline) {
+      if (editorSessionStore.getProject()?.id !== project.id) throw Error("Project changed.");
+      const updated = await updateProject({ ...project, wordReviews: [...(project.wordReviews || []), baseline] });
+      if (editorSessionStore.getProject()?.id === project.id) editorSessionStore.replaceProject(updated);
+      workspaceDirtyStateController.mark(project.id);
+    }
+  });
   const statisticsController = createStatisticsController({
     hosts: toolbarSlots,
     document,
@@ -6560,6 +6776,8 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
                 sourceLang: editorSessionStore.getProject().sourceLang,
                 targetLang: editorSessionStore.getProject().targetLang
               });
+      const { retainDocumentOriginal } = await import("../features/import-export/document-fidelity.js");
+      await retainDocumentOriginal(file, parsed);
       return {
         ...parsed,
         documentType: parsed.documentType || ext,
@@ -6681,6 +6899,13 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
   const assignmentService = createAssignmentService({
     storage: storageApi,
     wire: packageWire,
+    originalFormats: {
+      planDeliveryExport,
+      buildTargetDocx,
+      buildTargetXliff,
+      buildLocalizationFile,
+      xliffDocumentTypes: XLIFF_DOCUMENT_TYPES
+    },
     packages: createAssignmentPackageService({ sanitize: sanitizePortableValue, makeId }),
     makeId,
     prepareTm: (project, segments) =>
@@ -6816,6 +7041,35 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
     openDocument: (id) => projectDocumentOpenController.open(id),
     translate: uiLocalizationService.source
   });
+  installSegmentContext({
+    document,
+    session: editorSessionStore,
+    application: applicationStore,
+    filters: segmentFilterService,
+    filterStore: editorFilterStore,
+    host: els.segmentGridWrap,
+    translate: uiLocalizationService.source,
+    openInfo: () => openInspectorTab("info"),
+    select: async (index) => {
+      await segmentNavigationController.select(index);
+      segmentNavigationController.ensureVisible(index);
+      verticalFeatureState?.inspector?.closeForNavigation();
+      targetEditController.focusActive();
+    },
+    save: updateProject,
+    readEntries: async (bytes) => {
+      const { archiveJob } = await import("../features/import-export/archive-worker-client.js");
+      return archiveJob("entries", bytes);
+    },
+    trust: appRuntime.safeHtml.trusted,
+    dirty: workspaceDirtyStateController.mark,
+    changed: (limitsChanged) => {
+      if (!limitsChanged) return;
+      segmentFilterService.invalidate();
+      editorSessionStore.replaceQaChecks([]);
+      qaResultsController.render();
+    }
+  });
   editorSessionStore.subscribe(() => fileManagementController.refresh());
   applicationStore.subscribe(() => {
     fileManagementController.refresh();
@@ -6867,6 +7121,30 @@ export function installApplicationComposition({ appRuntime, browserGlobals, comp
       });
       applicationAggregatePresentationController.render();
       void editorContextController.refresh();
+    }
+  });
+  spelling = installSpelling({
+    document,
+    session: editorSessionStore,
+    application: applicationStore,
+    locale: () => uiLocalizationService.locale() || "en",
+    target: () => languageInputService.normalizeInput(editorSessionStore.getProject()?.targetLang || ""),
+    targetTags: protectedTagInspectionService.targetTags,
+    clipboardAction: window.LoopCATDesktop?.editSpellingSelection,
+    showDialog: (dialog, initialFocus) =>
+      focusController.showModal(dialog, { initialFocus, returnTarget: document.activeElement }),
+    confirm: (message) => window.confirm(message),
+    saveFile: applicationDownloadController.download,
+    status: (text) => applicationSaveStatusController.set(text, "dirty"),
+    jump: (issue) => qualityWorkbenchController.openRisk(issue),
+    saveProject: async (project) => {
+      if (editorSessionStore.getProject()?.id !== project.id) throw Error("Project changed.");
+      const updated = await updateProject(project);
+      if (editorSessionStore.getProject()?.id === updated.id) editorSessionStore.replaceProject(updated);
+      editorSessionStore.replaceProjects(
+        editorSessionStore.getProjects().map((p) => (p.id === updated.id ? updated : p))
+      );
+      workspaceDirtyStateController.mark(project.id);
     }
   });
   reliabilityControls.mount();

@@ -1,0 +1,225 @@
+dialog.spelling-manager {
+  box-sizing: border-box;
+  width: min(46rem, calc(100vw - 1.5rem));
+  max-width: none;
+  height: min(44rem, calc(100dvh - 2rem));
+  max-height: none;
+  padding: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-transient);
+  font-size: var(--font-size-sm);
+  overflow: auto;
+}
+dialog.spelling-manager[open] {
+  display: grid;
+  grid-template-rows: auto auto auto auto auto minmax(7rem, 1fr) auto;
+}
+.spelling-manager::backdrop {
+  background: var(--color-overlay);
+}
+.spell-line,
+.spell-tools,
+.spell-actions,
+.spell-tabs,
+.spell-add,
+.spell-qa-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.spell-line {
+  justify-content: space-between;
+}
+.spelling-manager header,
+.spell-target,
+.spell-tools,
+.spell-filter,
+.spell-status {
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+}
+.spelling-manager h2 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+.spell-target {
+  display: grid;
+  gap: var(--space-1);
+  background: var(--color-surface-subtle);
+  overflow-wrap: anywhere;
+}
+.spell-meta,
+.spell-info,
+.spell-status,
+.spell-empty {
+  color: var(--color-text-muted);
+  line-height: 1.55;
+  font-size: var(--font-size-xs);
+}
+.spell-meta {
+  margin-block: var(--space-1);
+}
+.spell-tabs {
+  padding-inline: var(--space-4);
+  border-block-end: 1px solid var(--color-line);
+}
+.spell-tabs button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding-block: var(--space-3);
+}
+.spell-tabs [aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 700;
+}
+.spell-filter {
+  padding-block-start: 0;
+}
+.spelling-manager input {
+  width: 100%;
+  min-width: 0;
+}
+.spell-tools [aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.spell-list {
+  overflow: auto;
+  padding-inline: var(--space-4);
+  border-block: 1px solid var(--color-line);
+}
+.spell-pack {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+.spell-pack + .spell-pack,
+.spell-word + .spell-word {
+  border-block-start: 1px solid var(--color-line);
+}
+.spell-copy {
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+.spell-info summary {
+  cursor: pointer;
+}
+.spell-info pre {
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.spell-active strong {
+  color: var(--color-accent);
+}
+.spell-add {
+  width: 100%;
+}
+.spell-add input {
+  flex: 1;
+}
+.spell-word {
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.spell-error,
+.spelling-manager .spell-remove {
+  color: var(--color-danger);
+}
+.spell-status {
+  min-height: 1.25rem;
+}
+.spelling-manager[aria-busy="true"] :is(.spell-list, .spell-tools, .spell-tabs) {
+  pointer-events: none;
+  opacity: 0.65;
+}
+.spell-prompt {
+  position: fixed;
+  inset-block-end: 1.1rem;
+  inset-inline-end: 1.1rem;
+  z-index: 85;
+  width: min(24rem, calc(100vw - 2.2rem));
+  padding: var(--space-3);
+  color: var(--color-text);
+  border: 1px solid var(--color-line-strong);
+  border-inline-start: 4px solid var(--color-accent);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-transient);
+  font-size: var(--font-size-sm);
+}
+.spell-prompt[hidden] {
+  display: none;
+}
+.spell-prompt .spell-actions {
+  margin-block-start: var(--space-2);
+}
+
+/* Keep the prompt clear of translated text while the inspector is docked. */
+@media (min-width: 1000px) {
+  #editorInspector {
+    anchor-name: --editor-inspector;
+  }
+  body:has(#workspace:not(.projects-mode, .inspector-closed, .focus-mode)) .spell-prompt {
+    inset-inline-end: var(--space-2);
+    max-width: 264px;
+    max-inline-size: calc(anchor-size(--editor-inspector inline, 280px) - 2 * var(--space-2));
+  }
+  .spell-prompt .spell-actions button {
+    padding-inline: var(--space-2);
+  }
+}
+
+.spell-qa {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  border-block: 1px solid var(--color-line);
+  padding-block: var(--space-2);
+  min-width: 0;
+}
+.spell-qa :is(button, p),
+.spell-prompt button,
+.spelling-manager button {
+  font-size: var(--font-size-sm);
+  white-space: normal;
+  line-height: 1.35;
+}
+.spell-qa p {
+  margin: 0;
+}
+.spell-findings {
+  display: grid;
+  gap: var(--space-1);
+  max-block-size: 15rem;
+  overflow: auto;
+  min-width: 0;
+}
+.spell-findings button {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.spell-findings button bdi {
+  display: block;
+  color: var(--color-danger);
+  font-weight: bold;
+}
+.spell-qa progress {
+  width: 100%;
+  accent-color: var(--color-accent);
+}
+.spell-qa-actions button {
+  flex: 1 1 auto;
+}

@@ -35,6 +35,13 @@ body {
   box-shadow: var(--focus-ring);
 }
 
+/* A single continuous edge keeps focus clear beside labels and adjacent controls. */
+.liquid-glass-edition
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .target-editor):focus-visible {
+  outline-width: 2px !important;
+  outline-offset: -1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -259,7 +259,7 @@ test("QaResultsController preserves exact safe cards, summary controls, and filt
 
 test("QaResultsController preserves active-filter no-match presentation, clear behavior, and the 100-card bound", async () => {
   const { createQaResultsController } = await loadFactory();
-  const many = Array.from({ length: 105 }, (_, index) => ({
+  const many = Array.from({ length: 150 }, (_, index) => ({
     type: index === 0 ? "accuracy" : "terminology",
     severity: "warning",
     segmentId: "s1",
@@ -268,6 +268,10 @@ test("QaResultsController preserves active-filter no-match presentation, clear b
   }));
   const harness = createHarness(createQaResultsController, { qaChecks: many });
   harness.controller.render();
+  assert.equal(harness.cards().length, 100);
+  harness.summaryWrap().children.at(-1).listeners.get("click")();
+  assert.equal(harness.cards().length, 50);
+  harness.summaryWrap().children.at(-2).listeners.get("click")();
   assert.equal(harness.cards().length, 100);
   harness.summaryWrap().children[1].listeners.get("click")();
   assert.equal(harness.cards().length, 1);

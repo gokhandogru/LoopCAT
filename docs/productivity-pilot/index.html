@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>LoopCAT · Translator pilot</title>
+    <link rel="stylesheet" href="pilot.css" />
+    <script defer src="fixtures.js"></script>
+    <script defer src="pilot.js"></script>
+  </head>
+  <body>
+    <header><strong>LoopCAT</strong> &nbsp; / &nbsp; Translator pilot <small>Offline · EN → TR</small></header>
+    <main>
+      <section id="intro">
+        <h1>Compare two editing workflows</h1>
+        <p>
+          Work through seven matched pairs in the current and preview builds. Use a clean workspace and only the
+          synthetic English and Turkish files supplied here. Keep this page open.
+        </p>
+        <h2>Participation is voluntary</h2>
+        <p>
+          You may pause or withdraw at any time. This page times only the trials you start. It records a practice area,
+          trial order, elapsed time, numeric counts and quality checks in memory. An observer enters counts manually. It
+          cannot see your editor and records no text, identity, screenshots or keystrokes.
+        </p>
+        <p>
+          Nothing is sent or saved automatically. Closing or resetting erases this session. You decide whether to
+          download a local report and whom to give it to. Delete downloaded copies separately.
+        </p>
+        <div class="fields">
+          <label
+            >Practice area<select id="group">
+              <option value="document">Document translation</option>
+              <option value="ui">UI localization</option>
+              <option value="review">Revision</option>
+            </select></label
+          >
+          <label
+            >Assigned order<select id="order">
+              <option>1</option>
+              <option>2</option>
+              <option>3</option>
+              <option>4</option>
+            </select></label
+          >
+        </div>
+        <label class="tick"
+          ><input id="consent" type="checkbox" /> I agree to this local timing and these manual counts.</label
+        >
+        <button id="begin" class="primary" disabled>Start session</button>
+      </section>
+      <section id="trial" hidden>
+        <div class="line"><strong id="step"></strong><small id="build"></small></div>
+        <h1 id="title"></h1>
+        <p id="task"></p>
+        <details>
+          <summary>Facilitator setup and scoring</summary>
+          <p id="setup"></p>
+          <p id="key"></p>
+        </details>
+        <button id="fixture">Download synthetic files</button>
+        <p class="muted">Prepare the files first. Start when the translator is ready. Pause for interruptions only.</p>
+        <div class="timer">
+          <output id="clock" aria-live="off">00:00.0</output><button id="start" class="primary">Start trial</button
+          ><button id="stop" disabled>Finish trial</button>
+        </div>
+        <form id="score" hidden autocomplete="off">
+          <h2>Observer counts</h2>
+          <div class="fields" id="counts"></div>
+          <h2>Quality checks</h2>
+          <p id="blockers"></p>
+          <label
+            >Outcome<select required id="quality">
+              <option value="">Check the output before scoring</option>
+              <option value="pass">Completed · No blocking failure</option>
+              <option value="blocked">Blocking failure observed</option>
+              <option value="incomplete">Could not complete or verify</option>
+            </select></label
+          >
+          <button type="submit" class="primary">Save trial and continue</button>
+        </form>
+      </section>
+      <section id="report" hidden>
+        <h1>Session report</h1>
+        <p>
+          Seconds exclude pauses. Review each task separately. These observations cannot establish population-wide
+          gains.
+        </p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Current</th>
+                <th>Preview</th>
+                <th>Quality</th>
+              </tr>
+            </thead>
+            <tbody id="results"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer hidden id="controls">
+        <button id="export" disabled>Download anonymous counts</button>
+        <button id="reset">Withdraw and erase session</button>
+        <p role="status" id="status"></p>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -10,6 +10,8 @@ interface PackageEngine {
 }
 
 export const CONTRACT_CAPABILITY: string;
+export const SPELLING_CAPABILITY: string;
+export const RESOURCE_ORIGINALS_CAPABILITY: string;
 export const proEngine: PackageEngine;
 export const loopcatEngine: PackageEngine;
 export function parseAssignment(input: unknown): any;

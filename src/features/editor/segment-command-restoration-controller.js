@@ -182,10 +182,17 @@ export function createSegmentCommandRestorationController(options) {
     }
     const currentById = new Map();
     const owners = new Map();
-    const indexes = segmentIds.map((segmentId) => {
-      const index = segmentIndex(segmentId);
-      if (index < 0) throw new Error("An affected pretranslation segment is no longer available.");
-      currentById.set(segmentId, targetState.capturePatch(editorSessionStore.getSegments()[index]));
+    const positions = new Map(editorSessionStore.getSegments().map((row, i) => [row.id, i]));
+    const indexes = segmentIds.map((segmentId, offset) => {
+      const index = positions.get(segmentId);
+      if (index === undefined) throw new Error("An affected pretranslation segment is no longer available.");
+      const row = editorSessionStore.getSegments()[index];
+      const patch = targetState.capturePatch(row);
+      if (patches[offset]?.discussion)
+        patch.discussion = Object.fromEntries(
+          ["reviewNote", "comments"].map((key) => [key, { present: Object.hasOwn(row, key), value: clone(row[key]) }])
+        );
+      currentById.set(segmentId, patch);
       return index;
     });
     const previousActiveId = selection.getActiveSegment()?.id || "";
@@ -198,6 +205,8 @@ export function createSegmentCommandRestorationController(options) {
         restoredPatch.revision = Math.max(Number(currentPatch?.revision || 0), Number(restoredPatch.revision || 0)) + 1;
         restoredPatch.updatedAt = now();
         targetState.applyPatch(segment, restoredPatch);
+        if (segment.reviewState === "reviewed" && segment.reviewedRevision !== undefined)
+          segment.reviewedRevision = segment.revision;
         owners.set(segment.id, writeOwner(segment));
         autosave.clear(segment);
         return segment;

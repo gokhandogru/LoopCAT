@@ -702,7 +702,7 @@ async function importTmEntries(entries, options = {}) {
       await writeIndexMetaClean(languagePair);
     }
   }
-  for (const resourceId of new Set(uniqueEntries.map((entry) => entry.resourceId).filter(Boolean))) {
+  for (const resourceId of options.originalPending ? [] : new Set(uniqueEntries.map((entry) => entry.resourceId).filter(Boolean))) {
     const resource = await get("resources", resourceId);
     if (resource) await put("resources", { ...resource, updatedAt: new Date().toISOString() });
   }
@@ -979,6 +979,159 @@ async function findTmMatchesBatch(optionsList = []) {
   return candidates.map((entries, index) => scoreTmEntries(entries, requests[index] || {}));
 }
 
+// Phrase search asks whether an entire TM source occurs inside the active
+// segment. It never infers an alignment inside a longer bilingual unit.
+async function findTmFragments(options = {}) {
+  const { source = "", sourceLang, targetLang, signal } = options;
+  const languagePair = languagePairFromFields(sourceLang, targetLang);
+  const links = options.resourceLinks?.filter((link) => link.type === "tm" && link.lookup !== false);
+  if (!languagePair || !source || signal?.aborted || (links && !links.length)) return [];
+  const core = globalThis.LoopCATLinguistics;
+  const projection = tmQueryProjection(options);
+  if (!projection.known) return [];
+  const words = core.resourceWords(projection.text, sourceLang);
+  if (words.length < 2) return [];
+  const spans = new Map();
+  const isPlain = (value) => !/[<>\[\]{}\u0000]|%(?:\d+\$)?[a-z]/iu.test(value);
+  // Use projected offsets, excluding opaque codes and spans across inline boundaries.
+  for (let i = 0; i < Math.min(96, words.length); i++) {
+    for (let length = 2; length <= 6 && i + length <= words.length && spans.size < 384; length++) {
+      if (length === words.length) continue;
+      const start = words[i].start, end = words[i + length - 1].end;
+      if (end - start > 160 || projection.codes.some((code) => code.offset > start && code.offset < end)) break;
+      const value = projection.text.slice(start, end);
+      if (!isPlain(value)) break;
+      const token = "=" + core.lexicalKey(value);
+      if (!spans.has(token)) spans.set(token, []);
+      spans.get(token).push({ start, end, length });
+    }
+  }
+  if (!spans.size) return [];
+  await ensureTmIndex(languagePair);
+  const accepts = tmCandidateScope(options);
+  const ids = new Set();
+  const tokens = [...spans.keys()];
+  for (let i = 0; i < tokens.length && ids.size < 256; i += 64) {
+    if (signal?.aborted) return [];
+    const keys = tokens.slice(i, i + 64).map((token) => [languagePair, token]);
+    const batches = await getAllByIndexMany("tmTokenIndex", "languagePairToken", keys, 32);
+    for (const batch of batches) {
+      for (const hit of batch) if (ids.size < 256 && accepts(hit)) ids.add(hit.tmEntryId);
+    }
+  }
+  if (!ids.size || signal?.aborted) return [];
+  const entries = await getMany("tmEntries", [...ids]);
+  const ranked = [];
+  for (const entry of entries) {
+    if (!entry || !accepts(entry) || languagePairOf(entry) !== languagePair || !entry.target?.trim() ||
+        entry.forbidden || entry.isForbidden || entry.status === "forbidden" ||
+        !isPlain(entry.source) || !isPlain(entry.target)) continue;
+    const positions = spans.get("=" + core.lexicalKey(entry.source));
+    if (!positions || core.projectionFor(entry).codes.length) continue;
+    const link = links?.find((item) => (item.resourceId || item.name) === (entry.resourceId || entry.tmName));
+    ranked.push({
+      id: entry.id, source: entry.source, target: entry.target, tmName: entry.tmName,
+      resourceId: entry.resourceId, resourcePriority: link?.priority ?? 999,
+      positions, score: 100 - Math.max(0, Math.min(30, Number(link?.penalty) || 0)),
+      matchKind: "subsegment", safeToApply: true
+    });
+  }
+  ranked.sort((a, b) => b.positions[0].length - a.positions[0].length || b.score - a.score ||
+    a.resourcePriority - b.resourcePriority || a.positions[0].start - b.positions[0].start || a.id.localeCompare(b.id));
+  const unique = new Map();
+  for (const match of ranked) {
+    const key = JSON.stringify([match.source, match.target]);
+    if (!unique.has(key)) unique.set(key, match);
+  }
+  return signal?.aborted ? [] : [...unique.values()].slice(0, 8);
+}
+
+// A renderer may retain one bounded, text-only index of a completed search
+// scope. Full TM records are fetched only for the current page. Any committed
+// edit, replacement, or workspace change invalidates the search snapshot.
+let concordanceIndex;
+let concordanceEpoch = 0;
+function forgetConcordance() {
+  concordanceIndex = undefined;
+  concordanceEpoch++;
+}
+window.addEventListener?.("pagehide", forgetConcordance);
+window.addEventListener?.("loopcat-resources-changed", forgetConcordance);
+window.addEventListener?.("loopcat-committed", (event) => {
+  if (event.detail?.checkpointNow) forgetConcordance();
+});
+
+async function searchTmEntries({ sourceLang, targetLang, resourceLinks = [], resourceId, query, side = "both", cursor, signal, limit = 50 }) {
+  const languagePair = languagePairFromFields(sourceLang, targetLang);
+  const links = resourceLinks.filter((link) => link.type === "tm" && link.lookup !== false &&
+    (!resourceId || link.resourceId === resourceId));
+  const resourceIds = new Set(links.map((link) => link.resourceId).filter(Boolean));
+  const legacyNames = new Set(links.filter((link) => !link.resourceId).map((link) => link.name || link.cachedName).filter(Boolean));
+  const scopes = [...resourceIds, ...(legacyNames.size ? [""] : [])];
+  const items = [];
+  const size = Math.max(1, Math.min(100, Number(limit) || 50));
+  const normalize = (value) => String(value || "").normalize("NFC").toLowerCase();
+  const needle = normalize(query).trim();
+  if (signal?.aborted) return { items: [] };
+  if (!languagePair || !needle || !scopes.length) {
+    forgetConcordance();
+    return { items };
+  }
+  const storage = window.CatHan.storage;
+  const stamp = await storage.readProjectCacheStamp?.();
+  const scopeKey = JSON.stringify([stamp, languagePair, scopes, [...legacyNames]]);
+  if (concordanceIndex && concordanceIndex.key !== scopeKey) forgetConcordance();
+  const epoch = concordanceEpoch;
+  let next, hasMore = false;
+  function collect(entry, scope, source, target) {
+    if ((side !== "target" && source.includes(needle)) || (side !== "source" && target.includes(needle))) {
+      if (items.length >= size) {
+        hasMore = true;
+        return false;
+      }
+      items.push(entry);
+      next = { scope, after: entry.id };
+    }
+  }
+  const cached = concordanceIndex?.rows;
+  if (cached) {
+    for (let j = 0; j < cached.length; j++) {
+      if (signal?.aborted || epoch !== concordanceEpoch) return { items: [] };
+      if (j && j % 8192 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      const row = cached[j];
+      if (cursor && (row.scope < cursor.scope || (row.scope === cursor.scope && row.id <= cursor.after))) continue;
+      if (collect(row, row.scope, row.source, row.target) === false) break;
+    }
+    if (signal?.aborted) return { items: [] };
+    const records = await getMany("tmEntries", items.map((item) => item.id));
+    if (await storage.readProjectCacheStamp() !== stamp || epoch !== concordanceEpoch || signal?.aborted) return { items: [] };
+    return { items: records.filter(Boolean), ...(hasMore ? { next } : {}) };
+  }
+  let projected = cursor || !stamp ? null : [];
+  let budget = 24 * 1024 * 1024;
+  for (let i = cursor?.scope || 0; i < scopes.length; i++) {
+    const after = i === cursor?.scope ? cursor.after : "";
+    await storage.visitTmRows({ resourceId: scopes[i], languagePair, after, signal }, (entry) => {
+      if ((entry.languagePair || languagePairOf(entry)) !== languagePair || entry.forbidden || entry.isForbidden || entry.status === "forbidden") return;
+      if (!scopes[i] && (entry.resourceId || !legacyNames.has(entry.tmName))) return;
+      const source = normalize(entry.source), target = normalize(entry.target);
+      if (projected) {
+        budget -= 160 + 2 * (entry.id.length + source.length + target.length);
+        if (budget < 0 || projected.length >= 125000) projected = null;
+        else projected.push({ scope: i, id: entry.id, source, target });
+      }
+      return collect(entry, i, source, target);
+    });
+    if (signal?.aborted || epoch !== concordanceEpoch) return { items: [] };
+    if (hasMore) return { items, next };
+  }
+  if (projected) {
+    if (await storage.readProjectCacheStamp() !== stamp || epoch !== concordanceEpoch || signal?.aborted) return { items: [] };
+    concordanceIndex = { key: scopeKey, rows: projected };
+  }
+  return { items };
+}
+
 async function listTmEntries(options = {}) {
   const { sourceLang, targetLang, tmName, tmNames } = options || {};
   const languagePair = languagePairFromFields(sourceLang, targetLang);
@@ -996,6 +1149,8 @@ async function listTmEntries(options = {}) {
   scoreTmEntries,
   getTmMatchCandidates,
   getTmMatchCandidateBatches,
+  findTmFragments,
+  searchTmEntries,
   rebuildTmIndex,
   rebuildAllTmIndexes,
   saveTmEntry,

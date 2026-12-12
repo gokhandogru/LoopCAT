@@ -52,7 +52,13 @@ Accepted operations have durable receipts. Undo checks that the affected work st
 
 If a previous import reported **Work was saved. Resource indexes need repair**, open the saved translator assignment in the same LoopCAT profile. Choose **Translation packages → Maintenance → Repair resource indexes**. Wait for **Resource indexes are ready** before checking matches. Repair rebuilds the local lookup indexes and preserves the assignment, translations, and supplied resources.
 
-The local database is schema 11, whole-project packages are schema 9, and backups are schema 10. Full replacement restores and normal whole-project handoffs preserve assignment state, immutable baselines, and receipts. Earlier package and backup schemas remain accepted.
+The local database uses schema 12, whole-project packages use schema 11 and backups use schema 12. Full replacement restores and normal whole-project handoffs preserve assignment state, immutable baselines and receipts. Earlier package and backup schemas remain accepted. Keep a verified pre-upgrade backup because an older installation can reject newer files.
+
+Update both clients before sending new assignments. Each dispatch includes the selected spelling variant and the full project word list, even for one assigned file. Check that list before sharing. Personal words and language packs stay on the sender’s device. See [offline spelling](spelling.md).
+
+An assignment that supplies a resource with original files declares `resources.originals.v1` in its required capabilities. Both clients must understand the feature. An older reader that cannot preserve those files must decline the dispatch before importing it. Keep the existing dispatch and return files for assignments already in progress.
+
+The sender shares each supplied resource's complete original files, including unselected languages, notes and hidden sheets. Review the file list and sizes before sending. The recipient's working resources stay read-only. Exclude a resource from the assignment if its full contents cannot be shared. There is no separate legacy bundle.
 
 An independent project copy has no authority to receive or submit work for the original assignment. Copy imports and copy restores therefore drop assignment records and bindings and remove inherited assignment review provenance. Their copied resource snapshots become ordinary independent local resources.
 

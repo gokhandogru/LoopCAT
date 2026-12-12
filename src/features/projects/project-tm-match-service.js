@@ -6,6 +6,7 @@
  * @param {{
  *   candidates: {
  *     single: (options: object) => Promise<any[]> | any[],
+ *     fragments?: (options: object) => Promise<any[]>,
  *     batch?: ((optionsList: object[]) => Promise<any[][]> | any[][]) | null
  *   },
  *   scoring: { score: (entries: any[], options: object) => any[] },
@@ -62,5 +63,11 @@ export function createProjectTmMatchService(options) {
     return rankBatch(candidateBatches, requests);
   }
 
-  return Object.freeze({ rank, find, rankBatch, findBatch });
+  return Object.freeze({
+    rank,
+    find,
+    rankBatch,
+    findBatch,
+    ...(typeof candidates.fragments === "function" ? { findFragments: candidates.fragments } : {})
+  });
 }

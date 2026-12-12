@@ -55,6 +55,9 @@ function createHarness(createDeliveryExportController, overrides = {}) {
   let workerInput = null;
 
   const controller = createDeliveryExportController({
+    recoveryEnabled: overrides.recoveryEnabled,
+    verifyNativeWrites: overrides.verifyNativeWrites,
+    savePackageNative: overrides.savePackageNative,
     session: {
       getProject() {
         calls.push(["getProject"]);
@@ -253,6 +256,56 @@ function createHarness(createDeliveryExportController, overrides = {}) {
 const names = (calls) => calls.map(([name]) => name);
 const firstCall = (calls, name) => calls.find(([callName]) => callName === name);
 
+test("recovery captures the chosen file even on a failed flush and never pretends that delivery succeeded", async () => {
+  const { createDeliveryExportController } = await moduleAt("src/features/import-export/delivery-export-controller.js");
+  const harness = createHarness(createDeliveryExportController, {
+    recoveryEnabled: true,
+    flushFailure: new Error("out of space")
+  });
+  await harness.controller.exportLocalization("localization-1");
+  const [, filename, content] = firstCall(harness.calls, "download");
+  assert.match(filename, /\.recovery\.json$/);
+  assert.equal(JSON.parse(content).mayIncludeUnsavedEdits, true);
+  assert.deepEqual(
+    JSON.parse(content).segments.map((row) => row.target),
+    ["Uc"]
+  );
+  assert.equal(firstCall(harness.calls, "logOptionalProject"), undefined);
+  assert.equal(harness.calls.at(-1)[2], "dirty");
+  const declined = createHarness(createDeliveryExportController, {
+    recoveryEnabled: true,
+    validationReport: { ok: false },
+    confirmResult: false
+  });
+  await declined.controller.exportTargetDocx();
+  assert.ok(firstCall(declined.calls, "confirm"));
+  assert.equal(firstCall(declined.calls, "download"), undefined);
+});
+
+test("unverified native delivery offers recovery, but canceling a save never triggers a fallback", async () => {
+  const { createDeliveryExportController } = await moduleAt("src/features/import-export/delivery-export-controller.js");
+  const settings = { recoveryEnabled: true, verifyNativeWrites: true };
+  const failure = createHarness(createDeliveryExportController, {
+    ...settings,
+    savePackageNative: (name, result) => {
+      assert.match(result.digest, /^[0-9a-f]{64}$/);
+      return { verified: false };
+    }
+  });
+  await failure.controller.exportTargetText();
+  assert.match(firstCall(failure.calls, "download")[1], /\.recovery\.json$/);
+  assert.equal(firstCall(failure.calls, "logOptionalProject"), undefined);
+  const cancelled = createHarness(createDeliveryExportController, {
+    ...settings,
+    savePackageNative: () => {
+      throw new DOMException("cancel", "AbortError");
+    }
+  });
+  await cancelled.controller.exportTargetText();
+  assert.equal(firstCall(cancelled.calls, "download"), undefined);
+  assert.equal(firstCall(cancelled.calls, "confirm"), undefined);
+});
+
 test("confirmed needs-review targets export with a warning without changing review or provenance", async () => {
   const { createDeliveryExportController } = await moduleAt("src/features/import-export/delivery-export-controller.js");
   for (const method of ["exportTargetText", "exportTargetDocx", "exportXliff12", "exportXliff22"]) {
@@ -296,7 +349,7 @@ test("DeliveryExportController preserves scoped Target TXT planning, confirmatio
   );
   assert.deepEqual(firstCall(harness.calls, "download").slice(1), [
     "project-name_source-file.docx_tr.txt",
-    "Bir\n\nIki",
+    " Bir \n\nIki",
     "text/plain"
   ]);
   assert.deepEqual(firstCall(harness.calls, "logOptionalProject").slice(1, 5), [

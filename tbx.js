@@ -114,17 +114,17 @@ function decodeXmlEntities(value) {
 function xmlTextContent(value) {
   return String(value || "").split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g).map((part) => {
     if (part.startsWith("<![CDATA[")) return part.slice(9, -3);
-    return decodeXmlEntities(part.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "").replace(/<[^>]+>/g, ""));
+    return decodeXmlEntities(part.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "").replace(/<(?:[^<>"']|"[^"]*"|'[^']*')*>/g, ""));
   }).join("");
 }
 
 function createElementBlockRegex(tagName) {
-  return new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${tagName})\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`, "gi");
+  return new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${tagName})(?=\\s|>)((?:[^<>"']|"[^"]*"|'[^']*')*)(?<!/)>([\\s\\S]*?)<\\/\\1\\s*>`, "gi");
 }
 
 function createAnyElementBlockRegex(tagNames) {
   const names = tagNames.join("|");
-  return new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?(?:${names}))\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`, "gi");
+  return createElementBlockRegex(`(?:${names})`);
 }
 
 function firstElementInner(text, tagNames) {
@@ -195,27 +195,32 @@ function pairedVariantIndexes(variants, options, defaults) {
   return { sourceIndex, targetIndex };
 }
 
-function tbxTermFromEntry(entryInner, defaults, options, now, entryAttrs = "") {
+function termDescriptions(content) {
   const descrips = [];
   const descripPattern = createAnyElementBlockRegex(["descrip", "note"]);
   let descripMatch;
-  while ((descripMatch = descripPattern.exec(entryInner))) {
+  while ((descripMatch = descripPattern.exec(content))) {
     descrips.push({
       type: descripTypeFromAttrs(descripMatch[2]) || descripMatch[1].split(":").pop().toLowerCase(),
       text: cleanText(xmlTextContent(descripMatch[3]))
     });
   }
-  const status = descrips
-    .filter((node) => ["termstatus", "status"].includes(node.type))
-    .map((node) => String(node.text || "").trim().toLowerCase())
-    .join(" ");
+  return descrips;
+}
+
+function descriptionValues(descrips) {
+  const metadata = Object.fromEntries(descrips.map((item) => [item.type, item.text]));
+  const status = String(metadata.termstatus || metadata.status || "").toLowerCase();
   const rawNotes = descrips
     .filter((node) => ["context", "note", "explanation", "usagenote"].includes(node.type))
     .map((node) => String(node.text || "").trim())
     .filter(Boolean)
     .join("; ");
   const notes = redactSensitiveText(rawNotes).trim();
-  const metadata = Object.fromEntries(descrips.map((item) => [item.type, item.text]));
+  return { metadata, status, notes };
+}
+
+function tbxTermFromEntry(entryInner, defaults, options, now, entryAttrs = "", unit) {
   const variants = [];
   const langPattern = createAnyElementBlockRegex(["langSet", "langSec"]);
   let langMatch;
@@ -231,55 +236,65 @@ function tbxTermFromEntry(entryInner, defaults, options, now, entryAttrs = "") {
       const termNotes = {};
       let note;
       while ((note = notePattern.exec(designation[3]))) termNotes[descripTypeFromAttrs(note[2])] = cleanText(xmlTextContent(note[3]));
-      designations.push({ term, id: getAttribute(designation[2], "id"), notes: termNotes });
+      designations.push({ term, id: getAttribute(designation[2], "id"), notes: termNotes, descriptions: termDescriptions(designation[3]) });
     }
     variants.push({
       lang: getAttribute(langMatch[2], "lang"),
-      term: cleanText(xmlTextContent(termInner)),
-      designations: designations.length ? designations : [{ term: cleanText(xmlTextContent(termInner)), id: "", notes: {} }]
+      term: designations[0]?.term || cleanText(xmlTextContent(termInner)),
+      descriptions: termDescriptions(langMatch[3].replace(designationPattern, "")),
+      designations: designations.length ? designations : [{ term: cleanText(xmlTextContent(termInner)), id: "", notes: {}, descriptions: [] }]
     });
   }
   const { sourceIndex, targetIndex } = pairedVariantIndexes(variants, options, defaults);
   const sourceTerm = variants[sourceIndex]?.term || "";
   const targetTerm = variants[targetIndex]?.term || "";
+  if (options.requireLanguagePair && variants.length !== 2 && (!variants[sourceIndex]?.lang || !variants[targetIndex]?.lang)) return [];
   if (!sourceTerm || !targetTerm) return [];
-  const base = {
-    id: window.CatHan.storage.makeId("term"),
-    conceptId: cleanText(metadata.xloopcatconceptid || metadata.loopcatconceptid || metadata.conceptid || getAttribute(entryAttrs, "id")),
-    sourceDesignationId: cleanText(
-      metadata.xloopcatsourcedesignationid || metadata.loopcatsourcedesignationid || metadata.sourcedesignationid
-    ),
-    targetDesignationId: cleanText(
-      metadata.xloopcattargetdesignationid || metadata.loopcattargetdesignationid || metadata.targetdesignationid
-    ),
-    sourceTerm,
-    targetTerm,
-    sourceLang: defaults.sourceLang,
-    targetLang: defaults.targetLang,
-    languagePair: `${defaults.sourceLang}::${defaults.targetLang}`,
-    notes: metadata.xloopcatnotes == null ? notes : redactSensitiveText(metadata.xloopcatnotes),
-    definition: cleanText(metadata.definition),
-    subject: cleanText(metadata.subjectfield || metadata.subject),
-    domain: cleanText(metadata.domain),
-    partOfSpeech: cleanText(metadata.partofspeech),
-    usageExample: cleanText(metadata.context || metadata.usageexample),
-    status: status.includes("forbidden") ? "forbidden" : status.includes("admitted") ? "admitted" : "preferred",
-    caseSensitivity: ["sensitive", "initial-sensitive", "insensitive"].includes(metadata.casesensitivity)
-      ? metadata.casesensitivity
-      : "insensitive",
-    matchMode: ["exact", "prefix", "fuzzy"].includes(metadata.matchmode) ? metadata.matchmode : "exact",
-    fuzzyThreshold: Math.max(50, Math.min(100, Number(metadata.fuzzythreshold) || 85)),
-    termBaseName: defaults.termBaseName,
-    isForbidden: status.includes("forbidden"),
-    createdAt: now,
-    updatedAt: now
-  };
-  return variants[sourceIndex].designations.flatMap((source) => variants[targetIndex].designations.map((target) => {
+  // Keep concept metadata plus the selected language sections only. A note on
+  // another language or synonym must never become this designation's note.
+  const shared = [
+    ...termDescriptions(entryInner.replace(langPattern, "")),
+    ...variants[sourceIndex].descriptions,
+    ...variants[targetIndex].descriptions
+  ];
+  return variants[sourceIndex].designations.flatMap((source, sourceTermIndex) => variants[targetIndex].designations.map((target, targetTermIndex) => {
+    const { metadata, status, notes } = descriptionValues([...shared, ...source.descriptions, ...target.descriptions]);
+    const base = {
+      conceptId: cleanText(metadata.xloopcatconceptid || metadata.loopcatconceptid || metadata.conceptid || getAttribute(entryAttrs, "id")),
+      sourceDesignationId: cleanText(
+        metadata.xloopcatsourcedesignationid || metadata.loopcatsourcedesignationid || metadata.sourcedesignationid
+      ),
+      targetDesignationId: cleanText(
+        metadata.xloopcattargetdesignationid || metadata.loopcattargetdesignationid || metadata.targetdesignationid
+      ),
+      sourceTerm,
+      targetTerm,
+      sourceLang: defaults.sourceLang,
+      targetLang: defaults.targetLang,
+      languagePair: `${defaults.sourceLang}::${defaults.targetLang}`,
+      notes: metadata.xloopcatnotes == null ? notes : redactSensitiveText(metadata.xloopcatnotes),
+      definition: cleanText(metadata.definition),
+      subject: cleanText(metadata.subjectfield || metadata.subject),
+      domain: cleanText(metadata.domain),
+      partOfSpeech: cleanText(metadata.partofspeech),
+      usageExample: redactSensitiveText(cleanText(metadata.context || metadata.usageexample)),
+      status: status.includes("forbidden") ? "forbidden" : status.includes("admitted") ? "admitted" : "preferred",
+      caseSensitivity: ["sensitive", "initial-sensitive", "insensitive"].includes(metadata.casesensitivity)
+        ? metadata.casesensitivity
+        : "insensitive",
+      matchMode: ["exact", "prefix", "fuzzy"].includes(metadata.matchmode) ? metadata.matchmode : "exact",
+      fuzzyThreshold: Math.max(50, Math.min(100, Number(metadata.fuzzythreshold) || 85)),
+      termBaseName: defaults.termBaseName,
+      isForbidden: status.includes("forbidden"),
+      createdAt: now,
+      updatedAt: now
+    };
     const administrativeStatus = String(target.notes.administrativestatus || target.notes.termstatus || "").toLowerCase();
     const designationStatus = administrativeStatus.includes("deprecated") || administrativeStatus.includes("forbidden")
       ? "forbidden" : administrativeStatus.includes("admitted") ? "admitted" : administrativeStatus.includes("preferred") ? "preferred" : base.status;
     return {
       ...base,
+      ...(options.includeOriginalLocation ? { originalLocation: { unit, sourceIndex, targetIndex, sourceTermIndex, targetTermIndex } } : {}),
       id: window.CatHan.storage.makeId("term"),
       sourceTerm: source.term,
       targetTerm: target.term,
@@ -299,10 +314,12 @@ function parseTbx(text, options = {}) {
   const terms = [];
   const defaults = { sourceLang, targetLang, termBaseName };
   const entryPattern = createAnyElementBlockRegex(["termEntry", "conceptEntry"]);
+  let unitCount = 0;
   let entryMatch;
   while ((entryMatch = entryPattern.exec(String(text || "")))) {
-    terms.push(...tbxTermFromEntry(entryMatch[3], defaults, options, now, entryMatch[2]));
+    terms.push(...tbxTermFromEntry(entryMatch[3], defaults, options, now, entryMatch[2], unitCount++));
   }
+  options.onUnitCount?.(unitCount);
   return terms;
 }
 
@@ -345,10 +362,11 @@ async function parseTbxAsync(text, options = {}, progress = {}) {
 
   while ((entryMatch = entryPattern.exec(value))) {
     unitCount += 1;
-    terms.push(...tbxTermFromEntry(entryMatch[3], defaults, options, now, entryMatch[2]));
+    terms.push(...tbxTermFromEntry(entryMatch[3], defaults, options, now, entryMatch[2], unitCount - 1));
     await report(false);
   }
   await report(true);
+  options.onUnitCount?.(unitCount);
   return terms;
 }
 
@@ -371,12 +389,12 @@ function buildTbx(terms, optionsInput = {}) {
         ["subjectField", term.subject],
         ["domain", term.domain],
         ["partOfSpeech", term.partOfSpeech],
-        ["context", term.usageExample || notes],
-        ["x-loopcat-notes", term.usageExample && notes ? notes : ""],
+        ["context", term.usageExample],
+        ["x-loopcat-notes", notes],
         ["caseSensitivity", term.caseSensitivity],
         ["matchMode", term.matchMode],
         ["fuzzyThreshold", term.matchMode === "fuzzy" ? term.fuzzyThreshold || 85 : ""]
-      ].filter(([, value]) => value !== undefined && value !== null && String(value).trim());
+      ].filter(([key, value]) => (key === "x-loopcat-notes" && term.usageExample) || (value !== undefined && value !== null && String(value).trim()));
       const entryId = /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(String(term.id || "")) ? term.id : `term-${index + 1}`;
       return `      <termEntry id="${esc(entryId)}">
         ${metadata.map(([type, value]) => `<descrip type="${esc(type)}">${esc(value)}</descrip>`).join("\n        ")}

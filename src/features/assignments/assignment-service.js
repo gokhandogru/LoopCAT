@@ -1,6 +1,8 @@
 import { canonicalStringify, sha256, validateReturnPackage, fingerprintSegments } from "./assignment-contract.js";
 import { mergeReturnedFile } from "./assignment-merge.js";
+import { activeSpellingClaims, spellingAdditions, spellingWords } from "./assignment-spelling.js";
 import { linguistics } from "../linguistics/core.js";
+import { renderAssignedOriginal } from "./assignment-native-delivery.js";
 
 const clone = (value) => structuredClone(value);
 const plain = (value) => {
@@ -24,6 +26,8 @@ function groupByDocument(rows) {
     if (!groups.has(row.documentId)) groups.set(row.documentId, []);
     groups.get(row.documentId).push(row);
   }
+  for (const group of groups.values())
+    group.sort((left, right) => (left.index ?? left.documentIndex ?? 0) - (right.index ?? right.documentIndex ?? 0));
   return groups;
 }
 function valid(report) {
@@ -221,6 +225,7 @@ export function createAssignmentService(options) {
       packageId: prepared.packageId,
       packageDigest: digest,
       ...(incomingWire ? { wirePackage: incomingWire, legacyPackage: pkg } : {}),
+      ...(!incomingWire && isolated.project.spelling ? { spellingBaseline: clone(isolated.project.spelling) } : {}),
       assignment: isolated.assignment,
       files: isolated.files,
       originMap: isolated.originMap,
@@ -281,6 +286,8 @@ export function createAssignmentService(options) {
     );
     const baselines = new Map(recipient.files.map((file) => [file.documentId, file]));
     const submissions = clone(recipient.submissions);
+    const spellingBaseline = recipient.wirePackage?.project.spelling || recipient.spellingBaseline;
+    const additions = spellingAdditions(spellingBaseline, project.spelling?.words);
     const files = [];
     for (const localId of documentIds) {
       const origin = originDocuments.get(localId);
@@ -324,6 +331,7 @@ export function createAssignmentService(options) {
           sourceVersionId: baseline.sourceVersionId,
           baselineDigest: baseline.digest,
           segments: rows,
+          ...(additions.length ? { spellingAdditions: additions } : {}),
           proposals: recipient.proposals.filter((proposal) => proposal.documentId === origin)
         };
       }
@@ -386,7 +394,10 @@ export function createAssignmentService(options) {
       if (!row || row.documentId !== documentId) throw new Error("The assigned segment mapping is incomplete.");
       return { ...row, originId: segment.id };
     });
-    return options.wire.export(file, segments, recipient.wirePackage.project);
+    const project = recipient.wirePackage.project;
+    const result = await options.wire.export(file, segments, project, Boolean(options.originalFormats));
+    if (!result?.renderOriginal) return result;
+    return renderAssignedOriginal(options.originalFormats, file, segments, project, result.warnings);
   }
   async function markReturnExported(projectId, packageId) {
     const recipient = (await records(projectId)).find((row) => row.kind === "recipient");
@@ -612,6 +623,35 @@ export function createAssignmentService(options) {
         before: plain(readBefore(change.store, change.key || change.value.id)),
         after: change.delete ? null : plain(change.value)
       });
+    // Keep ownership of individual words separate from segment and TM effects.
+    // Replacing a whole project during undo would clobber later owner edits.
+    const additions = new Set();
+    const supplied = new Set(spellingWords(owner.package.project.spelling?.words));
+    for (const id of preview.dispatchIds) {
+      for (const word of spellingWords(filesByDispatch.get(id).returnedFile.spellingAdditions)) {
+        if (!supplied.has(word)) additions.add(word);
+      }
+    }
+    const spellingChecks = [];
+    const spellingClaims = [];
+    if (additions.size) {
+      const history = await records(owner.projectId);
+      spellingChecks.push({ store: "assignmentRecords", index: "projectId", value: owner.projectId, records: history });
+      const claimed = activeSpellingClaims(history);
+      const existing = new Set(spellingWords(snapshot.project.spelling?.words));
+      const before = existing.size;
+      for (const word of additions) {
+        if (!existing.has(word) || claimed.has(word)) spellingClaims.push(word);
+        existing.add(word);
+      }
+      if (existing.size !== before)
+        changes.push(
+          write("projects", {
+            ...snapshot.project,
+            spelling: { ...snapshot.project.spelling, words: spellingWords([...existing]) }
+          })
+        );
+    }
     const receipt = {
       id: receiptId,
       kind: "merge-receipt",
@@ -619,6 +659,7 @@ export function createAssignmentService(options) {
       assignmentId: owner.assignment.id,
       ownerId: owner.id,
       dispatchIds: preview.dispatchIds,
+      ...(spellingClaims.length ? { spellingClaims } : {}),
       effects,
       createdAt: now(),
       status: "accepted"
@@ -636,6 +677,7 @@ export function createAssignmentService(options) {
       snapshots: [
         check("projects", snapshot.project),
         check("assignmentRecords", owner),
+        ...spellingChecks,
         ...preview.results.map((result) => ({
           store: "segments",
           index: "projectId",
@@ -728,6 +770,22 @@ export function createAssignmentService(options) {
           ? write(effect.store, { ...effect.before, storageVersion: current?.storageVersion || 0 })
           : { store: effect.store, key: effect.key, value: current, delete: true }
       );
+    }
+    if (receipt.kind === "merge-receipt" && receipt.spellingClaims?.length) {
+      const project = await storage.get("projects", receipt.projectId);
+      const history = await records(receipt.projectId);
+      snapshots.push(check("projects", project), {
+        store: "assignmentRecords",
+        index: "projectId",
+        value: receipt.projectId,
+        records: history
+      });
+      const shared = activeSpellingClaims(history, receipt.id);
+      const remove = new Set(spellingWords(receipt.spellingClaims).filter((word) => !shared.has(word)));
+      const current = spellingWords(project.spelling?.words);
+      const words = current.filter((word) => !remove.has(word));
+      if (words.length !== current.length)
+        changes.push(write("projects", { ...project, spelling: { ...project.spelling, words } }));
     }
     changes.push(write("assignmentRecords", { ...receipt, undoneAt: now() }));
     await storage.commitMutation(null, null, { snapshots, changes });

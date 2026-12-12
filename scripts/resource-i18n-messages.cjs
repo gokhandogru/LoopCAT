@@ -6,6 +6,7 @@ const FILES = [
   "resource-library-controller.js",
   "resource-editor-composition.js",
   "resource-import-dialog.js",
+  "resource-original-dialog.js",
   "resource-transfer-service.js",
   "resource-query-service.js",
   "resource-query-worker-runtime.js",

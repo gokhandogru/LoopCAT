@@ -1,20 +1,27 @@
 import { readEntries, readPackage, writePackage } from "./archive-adapter.js";
 import * as archiveAssets from "./record-assets.js";
+import { verifyResourceOriginals } from "./resource-originals.js";
+import { verifyDocumentOriginals } from "./document-fidelity.js";
 
 // The legacy storage boundary is also used in the dedicated recovery worker.
 // It performs checkpoint/indexed reads here; project editing remains in the owner.
 self.window = self;
 const storageReady = import("./archive-worker-storage.js").then(({ storage }) => {
   self.CatHan.archiveAssets = archiveAssets;
+  self.CatHan.verifyResourceOriginals = verifyResourceOriginals;
+  self.CatHan.verifyDocumentOriginals = verifyDocumentOriginals;
+  // Keep the large reconstruction engines in the separate package worker.
+  // Staging waits for verification before publishing any restored data.
+  storage.setExchangeBackupValidator((graph) => deliver(graph, "verify-exchange"));
   return storage;
 });
 const acknowledgements = new Map();
 let sequence = 0;
-async function deliver(record) {
+async function deliver(record, type = "record") {
   const id = ++sequence;
   await new Promise((resolve, reject) => {
     acknowledgements.set(id, { resolve, reject });
-    self.postMessage({ type: "record", id, record });
+    self.postMessage({ type, id, record });
   });
 }
 self.onmessage = async ({ data }) => {

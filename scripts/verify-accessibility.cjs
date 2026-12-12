@@ -340,6 +340,15 @@ app
       );
       await waitFor("document.querySelector('.file-card .file-open')", "accessibility project dashboard");
       await audit("Project dashboard populated");
+      await windowRef.webContents.executeJavaScript("document.querySelector('#spellingPacksBtn').click()", true);
+      await waitFor(
+        "document.querySelector('#spellingManager').open && document.activeElement === document.querySelector('#spellingSearch')",
+        "Spelling manager initial focus"
+      );
+      await audit("Spelling language packs");
+      windowRef.webContents.sendInputEvent({ type: "keyDown", keyCode: "ESC" });
+      windowRef.webContents.sendInputEvent({ type: "keyUp", keyCode: "ESC" });
+      await waitFor("!document.querySelector('#spellingManager').open", "Spelling manager Escape close");
       await windowRef.webContents.executeJavaScript("document.querySelector('.file-card .file-open').click()", true);
       await waitFor("document.querySelector('#segmentBody .target-editor')", "accessibility translation editor");
       await audit("Editor with segments, status badges, and matches");

@@ -1,4 +1,5 @@
 import { qualityReasonText } from "../features/quality/quality-presentation-service.js";
+import { spellingLabel } from "../features/spelling/labels.js";
 
 // The exported HTML also opens offline, without the application stylesheets.
 const reportStyles = `:root { color-scheme: light; --canvas: #f7f7f2; --paper: white; --subtle: #f2f5f2; --text: #183932; --muted: #536860; --line: #d7dfd8; --accent: #086959; font: 1rem/1.5 system-ui, sans-serif; color: var(--text); background: var(--canvas); }
@@ -88,6 +89,17 @@ export function createReportDocumentCompositionService(options) {
     if (!match) return text;
     const captions = { "high or critical risk segment": "High or critical risk segments", "QA issue": "QA issues", "untranslated segment": "Untranslated" };
     return `${source(captions[match[2].replace(/s$/, "")])}: ${match[1]}`;
+  }
+
+  function spellingHtml(data, anonymized = false) {
+    const run = data.spelling;
+    if (!run) return "";
+    const label = (text) => escapeHtml(spellingLabel(text, uiLocalizationService.locale()));
+    if (run.status !== "complete") return `<p>${label("Spelling not checked")}</p>`;
+    const header = `<h3>${label("Spelling warnings")} · ${run.count}</h3>`;
+    if (anonymized || !run.count) return header;
+    const rows = run.items.map(item => `<li>${escapeHtml(item.documentName || "")} · ${label("Segment")} ${item.index + 1} · <bdi>${escapeHtml(item.word)}</bdi></li>`);
+    return header + (run.count > rows.length ? `<p>${label("Showing first 50 warnings")}</p>` : "") + `<ul>${rows.join("")}</ul>`;
   }
 
   function projectReportHtml(data, options = {}) {
@@ -263,7 +275,7 @@ export function createReportDocumentCompositionService(options) {
         <h3>${uiLocalizationService.sourceHtml("By severity")}</h3>
         ${reportPresentationService.countTableHtml(data.qaBySeverity)}
         <h3>${uiLocalizationService.sourceHtml("By type")}</h3>
-        ${reportPresentationService.countTableHtml(data.qaByType)}
+        ${reportPresentationService.countTableHtml(data.qaByType)}${spellingHtml(data, anonymized)}
         ${anonymized ? "" : `<h3>${uiLocalizationService.sourceHtml("QA details")}</h3>${reportPresentationService.qaChecksTableHtml(data.qaChecks)}`}
       </section>
       <section>
@@ -395,7 +407,7 @@ export function createReportDocumentCompositionService(options) {
         ${reportPresentationService.countTableHtml(data.qaBySeverity)}
         <h3>${uiLocalizationService.sourceHtml("By type")}</h3>
         ${reportPresentationService.countTableHtml(data.qaByType)}
-        <h3>${uiLocalizationService.sourceHtml("QA details")}</h3>
+        ${spellingHtml(data)}<h3>${uiLocalizationService.sourceHtml("QA details")}</h3>
         ${reportPresentationService.qaChecksTableHtml(data.qaChecks)}
       </section>
       <section>

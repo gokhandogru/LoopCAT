@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld(
     },
     consumeRecoveryRequest: () => ipcRenderer.invoke("loopcat:consume-recovery-request"),
     beginExport: (request) => ipcRenderer.invoke("loopcat:begin-export", request),
+    saveDeliveryFolder: (request) => ipcRenderer.invoke("loopcat:save-delivery-folder", request),
     writeExportChunk: (request) => ipcRenderer.invoke("loopcat:write-export-chunk", request),
     finishExport: (request) => ipcRenderer.invoke("loopcat:finish-export", request),
     abortExport: (request) => ipcRenderer.invoke("loopcat:abort-export", request),
@@ -46,6 +47,7 @@ contextBridge.exposeInMainWorld(
     setSpellCheckerLanguages: (languages) =>
       ipcRenderer.invoke("loopcat:set-spellchecker-languages", Array.isArray(languages) ? languages : []),
     getSpellCheckerInfo: () => ipcRenderer.invoke("loopcat:get-spellchecker-info"),
+    editSpellingSelection: (action) => ipcRenderer.invoke("loopcat:edit-spelling-selection", action),
     getRuntimeStatus: () => ipcRenderer.invoke("loopcat:get-runtime-status"),
     setHardwareAccelerationForNextLaunch: (enabled) =>
       ipcRenderer.invoke("loopcat:set-hardware-acceleration", enabled === true)

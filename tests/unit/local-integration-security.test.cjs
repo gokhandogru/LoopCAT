@@ -176,6 +176,11 @@ test("R13 native export verifies readback, keeps the overwritten file, and rejec
   assert.equal((await service.finish(owner, session)).verified, true);
   assert.equal(await fs.readFile(destination, "utf8"), "new output");
   assert.equal(await fs.readFile(`${destination}.${session.id}.previous`, "utf8"), "previous output");
+  const mismatch = await service.begin(owner, { filename: "output.txt" });
+  await service.write(owner, { id: mismatch.id, bytes: Buffer.from("truncated output") });
+  await assert.rejects(service.finish(owner, { ...mismatch, expectedDigest: "0".repeat(64) }), /differ/);
+  assert.equal(await fs.readFile(destination, "utf8"), "new output");
+  await assert.rejects(fs.stat(`${destination}.${mismatch.id}.pending`), { code: "ENOENT" });
   const canceled = await service.begin(owner, { filename: "output.txt" });
   await service.write(owner, { id: canceled.id, bytes: Buffer.from("incomplete") });
   await service.abort(owner, canceled.id);

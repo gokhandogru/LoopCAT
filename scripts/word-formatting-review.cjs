@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     await win.loadURL("about:blank");
     await win.webContents.executeJavaScript("window.CatHan={};");
-    for (const file of ["protected-tags.js", "docx.js"]) await win.webContents.executeJavaScript(fs.readFileSync(path.join(root, file), "utf8"));
+    for (const file of ["protected-tags.js", "docx.js", "localization.js"]) await win.webContents.executeJavaScript(fs.readFileSync(path.join(root, file), "utf8"));
     const run = (fn, ...args) => win.webContents.executeJavaScript(`(${fn.toString()})(...${JSON.stringify(args)})`);
     const fixtures = [
       ["mixed-wrappers", documentXml('<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="200"/></w:pPr><w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">Hello </w:t></w:r><w:bookmarkStart w:id="3" w:name="Anchor"/><w:hyperlink r:id="link"><w:r><w:rPr><w:u w:val="double"/><w:sz w:val="36"/></w:rPr><w:t>Link</w:t></w:r></w:hyperlink><w:bookmarkEnd w:id="3"/><w:r><w:t xml:space="preserve"> after </w:t></w:r><w:sdt><w:sdtPr><w:id w:val="4"/><w:tag w:val="Customer"/></w:sdtPr><w:sdtContent><w:r><w:rPr><w:i/></w:rPr><w:t>Control</w:t></w:r></w:sdtContent></w:sdt><w:r><w:br w:type="page"/><w:t>End</w:t></w:r></w:p>'), true],

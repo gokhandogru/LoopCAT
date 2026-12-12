@@ -52,6 +52,8 @@ export function createRevisionHistoryPresentationService(options) {
         "copy-source": "Copy source",
         "insert-tag": "Insert tag",
         "ai-suggestion": "AI suggestion",
+        "word-review": "Word review",
+        "restore-revision": "Restore revision",
         split: "Split",
         merge: "Merge"
       }[reason] ||
@@ -90,7 +92,7 @@ export function createRevisionHistoryPresentationService(options) {
             (entry) => `
     <article class="revision-card">
       <header><strong>${escapeHtml(reasonLabel(entry.reason))}</strong><span>${escapeHtml(formatDateTime(entry.updatedAt || entry.createdAt))}</span></header>
-      <div class="revision-pair">
+      ${entry.revisionNote ? `<p dir="auto">${escapeHtml(String(entry.revisionNote))}</p>` : ""}<div class="revision-pair">
         <div><span>${localization.labelHtml("before")} · ${escapeHtml(statusLabel(entry.fromStatus || "empty"))}</span><p dir="auto">${target(entry.fromTarget)}</p></div>
         <div><span>${localization.labelHtml("after")} · ${escapeHtml(statusLabel(entry.toStatus || "empty"))}</span><p dir="auto">${target(entry.toTarget)}</p></div>
       </div>

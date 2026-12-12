@@ -33,6 +33,7 @@ function createHarness(createService, overrides = {}) {
       }
     },
     segments: {
+      selectedIds: () => overrides.selectedIds || [],
       getAll: () => {
         calls.push(["getAll"]);
         return allSegments;
@@ -145,6 +146,21 @@ test("AI pretranslation options preserve active and ordered sparse visible stabl
   });
   const noActive = createHarness(createAiScopeSelectionService, { activeSegment: null });
   assert.deepEqual(noActive.service.pretranslationOptions({ mode: "selected" }).selectedSegmentIds, []);
+});
+
+test("TM and AI scope previews count hidden IDs and never substitute the active row for an empty selection", async () => {
+  const { createAiScopeSelectionService } = await loadFactory();
+  const { service } = createHarness(createAiScopeSelectionService, { selectedIds: ["s3", "s1"] });
+  assert.deepEqual(service.preview("selection"), { ids: ["s1", "s3"], hidden: 1 });
+  assert.deepEqual(service.preview("document"), { ids: ["s1", "s2"], hidden: 1 });
+  assert.deepEqual(service.preview("visible"), { ids: ["s4", "s1"], hidden: 0 });
+  assert.deepEqual(service.preview("project"), { ids: ["s1", "s2", "s3", "s4"], hidden: 2 });
+  assert.deepEqual(service.pretranslationOptions({ mode: "selection" }).selectedSegmentIds, ["s3", "s1"]);
+  const empty = createHarness(createAiScopeSelectionService, { visibleIndexes: [] }).service;
+  assert.deepEqual(empty.preview("selection"), { ids: [], hidden: 0 });
+  assert.deepEqual(empty.preview("visible"), { ids: [], hidden: 0 });
+  assert.deepEqual(empty.pretranslationSegments({ mode: "selection" }), []);
+  assert.deepEqual(empty.pretranslationOptions({ mode: "selection" }).selectedSegmentIds, []);
 });
 
 test("AI project-brief samples prefer the active document, skip blank sources, and preserve target fallback", async () => {

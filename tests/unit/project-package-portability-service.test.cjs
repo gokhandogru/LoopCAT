@@ -262,6 +262,30 @@ test("ProjectPackagePortabilityService prepares replacement imports with exact c
   assert.equal(pkg.segments[1].id, "other-project");
 });
 
+test("independent copies remap reference links, limits and origins without accepting another project's Word return", async () => {
+  const { createProjectPackagePortabilityService } = await loadFactory();
+  const { service } = createHarness(createProjectPackagePortabilityService);
+  const pkg = {
+    project: {
+      id: "original",
+      name: "Base",
+      contextReferences: [{ segmentId: "seed", documentId: "a" }],
+      contextLimits: { bySegment: { seed: { characters: 20 } } },
+      wordReviews: [{ projectId: "original" }]
+    },
+    segments: [{ id: "seed" }, { id: "reused", reuseOrigin: { seedId: "seed" } }],
+    resources: { tmEntries: [], terms: [] }
+  };
+  const copy = await service.prepare(pkg, { importAsCopy: true });
+  const id = copy.segments[0].id;
+  assert.notEqual(id, "seed");
+  assert.equal(copy.project.wordReviews, undefined);
+  assert.equal(copy.project.contextReferences[0].segmentId, id);
+  assert.equal(copy.project.contextLimits.bySegment[id].characters, 20);
+  assert.equal(copy.segments[1].reuseOrigin.seedId, id);
+  assert.equal(pkg.project.wordReviews.length, 1);
+});
+
 test("ProjectPackagePortabilityService prepares copies with one shared timestamp and forced project records", async () => {
   const { createProjectPackagePortabilityService } = await loadFactory();
   const pkg = {

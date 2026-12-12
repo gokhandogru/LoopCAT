@@ -55,7 +55,8 @@ export function createPackageWireService() {
     open: (input) => packageJob("open", input),
     return: (legacyReturn, wire, legacy) => packageJob("return", { legacyReturn, wire, legacy }),
     stage: (returned, wire, legacy) => packageJob("stage", { returned, wire, legacy }),
-    export: (file, segments, project) => packageJob("export", { file, segments, project })
+    export: (file, segments, project, renderOriginal = false) =>
+      packageJob("export", { file, segments, project, renderOriginal })
   };
 }
 export async function readExchangePackage(file, fallback) {

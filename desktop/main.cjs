@@ -95,7 +95,7 @@ const DESKTOP_SMOKE_SCREENSHOT_FILE = process.env.LOOPCAT_DESKTOP_SMOKE_SCREENSH
 const DESKTOP_SMOKE_USER_DATA_DIR = process.env.LOOPCAT_DESKTOP_SMOKE_USER_DATA_DIR || "";
 const DESKTOP_SMOKE_NO_SANDBOX = DESKTOP_SMOKE_MODE && process.env.LOOPCAT_DESKTOP_SMOKE_NO_SANDBOX === "1";
 const DESKTOP_RENDERER_SANDBOX_DEFAULT = true;
-const { runtimeAssets: LOOPCAT_RUNTIME_ASSETS } = require("../config/production-assets.js");
+const { runtimeAssets: LOOPCAT_RUNTIME_ASSETS, spellingSource: packagedSpellingSource } = require("../config/production-assets.js");
 const ALLOWED_APP_FILES = new Set(LOOPCAT_RUNTIME_ASSETS);
 const DEVELOPMENT_RENDERER = path.join(APP_ROOT, ".cache", "renderer", "production");
 const DEVELOPMENT_FILES = new Map();
@@ -737,6 +737,7 @@ function configureDesktopBridge() {
   });
   for (const [channel, operation] of [
     ["begin-export", "begin"],
+    ["save-delivery-folder", "folder"],
     ["write-export-chunk", "write"],
     ["finish-export", "finish"],
     ["abort-export", "abort"]
@@ -1610,9 +1611,18 @@ function attachDesktopSmokeProbe(mainWindow, _options = {}) {
   });
 }
 
+const spellingSource = DEVELOPMENT_FILES.has("config/production-assets.js")
+  ? require(DEVELOPMENT_FILES.get("config/production-assets.js")).spellingSource
+  : packagedSpellingSource;
+
+function isSpellingDownload(details, source = spellingSource) {
+  if (!source || !source.startsWith("https://") || !source.endsWith("/") || details.method !== "GET") return false;
+  return details.url.startsWith(source) && /^(?:index\.json|packs\/[0-9a-f]{64}\.spellpack)$/.test(details.url.slice(source.length));
+}
+
 function configureNetworkBoundaries() {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isAllowedNetworkRequest(details.url) });
+    callback({ cancel: !isAllowedNetworkRequest(details.url) && !isSpellingDownload(details) });
   });
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     if (isAllowedOpusCatRuntimeUrl(details.url)) {
@@ -1690,6 +1700,13 @@ function configureSpellChecker() {
 
 function configureSpellCheckerBridge() {
   if (!ipcMain?.handle) return;
+  ipcMain.handle("loopcat:edit-spelling-selection", (event, action) => {
+    if (!isAllowedDesktopBridgeRequest(event) || !event.sender.isFocused()) return false;
+    if (action === "copy") event.sender.copy();
+    else if (action === "paste") event.sender.paste();
+    else return false;
+    return true;
+  });
   ipcMain.handle("loopcat:set-spellchecker-languages", (event, languages) => {
     if (!isAllowedDesktopBridgeRequest(event)) return { ok: false, activeLanguages: [], reason: "rejected-origin" };
     return setProjectSpellCheckerLanguages(languages);
@@ -1950,6 +1967,7 @@ module.exports = {
   isAllowedAzureOpenAiUrl,
   isAllowedHostedOpenAiCompatibleUrl,
   isAllowedNetworkRequest,
+  isSpellingDownload,
   opusCatCorsResponseHeaders,
   isLoopcatUrl,
   isLoopcatOrigin,

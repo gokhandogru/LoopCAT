@@ -1457,6 +1457,29 @@ html[dir="rtl"] :is(code, kbd, input[type="url"], input[type="password"]) {
   min-width: 0;
 }
 
+#concordancePages:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-block-start: 1px solid var(--color-line);
+}
+
+#tmMatches button.match-card {
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+#concordanceResults footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
 #concordanceResults {
   min-height: 0;
   padding: 0;
@@ -1679,20 +1702,15 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
 .liquid-glass-edition select:not([multiple]):not([size]) {
   appearance: none;
   padding-inline-end: 30px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position:
-    right 15px center,
-    right 10px center;
-  background-size: 5px 5px;
+  /* Draw the arrow in one piece so fractional display scaling cannot split it. */
+  background-image: conic-gradient(from 315deg at 50% 100%, currentColor 90deg, transparent 90deg);
+  background-position: right 10px center;
+  background-size: 10px 5px;
   background-repeat: no-repeat;
 }
 
 .liquid-glass-edition select:not([multiple]):not([size]):dir(rtl) {
-  background-position:
-    left 10px center,
-    left 15px center;
+  background-position: left 10px center;
 }
 
 .liquid-glass-edition .dialog-actions {
@@ -1871,7 +1889,7 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
 
 .resource-overflow summary {
   cursor: pointer;
-  padding: 8px 12px;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-line);
 }
@@ -1892,22 +1910,13 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
   display: none;
 }
 
-.resource-overflow > summary::before,
-.resource-editor-filters > summary::before {
-  content: "▸";
-}
-
-.resource-overflow[open] > summary::before,
-.resource-editor-filters[open] > summary::before {
-  transform: rotate(90deg);
-}
-
 .resource-action-menu {
   display: flex;
   flex-direction: column;
   position: absolute;
   inset-inline-end: 0;
-  min-width: 170px;
+  inline-size: max-content;
+  max-inline-size: min(18rem, 65vw);
   z-index: 20;
   padding: var(--space-2);
   border: 1px solid var(--color-line);
@@ -1916,8 +1925,11 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
   box-shadow: var(--elevation-transient);
 }
 
-.resource-action-menu button {
+#resourcesView .resource-action-menu button {
+  justify-content: flex-start;
   text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border: 0;
 }
 
@@ -1951,6 +1963,7 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
 }
 
 .resource-dialog {
+  --resource-dialog-gutter: clamp(var(--space-4), 4vw, var(--space-6));
   width: min(880px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
@@ -1969,15 +1982,33 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
 .resource-dialog footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
   background: var(--color-surface);
 }
 
 .resource-dialog > header {
+  gap: var(--space-3);
+  padding: var(--space-4) var(--resource-dialog-gutter);
   border-bottom: 1px solid var(--color-line);
+}
+
+.resource-dialog > header h2 {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.resource-dialog footer {
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.resource-dialog footer button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.resource-dialog > footer {
+  padding: 0 var(--resource-dialog-gutter) var(--resource-dialog-gutter);
 }
 
 .resource-dialog h2 {
@@ -1986,7 +2017,7 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
 }
 
 .resource-dialog-body {
-  padding: var(--space-6);
+  padding: var(--resource-dialog-gutter);
   overflow-wrap: anywhere;
 }
 
@@ -1994,13 +2025,39 @@ html[lang^="es"] .liquid-glass-edition .coordinated-editor #segmentStatusFilter 
   display: block;
   width: 100%;
   height: auto;
-  padding: var(--space-2);
+  padding: var(--space-1);
+}
+
+.resource-dialog input::file-selector-button {
+  margin-inline-end: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.resource-dialog input::file-selector-button:hover {
+  border-color: var(--color-line-strong);
+  background: var(--color-hover);
 }
 
 .resource-dialog-body form,
 .resource-dialog-form {
   display: grid;
   gap: var(--space-4);
+}
+
+.resource-dialog-body > p,
+:is(.resource-dialog-body form, .resource-dialog-form) > p {
+  margin: 0;
+}
+
+/* Keep live regions available without reserving grid gaps before they have content. */
+:is(.resource-dialog-body form, .resource-dialog-form) > :is(p, div):empty {
+  position: absolute;
 }
 
 .resource-conflict-columns {
@@ -2214,7 +2271,7 @@ body.resource-editor-window {
 }
 
 .resource-pagination > span {
-  margin-inline-end: auto;
+  flex: 1;
   font-size: var(--font-size-sm);
 }
 

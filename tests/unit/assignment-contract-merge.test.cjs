@@ -147,6 +147,49 @@ test("translation contract validates reconstruction and immutable baseline state
   assert.equal((await api.validateTranslationPackage(tampered)).ok, false);
 });
 
+test("legacy spelling metadata is optional, bounded and scoped to the dispatched dictionary", async () => {
+  const { api, pkg, returnedFile } = await fixture();
+  const { spellingWords } = await import("../../src/features/assignments/assignment-spelling.js");
+  assert.deepEqual(spellingWords([" Lépine ", "Le\u0301pine", "lépine", "حَلَب", "İzmir"]), [
+    "Lépine",
+    "lépine",
+    "حَلَب",
+    "İzmir"
+  ]);
+  const returned = {
+    app: "LoopCAT",
+    type: "return-package",
+    version: 1,
+    id: "return-1",
+    assignment: pkg.assignment,
+    files: [returnedFile]
+  };
+  assert.ok(api.validateReturnPackage(returned, pkg).ok);
+  returnedFile.spellingAdditions = ["Extra"];
+  assert.match(api.validateReturnPackage(returned, pkg).errors.join(" "), /does not support spelling/);
+  pkg.project.spelling = { words: [] };
+  assert.ok(api.validateReturnPackage(returned, pkg).ok);
+  for (const invalid of [
+    null,
+    {},
+    "word",
+    [21],
+    ["  "],
+    ["bad\u007fword"],
+    ["a".repeat(257)],
+    Array(50001).fill("a")
+  ]) {
+    returnedFile.spellingAdditions = invalid;
+    pkg.project.spelling.words = invalid;
+    assert.equal(api.validateReturnPackage(returned, pkg).ok, false);
+    assert.equal((await api.validateTranslationPackage(pkg)).ok, false);
+  }
+  for (const invalid of [{ locale: "en_US" }, { packId: 7 }, { personal: ["secret"] }, { ignores: [] }, null]) {
+    pkg.project.spelling = invalid;
+    assert.equal((await api.validateTranslationPackage(pkg)).ok, false);
+  }
+});
+
 test("malformed package collections and hidden source files produce validation reports rather than crashes", async () => {
   const { api, pkg } = await fixture();
   for (const change of [

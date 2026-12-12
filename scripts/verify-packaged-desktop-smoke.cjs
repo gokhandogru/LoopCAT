@@ -4,7 +4,10 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
-const distDir = path.join(root, "dist");
+const distIndex = process.argv.indexOf("--dist");
+const distDir = distIndex >= 0 && process.argv[distIndex + 1]
+  ? path.resolve(process.argv[distIndex + 1])
+  : path.join(root, "dist");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const productName = packageJson.build?.productName || "LoopCAT";
 const packageName = packageJson.name || "loopcat";

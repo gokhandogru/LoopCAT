@@ -1,5 +1,10 @@
+import { verifyResourceOriginals } from "./resource-originals.js";
+import { verifyDocumentOriginals } from "./document-fidelity.js";
+
 const load = () => import("./archive-worker-client.js");
 window.CatHan = window.CatHan || {};
+window.CatHan.verifyResourceOriginals = verifyResourceOriginals;
+window.CatHan.verifyDocumentOriginals = verifyDocumentOriginals;
 window.CatHan.archive = Object.freeze({
   cancel: async () => (await load()).cancelArchiveJobs(),
   createWorkspaceStore: async (root) =>

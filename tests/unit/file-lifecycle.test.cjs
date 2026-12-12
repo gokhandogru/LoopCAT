@@ -76,6 +76,48 @@ async function setup(overrides = {}) {
   return { api, service, module };
 }
 
+test("source update carries only selected open comments on a safe match, with originals still in history", async () => {
+  const { api, service } = await setup();
+  const segment = await api.get("segments", "a");
+  segment.comments = [
+    { id: "q", state: "open", body: "Which greeting?" },
+    { id: "r", state: "resolved", body: "Answered" },
+    { id: "s", state: "open", body: "Keep in history" }
+  ];
+  await api.put("segments", segment);
+  const changed = await service.preview("p", "d", { sources: ["Hello there", "Save changes"] });
+  assert.equal(changed.rows[0].openComments.length, 0);
+  const preview = await service.preview("p", "d", { sources: ["Hello world", "Save changes now"] });
+  assert.equal(preview.rows[0].openComments.length, 2);
+  await service.commit(preview.id, { openComments: { 0: [0] } });
+  const next = (await api.getAllByIndex("segments", "projectId", "p")).find((s) => s.source === "Hello world");
+  assert.equal(next.reviewState, "needs-review");
+  assert.equal(next.comments.length, 1);
+  assert.equal(next.comments[0].body, "Which greeting?");
+  assert.equal((await api.get("versionSegments", "a")).comments.length, 3);
+  const [version] = await service.versions("p", "d");
+  const restoration = await service.restoreVersion("p", "d", version.id);
+  assert.deepEqual(
+    restoration.rows[0].openComments.map((c) => c.id),
+    ["q", "s"]
+  );
+  await service.commit(restoration.id, { all: "incoming", openComments: { 0: [1] } });
+  const restored = (await api.getAllByIndex("segments", "projectId", "p")).find((s) => s.source === "Hello world");
+  assert.equal(restored.comments[0].body, "Keep in history");
+  (await api.openDatabase()).close();
+});
+
+test("source replacement carries explicit deletion only to the uniquely matched source", async () => {
+  const { api, service } = await setup();
+  const row = await api.get("segments", "a");
+  await api.put("segments", { ...row, target: "", status: "empty", targetCleared: true });
+  const preview = await service.preview("p", "d", { sources: ["New text", "Hello world"] });
+  await service.commit(preview.id);
+  const updated = await api.getAllByIndex("segments", "projectId", "p");
+  assert.equal(updated.find((s) => s.source === "Hello world").targetCleared, true);
+  assert.ok(!updated.find((s) => s.source === "New text").targetCleared);
+});
+
 test("reviewed update archives complete old rows, retains logical identity and rejects stale writes", async () => {
   const { api, service } = await setup();
   const old = await api.get("segments", "a");

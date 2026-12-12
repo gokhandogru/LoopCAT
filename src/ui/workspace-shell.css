@@ -180,6 +180,7 @@ body.liquid-glass-edition {
 }
 .liquid-glass-edition :is(.projects-header, .project-home-header) {
   align-items: center;
+  flex-wrap: wrap;
   gap: 1rem;
   min-height: 0;
   padding-block: 0.25rem 1.2rem;
@@ -192,6 +193,29 @@ body.liquid-glass-edition {
   letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
+.liquid-glass-edition :is(.projects-header, .project-home-header) .toolbar-actions {
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.liquid-glass-edition
+  :is(.projects-header, .project-home-header)
+  .toolbar-actions
+  :is(button, summary):not(.menu-panel *, .collection-view-switch *) {
+  min-height: 38px;
+  height: auto;
+  padding: 6px var(--toolbar-padding, var(--space-3));
+  font-size: var(--toolbar-font, var(--font-size-md));
+  line-height: var(--line-height-tight);
+}
+.liquid-glass-edition .project-home-header .toolbar-actions {
+  justify-content: flex-start;
+}
+.liquid-glass-edition .project-tile footer {
+  flex-wrap: wrap;
+}
+.liquid-glass-edition .project-tile footer .project-dates {
+  flex-basis: 100%;
+}
 .liquid-glass-edition :is(.project-tile, .file-card, .analysis-panel, .actionable-empty-state, .empty-file-state) {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
@@ -203,6 +227,10 @@ body.liquid-glass-edition {
   border: none;
   background: transparent;
   box-shadow: none;
+}
+.liquid-glass-edition .project-filters :is(input, select) {
+  min-inline-size: 0;
+  text-overflow: ellipsis;
 }
 .project-sort {
   position: relative;
@@ -300,12 +328,40 @@ body.liquid-glass-edition.focus-mode :is(#shellRailSlot, .shell-masthead) {
     align-items: flex-start;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   #shellCommandsBtn :is(span, kbd) {
     display: none;
   }
+}
+@media (max-width: 600px) {
   #shellBreadcrumbs > :not(:last-child) {
     display: none;
+  }
+  .liquid-glass-edition :is(.projects-header, .project-home-header) .toolbar-actions {
+    --toolbar-padding: var(--space-2);
+    --toolbar-font: 0.875rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .liquid-glass-edition
+    :is(.projects-header, .project-home-header)
+    .toolbar-actions
+    > :is(button, .action-group, .menu) {
+    min-width: 0;
+  }
+  .liquid-glass-edition .project-home-header .toolbar-actions > :is(.action-group, .menu) > :is(button, summary) {
+    width: 100%;
+    height: 100%;
+  }
+  .liquid-glass-edition .projects-header .collection-view-switch button {
+    flex: 1;
+    padding-inline: var(--space-1);
+  }
+}
+@media (forced-colors: active) and (prefers-color-scheme: light) {
+  .liquid-glass-edition .shell-brand img {
+    filter: none;
   }
 }
 @media (forced-colors: active) {

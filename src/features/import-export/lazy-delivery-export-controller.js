@@ -6,6 +6,7 @@ import { runProjectOperation } from "../editor/project-operation.js";
 
 const API_ORDER = Object.freeze([
   "canRun",
+  "prepareNative",
   "exportBilingualDocx",
   "exportLocalization",
   "exportTargetDocx",
@@ -61,6 +62,7 @@ export function createLazyDeliveryExportController(options, boundaries = {}) {
 
   return Object.freeze({
     canRun,
+    prepareNative: (...args) => invoke("prepareNative", args),
     exportBilingualDocx: (...args) => invoke("exportBilingualDocx", args),
     exportLocalization: (...args) => invoke("exportLocalization", args),
     exportTargetDocx: (...args) => invoke("exportTargetDocx", args),

@@ -6,6 +6,8 @@ import { validateResourceLibraryImportControllerOptions } from "./resource-libra
  * presentation, and project dirtiness remain injected boundaries.
  *
  * @param {{
+ *   transfer?: any,
+ *   decodingOptions?: () => {encoding:string},
  *   forms: {
  *     tmName: () => string,
  *     tbName: () => string,
@@ -96,6 +98,33 @@ export function createResourceLibraryImportController(options) {
       : parsers.parseTermList(await files.readText(file), parseOptions);
   }
 
+  async function importOriginal(file, type, name, sourceLang, targetLang) {
+    const isTm = type === "tm";
+    const { resource, imported, skipped, invalid } = await options.transfer.importFile(file, {
+      type,
+      name,
+      projectResource: true,
+      encoding: options.decodingOptions?.().encoding,
+      sourceLang,
+      targetLang,
+      onProgress: importProgress(
+        file,
+        isTm ? "Saving TM resource entries" : "Saving termbase resource terms",
+        isTm ? entryLabel : termLabel
+      )
+    });
+    markProjectsUsingResource(resource.type, resource.name, sourceLang, targetLang, resource.id);
+    await files.reportProgress("Refreshing resources", file);
+    resources.open(type, resource.id, { render: false, focus: false });
+    await resources.refresh();
+    if (!isTm) await resources.refreshProjectTerms({ rerender: true });
+    status.set(
+      `Imported ${imported} ${isTm ? "TM entries" : termLabel(imported)}` +
+        (skipped + invalid ? ` · ${skipped + invalid} skipped` : ""),
+      "saved"
+    );
+  }
+
   async function importTmx(file) {
     files.assertSize(file, "TMX resource file");
     const { name: tmName, sourceLang, targetLang } = readTmForm();
@@ -104,6 +133,7 @@ export function createResourceLibraryImportController(options) {
       return;
     }
     await files.reportProgress("Reading TMX resource", file);
+    if (options.transfer) return importOriginal(file, "tm", tmName, sourceLang, targetLang);
     const text = await files.readText(file);
     await files.reportProgress("Parsing TMX resource", file);
     const entries = await parsers.parseTmx(
@@ -153,6 +183,7 @@ export function createResourceLibraryImportController(options) {
       return;
     }
     await files.reportProgress("Reading TBX resource", file);
+    if (options.transfer) return importOriginal(file, "tb", termBaseName, sourceLang, targetLang);
     const text = await files.readText(file);
     await files.reportProgress("Parsing TBX resource", file);
     const terms = await parsers.parseTbx(
@@ -215,6 +246,7 @@ export function createResourceLibraryImportController(options) {
       return;
     }
     await files.reportProgress("Reading term list resource", file);
+    if (options.transfer) return importOriginal(file, "tb", termBaseName, sourceLang, targetLang);
     const terms = await parseTermListFile(file, {
       sourceLang,
       targetLang,

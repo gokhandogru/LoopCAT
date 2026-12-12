@@ -1,3 +1,5 @@
+import { retainResegmentedOriginal } from "./document-fidelity.js";
+
 // Positions are those of native XML nodes, including the file and the 1.2 marker.
 // Several native segments can legally have the same visible source or unit ID.
 function location(row) {
@@ -39,10 +41,12 @@ export async function prepareXliffResegmentation(
   const parentRows = parsed.segments.map((row) => parents.get(location(row)));
   if (parents.size !== segments.length || parentRows.some((row) => !row))
     throw Error("The current translations could not be aligned safely. The file was kept as it is.");
+  const structure = { ...original, ...parsed.structure };
+  await retainResegmentedOriginal(original, segments, structure, parsed.segments);
   return {
     prepared: {
       ...parsed,
-      structure: { ...original, ...parsed.structure },
+      structure,
       importOptions: { ...document.importOptions, splitBilingualBlocks: true }
     },
     parentRows

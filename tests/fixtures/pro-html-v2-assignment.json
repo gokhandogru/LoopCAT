@@ -1,0 +1,215 @@
+{
+  "format": "loopcat-translation-package",
+  "schemaVersion": 2,
+  "id": "pro-package",
+  "digest": "1f2b5101d3683324326336f349a86967c516eec9ff6e8b9f34ff272b4cd17d21",
+  "createdAt": "2026-11-29T00:00:00.000Z",
+  "origin": {
+    "app": "loopcat-pro",
+    "projectId": "pro-project"
+  },
+  "project": {
+    "name": "Pro owner",
+    "sourceLanguage": "en",
+    "targetLanguage": "tr"
+  },
+  "assignment": {
+    "id": "pro-assignment",
+    "revision": 1,
+    "assignee": "Translator",
+    "instructions": "",
+    "reviewPolicy": "needs-review"
+  },
+  "requiredCapabilities": [
+    "packages.workflow.v2"
+  ],
+  "files": [
+    {
+      "id": "pro-file",
+      "documentId": "pro-document",
+      "sourceVersionId": "pro-version",
+      "dispatchId": "pro-dispatch",
+      "revision": 1,
+      "name": "source.html",
+      "format": "html",
+      "engine": {
+        "id": "loopcat-pro.formats",
+        "mappingVersion": 2
+      },
+      "native": {
+        "name": "source.html",
+        "format": "html",
+        "segments": [
+          {
+            "source": "Hello <x id=\"lc-html-2708ba36b663-0\"/>world<x id=\"lc-html-2708ba36b663-1\"/>.",
+            "target": "",
+            "metadata": {
+              "structure": {
+                "format": "html-v2",
+                "version": 2,
+                "unitId": 0,
+                "kind": "text",
+                "location": "/html[1]/body[1]/p[1]"
+              }
+            }
+          }
+        ],
+        "metadata": {
+          "adapter": "loopcat-pro.formats/v2",
+          "mappingVersion": 2,
+          "parser": "html-v2",
+          "extractionSettings": {},
+          "originalBase64": "PHA+SGVsbG8gPGI+d29ybGQ8L2I+LjwvcD48cCB0cmFuc2xhdGU9Im5vIj5LZWVwIHRoaXM8L3A+",
+          "originalSha256": "2708ba36b6630f4ae4afc7367efa5bb078ec1d096182a3c81441a6246ce603ab",
+          "sourceLanguage": "",
+          "targetLanguage": "",
+          "sourceSnapshot": [
+            "Hello <x id=\"lc-html-2708ba36b663-0\"/>world<x id=\"lc-html-2708ba36b663-1\"/>."
+          ],
+          "originalTargets": [
+            ""
+          ],
+          "structure": {
+            "format": "html-v2",
+            "version": 2,
+            "source": "<p>Hello <b>world</b>.</p><p translate=\"no\">Keep this</p>",
+            "units": [
+              {
+                "id": 0,
+                "kind": "text",
+                "start": 3,
+                "end": 22,
+                "source": "Hello <x id=\"lc-html-2708ba36b663-0\"/>world<x id=\"lc-html-2708ba36b663-1\"/>.",
+                "location": "/html[1]/body[1]/p[1]",
+                "codes": [
+                  "<x id=\"lc-html-2708ba36b663-0\"/>",
+                  "<x id=\"lc-html-2708ba36b663-1\"/>"
+                ]
+              }
+            ],
+            "codes": [
+              {
+                "start": 9,
+                "end": 12,
+                "token": "<x id=\"lc-html-2708ba36b663-0\"/>",
+                "kind": "open",
+                "pair": 0
+              },
+              {
+                "start": 17,
+                "end": 21,
+                "token": "<x id=\"lc-html-2708ba36b663-1\"/>",
+                "kind": "close",
+                "pair": 0
+              },
+              {
+                "start": 26,
+                "end": 57,
+                "token": "<x id=\"lc-html-2708ba36b663-2\"/>",
+                "kind": "opaque"
+              }
+            ]
+          },
+          "extraction": {
+            "editableCount": 1,
+            "protectedCount": 3,
+            "excludedCount": 1,
+            "warnings": [],
+            "samples": [
+              {
+                "location": "/html[1]/body[1]/p[1]/b[1]",
+                "disposition": "protected",
+                "reason": "Original markup or nontranslatable content is retained as an opaque code."
+              },
+              {
+                "location": "/html[1]/body[1]/p[1]/b[1]",
+                "disposition": "protected",
+                "reason": "Original markup or nontranslatable content is retained as an opaque code."
+              },
+              {
+                "location": "/html[1]/body[1]/p[2]",
+                "disposition": "excluded",
+                "reason": "Translation is disabled for this content."
+              },
+              {
+                "location": "/html[1]/body[1]/p[2]",
+                "disposition": "protected",
+                "reason": "Original markup or nontranslatable content is retained as an opaque code."
+              },
+              {
+                "location": "/html[1]/body[1]/p[1]",
+                "disposition": "editable",
+                "text": "Hello <x id=\"lc-html-2708ba36b663-0\"/>world<x id=\"lc-html-2708ba36b663-1\"/>."
+              }
+            ]
+          },
+          "encoding": {
+            "encoding": "utf-8",
+            "bom": false,
+            "canPreserve": true,
+            "detectedFrom": "utf-8 default"
+          }
+        },
+        "warnings": []
+      },
+      "segments": [
+        {
+          "id": "pro-segment-0",
+          "source": "Hello <x id=\"lc-html-2708ba36b663-0\"/>world<x id=\"lc-html-2708ba36b663-1\"/>.",
+          "editable": true,
+          "codeRules": {
+            "version": 1,
+            "literal": false,
+            "codes": [
+              {
+                "token": "<x id=\"lc-html-2708ba36b663-0\"/>",
+                "kind": "open",
+                "closeToken": "<x id=\"lc-html-2708ba36b663-1\"/>",
+                "count": 1
+              },
+              {
+                "token": "<x id=\"lc-html-2708ba36b663-1\"/>",
+                "kind": "close",
+                "count": 1
+              }
+            ],
+            "orderedOpaque": [],
+            "reserved": [
+              "pro-html"
+            ]
+          },
+          "sourceDescriptor": {
+            "version": 1,
+            "codes": [
+              {
+                "token": "<x id=\"lc-html-2708ba36b663-0\"/>",
+                "kind": "open",
+                "pair": "0",
+                "identity": "<b>",
+                "known": true
+              },
+              {
+                "token": "<x id=\"lc-html-2708ba36b663-1\"/>",
+                "kind": "close",
+                "pair": "0",
+                "identity": "</b>",
+                "known": true
+              }
+            ]
+          },
+          "baseline": {
+            "target": "",
+            "status": "empty",
+            "reviewState": "none",
+            "aiOrigin": false,
+            "comments": []
+          }
+        }
+      ],
+      "sourceDigest": "f3fb17cdfa75535a7821f63ce21734674397b0f2a229b7ab2e36a151e1d32967",
+      "baselineDigest": "ba178dce89ad6e921354f4facf5497efbaf4c92ec6f1a280f46bacbddddf8afc"
+    }
+  ],
+  "resources": [],
+  "resourceLinks": []
+}

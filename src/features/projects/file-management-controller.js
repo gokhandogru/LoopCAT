@@ -166,6 +166,22 @@ export function createFileManagementController(options) {
         comparisonValue(values, "New source", row.source, project?.sourceLang);
         if (row.previousTarget)
           comparisonValue(values, "Previous translation", row.previousTarget, project?.targetLang);
+        for (const [position, comment] of (row.openComments || []).entries()) {
+          const label = node("label", "", item);
+          label.className = "review-field review-carry";
+          const include = node("input", "", label);
+          include.type = "checkbox";
+          include.checked = choices.openComments?.[row.index]?.includes(position) || false;
+          node("strong", "Carry open comment", label);
+          literal("span", comment.body || comment.text, label);
+          include.addEventListener("change", () => {
+            choices.openComments ||= {};
+            const selected = new Set(choices.openComments[row.index] || []);
+            if (include.checked) selected.add(position);
+            else selected.delete(position);
+            choices.openComments[row.index] = [...selected];
+          });
+        }
         if (row.conflict) {
           comparisonValue(values, "Incoming translation", row.incomingTarget, project?.targetLang);
           const label = node("label", "Translation choice", item),
@@ -364,7 +380,8 @@ export function createFileManagementController(options) {
             comparisonValue(values, "Source", row.source, project?.sourceLang);
             comparisonValue(values, "Target", row.target, project?.targetLang);
             if (row.status) comparisonValue(values, "Status", t(row.status));
-            for (const comment of row.comments || []) comparisonValue(values, "Comments", comment.text || comment);
+            for (const comment of row.comments || [])
+              comparisonValue(values, "Comments", comment.body || comment.text || comment);
           }
           if (page)
             button("Previous", nav, () => {

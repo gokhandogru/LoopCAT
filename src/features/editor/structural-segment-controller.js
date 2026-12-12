@@ -169,6 +169,13 @@ export function createStructuralSegmentController(options) {
     return segment.structure.type === "paragraph";
   }
 
+  function validBoundary(text, index) {
+    if (!text || index === 0 || index === text.length) return true;
+    if (splitProtectedRanges(text).some((range) => index > range.start && index < range.end)) return false;
+    const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+    return graphemes.containing(index)?.index === index;
+  }
+
   function canMerge(segment, next) {
     if (!segment || !next || segment.documentId !== next.documentId) return false;
     if (!segment.structure && !next.structure) return true;
@@ -313,12 +320,16 @@ export function createStructuralSegmentController(options) {
       status.set("Place the cursor in the target/source-equivalent position before splitting.", "dirty");
       return null;
     }
-    const firstSource = source.slice(0, sourceCursor).trim();
-    const secondSource = source.slice(sourceCursor).trim();
-    if (!firstSource || !secondSource) return null;
-    const targetSplit = target.trim() ? Math.min(targetCursor, target.length) : 0;
-    const firstTarget = target.slice(0, targetSplit).trim();
-    const secondTarget = target.slice(targetSplit).trim();
+    const firstSource = source.slice(0, sourceCursor);
+    const secondSource = source.slice(sourceCursor);
+    if (!firstSource.trim() || !secondSource.trim()) return null;
+    const targetSplit = Math.min(targetCursor, target.length);
+    if (!validBoundary(source, sourceCursor) || !validBoundary(target, targetSplit)) {
+      status.set("Place the cursor in the target/source-equivalent position before splitting.", "dirty");
+      return null;
+    }
+    const firstTarget = target.slice(0, targetSplit);
+    const secondTarget = target.slice(targetSplit);
     try {
       await persistence.flush(project.id);
     } catch (error) {
@@ -346,6 +357,9 @@ export function createStructuralSegmentController(options) {
           documentIndex: Number(firstSegment.documentIndex || 0) + 0.5,
           source: secondSource,
           target: secondTarget,
+          ...(firstSegment.structure
+            ? { structure: { ...structuredClone(firstSegment.structure), joinedToPrevious: true } }
+            : { joinedToPrevious: true }),
           status: secondTarget ? "draft" : "empty",
           tags: mutation.detectTags(secondSource),
           revision: 1,
@@ -354,6 +368,8 @@ export function createStructuralSegmentController(options) {
         };
         firstSegment.source = firstSource;
         mutation.applyTarget(firstSegment, firstTarget, firstTarget ? "draft" : "empty", "split");
+        if (target && !firstTarget) firstSegment.targetCleared = true;
+        if (target && !secondTarget) secondSegment.targetCleared = true;
         firstSegment.tags = mutation.detectTags(firstSource);
         mutation.touch(firstSegment);
         const ordered = normalizeOrder([...nextSegments, secondSegment]);
@@ -439,9 +455,13 @@ export function createStructuralSegmentController(options) {
         if (!survivingSegment || !mergedSegment || !canMerge(survivingSegment, mergedSegment)) {
           throw new Error("The segments to merge are no longer available in a compatible structure.");
         }
-        survivingSegment.source = `${survivingSegment.source} ${mergedSegment.source}`.trim();
-        const mergedTarget = `${survivingSegment.target || ""} ${mergedSegment.target || ""}`.trim();
+        const contiguous = mergedSegment.joinedToPrevious || mergedSegment.structure?.joinedToPrevious;
+        const join = (a = "", b = "") =>
+          a + (contiguous || !a || !b || /\s$/u.test(a) || /^\s/u.test(b) ? "" : " ") + b;
+        survivingSegment.source = join(survivingSegment.source, mergedSegment.source);
+        const mergedTarget = join(survivingSegment.target, mergedSegment.target);
         mutation.applyTarget(survivingSegment, mergedTarget, mergedTarget ? "draft" : "empty", "merge");
+        if (!mergedTarget && mergedSegment.targetCleared) survivingSegment.targetCleared = true;
         survivingSegment.tags = mutation.detectTags(survivingSegment.source);
         mutation.touch(survivingSegment);
         const ordered = normalizeOrder(nextSegments.filter((item) => item.id !== mergedSegmentId));

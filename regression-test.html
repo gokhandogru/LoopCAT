@@ -1124,7 +1124,8 @@
         const exportReport = window.CatHan.validation.validateExportReadiness({ project: pkg.project, segments: reloaded, documentInfo: pkg.project.documents[0], format: "html" });
         assert(exportReport.ok && typeof exportReport.canExport === "boolean" && Array.isArray(exportReport.risky), "export validation shape");
         const plannerSegments = [
-          { id: "planner-empty", source: "Source <b>fallback</b>", target: "   ", status: "empty", targetHistory: [{ reason: "fixture" }] },
+          { id: "planner-empty", source: "Source <b>fallback</b>", target: "", status: "empty", targetHistory: [{ reason: "fixture" }] },
+          { id: "planner-space", source: "Keep spaces", target: "   ", status: "draft" },
           { id: "planner-draft", source: "Draft source", target: "  Draft target  ", status: "draft" },
           { id: "planner-confirmed", source: "Confirmed source", target: "Confirmed target", status: "confirmed" }
         ];
@@ -1134,11 +1135,12 @@
             fallbackExportPlan.emptyTargetCount === 1 &&
             fallbackExportPlan.sourceFallbackCount === 1 &&
             fallbackExportPlan.preservedEmptyTargetCount === 0 &&
-            fallbackExportPlan.draftTargetCount === 1 &&
+            fallbackExportPlan.draftTargetCount === 2 &&
             fallbackExportPlan.requiresConfirmation &&
             fallbackExportPlan.segments[0].target === "Source <b>fallback</b>" &&
-            fallbackExportPlan.segments[1].target === "  Draft target  " &&
-            plannerSegments[0].target === "   " &&
+            fallbackExportPlan.segments[1].target === "   " &&
+            fallbackExportPlan.segments[2].target === "  Draft target  " &&
+            plannerSegments[0].target === "" &&
             plannerSegments[0].status === "empty" &&
             plannerSegments[0].targetHistory[0].reason === "fixture",
           "delivery export planning applies immutable source fallback and counts drafts"
@@ -1732,11 +1734,17 @@
           }
           return out;
         })();
+        const trackedWordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const trackedXml = new DOMParser().parseFromString(rebuiltTrackedEntries["word/document.xml"], "application/xml");
+        const insertion = trackedXml.getElementsByTagNameNS(trackedWordNs, "ins")[0];
         assert(
-          rebuiltTrackedEntries["word/document.xml"].replace(/<[^>]+>/g, "").includes("Hedef metin.") &&
-            rebuiltTrackedEntries["word/document.xml"].includes('<w:ins w:id="2" w:author="Reviewer">') &&
+          trackedXml.documentElement.textContent.includes("Hedef metin.") &&
+            insertion?.getAttributeNS(trackedWordNs, "id") === "2" &&
+            insertion?.getAttributeNS(trackedWordNs, "author") === "Reviewer" &&
+            insertion.textContent === "metin." &&
             !rebuiltTrackedEntries["word/document.xml"].includes("deleted source") &&
-            !rebuiltTrackedEntries["word/document.xml"].includes("<w:del"),
+            !trackedXml.getElementsByTagNameNS(trackedWordNs, "del").length &&
+            !trackedXml.getElementsByTagNameNS(trackedWordNs, "delText").length,
           "DOCX export removes tracked deleted source text from rebuilt paragraphs"
         );
 
@@ -2445,8 +2453,8 @@
         parsedSrt.segments[0].target = "Merhaba\n\nDunya";
         parsedSrt.segments[1].target = "Ikinci\nsatir";
         const rebuiltSrt = window.CatHan.localization.buildLocalizationFile("srt", parsedSrt.segments, parsedSrt.structure);
-        assert(rebuiltSrt.includes("1\n00:00:01,000 --> 00:00:03,000\nMerhaba\nDunya") && rebuiltSrt.includes("2\n00:00:04,500 --> 00:00:06,000 align:start position:0%\nIkinci\nsatir"), "SRT localization export preserves cue numbers and timing");
-        assert(!rebuiltSrt.includes("Merhaba\n\nDunya"), "SRT localization export removes blank lines inside cue text");
+        assert(rebuiltSrt === srtText.replace("Hello\r\nworld", "Merhaba\r\nDunya").replace("Second cue", "Ikinci\r\nsatir"), "SRT localization export preserves cue numbers, timing and original CRLF boundaries");
+        assert(!rebuiltSrt.includes("Merhaba\r\n\r\nDunya"), "SRT localization export removes blank lines inside cue text");
         const srtPackageReport = window.CatHan.validation.validateProjectPackage({
           ...pkg,
           project: {
@@ -2536,9 +2544,10 @@
         const parsedMarkdown = await window.CatHan.localization.parseLocalizationFile(new File([markdownText], "guide.md", { type: "text/markdown" }));
         assert(
           parsedMarkdown.documentType === "md" &&
-            parsedMarkdown.segments.length === 5 &&
+            parsedMarkdown.segments.length === 7 &&
             parsedMarkdown.segments.some((segment) => segment.text === "Project Overview") &&
-            !parsedMarkdown.segments.some((segment) => segment.text.includes("Do not translate code") || segment.text.includes("Keep table")),
+            parsedMarkdown.segments.filter((segment) => segment.structure.kind === "table").length === 2 &&
+            !parsedMarkdown.segments.some((segment) => segment.text.includes("Do not translate code") || segment.text.includes("---")),
           "Markdown localization import extracts text while skipping protected document structures"
         );
         parsedMarkdown.segments.find((segment) => segment.text === "Project Overview").target = "Proje Genel Bakisi";
@@ -2546,6 +2555,8 @@
         parsedMarkdown.segments.find((segment) => segment.text === "First item").target = "Ilk madde";
         parsedMarkdown.segments.find((segment) => segment.text === "Task item").target = "Gorev maddesi";
         parsedMarkdown.segments.find((segment) => segment.text === "Quoted note").target = "Alinti notu";
+        parsedMarkdown.segments.find((segment) => segment.text === "| Source | Target |").target = "| Kaynak | Hedef |";
+        parsedMarkdown.segments.find((segment) => segment.text === "| Keep table | untouched |").target = "| Tablo | korundu |";
         const rebuiltMarkdown = window.CatHan.localization.buildLocalizationFile("md", parsedMarkdown.segments, parsedMarkdown.structure);
         assert(
           rebuiltMarkdown.includes("# Proje Genel Bakisi") &&
@@ -2555,7 +2566,7 @@
             rebuiltMarkdown.includes("> Alinti notu") &&
             rebuiltMarkdown.includes("title: Keep metadata unchanged") &&
             rebuiltMarkdown.includes("const skip = 'Do not translate code';") &&
-            rebuiltMarkdown.includes("| Keep table | untouched |") &&
+            rebuiltMarkdown.includes("| Kaynak | Hedef |\n| --- | --- |\n| Tablo | korundu |") &&
             rebuiltMarkdown.includes("[ref]: https://example.com"),
           "Markdown localization export preserves original structure around translated text"
         );

@@ -1,4 +1,5 @@
 import { evaluateRegex } from "./regex-worker-client.js";
+import { getSegmentContext, searchSegmentText } from "./segment-context.js";
 
 /**
  * Owns segment filter predicates and revision-keyed visible-index caching.
@@ -92,12 +93,7 @@ export function createSegmentFilterService(options) {
           try {
             const records = getSegments().map((segment) => ({
               id: segment.id,
-              text:
-                scope === "source"
-                  ? segment.source || ""
-                  : scope === "target"
-                    ? segment.target || ""
-                    : `${segment.source || ""} ${segment.target || ""}`
+              text: searchSegmentText(segment, scope)
             }));
             const result = await (options.evaluateRegex || evaluateRegex)(
               { type: "query", pattern: query, caseSensitive: filters.caseSensitive, records },
@@ -115,20 +111,10 @@ export function createSegmentFilterService(options) {
       return () => false;
     }
     if (filters.caseSensitive) {
-      return (segment) => {
-        const source = segment.source || "";
-        const target = segment.target || "";
-        const haystack = scope === "source" ? source : scope === "target" ? target : `${source} ${target}`;
-        return haystack.includes(query);
-      };
+      return (segment) => searchSegmentText(segment, scope).includes(query);
     }
     const foldedQuery = normalizeCase(query);
-    return (segment) => {
-      const source = segment.source || "";
-      const target = segment.target || "";
-      const haystack = scope === "source" ? source : scope === "target" ? target : `${source} ${target}`;
-      return normalizeCase(haystack).includes(foldedQuery);
-    };
+    return (segment) => normalizeCase(searchSegmentText(segment, scope)).includes(foldedQuery);
   }
 
   function matches(segment, queryMatches = queryMatcher()) {
@@ -138,7 +124,7 @@ export function createSegmentFilterService(options) {
     if (filters.reviewState) {
       const comments = (segment.comments || []).length + ((segment.reviewNote || "").trim() ? 1 : 0);
       if (filters.reviewState === "comments") {
-        if (!comments) return false;
+        if (!comments && !getSegmentContext(segment).note) return false;
       } else if (segment.reviewState !== filters.reviewState) {
         return false;
       }

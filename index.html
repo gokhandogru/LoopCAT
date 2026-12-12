@@ -42,6 +42,11 @@
     <link rel="stylesheet" href="./src/ui/workspace-shell.css" />
     <link rel="stylesheet" href="./src/ui/editor-workbench.css" />
     <link rel="stylesheet" href="./src/ui/workspace-tools.css" />
+    <link rel="stylesheet" href="./src/ui/spelling.css" />
+    <link rel="stylesheet" href="./src/ui/spelling-live.css" />
+    <link rel="stylesheet" href="./src/styles/productivity.css" />
+    <link rel="stylesheet" href="./src/styles/productivity-context.css" />
+    <link rel="stylesheet" href="./src/styles/productivity-review.css" />
   </head>
   <body class="liquid-glass-edition">
     <div class="app-shell">
@@ -544,6 +549,7 @@
                 <details id="editorImportMenu" class="menu import-menu">
                   <summary>Import</summary>
                   <div class="menu-panel">
+                    <button id="wordReviewImport" type="button">Import Word review</button>
                     <label class="menu-item encoding-menu-item">
                       <span>Text encoding</span>
                       <select id="fileEncodingSelect"></select>
@@ -619,6 +625,8 @@
                     >
                       Merge with next
                     </button>
+                    <button id="undoBtn" type="button" title="Ctrl/Cmd+Z" disabled>Undo</button>
+                    <button id="redoBtn" type="button" title="Ctrl/Cmd+Shift+Z" disabled>Redo</button>
                     <button id="runQaBtn" type="button" title="Shift+F9">Run QA checks</button>
                     <button
                       id="commandPaletteBtn"
@@ -635,6 +643,7 @@
                   <div class="menu-panel">
                     <button id="exportDocxBtn">Target DOCX</button>
                     <button id="exportBilingualDocxBtn">Bilingual DOCX</button>
+                    <button id="wordReviewExport" type="button">Export for Word review</button>
                     <button id="exportLocalizationBtn">Export current file</button>
                     <button id="exportXliffBtn">XLIFF 1.2</button>
                     <button id="exportXliff22Btn">XLIFF 2.2</button>
@@ -650,6 +659,7 @@
             <div class="progress-wrap">
               <div class="progress-label">
                 <span class="progress-scope"><span id="progressScope">Project</span> · <span id="progressText">0 of 0 confirmed</span></span>
+                <button id="openSegmentContext" type="button" aria-controls="segmentContextRoot" hidden></button>
                 <span id="wordCountText">0 words</span>
               </div>
               <div class="progress-bar" role="progressbar" aria-labelledby="progressScope progressText" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progressFill"></div></div>
@@ -674,6 +684,8 @@
                       <option value="both">Source and target</option>
                       <option value="source">Source only</option>
                       <option value="target">Target only</option>
+                      <option value="keys">Keys and locations</option>
+                      <option value="notes">Notes and comments</option>
                     </select>
                   </label>
                   <label class="checkbox-row compact-checkbox">
@@ -913,6 +925,7 @@
             </div>
             <details id="inspectorRevisionPanel" class="inspector-disclosure">
               <summary>Revision History</summary>
+              <button id="compareRevisions" type="button">Compare and restore</button>
               <div id="revisionHistoryList" class="revision-history-list muted">No active segment.</div>
             </details>
           </section>
@@ -1032,6 +1045,7 @@
             aria-labelledby="inspectorTabInfo"
             data-inspector-section="info"
           >
+            <section id="segmentContextRoot" class="segment-context" hidden></section>
             <div class="panel-content">
               <h2>Segment details</h2>
               <p id="segmentInfoEmpty" class="muted">No active segment.</p>
@@ -1090,12 +1104,14 @@
                 <label class="ai-contextual-scope">
                   <span class="ai-field-label">Scope</span>
                   <select id="localAiModeSelect">
-                    <option value="selected">Selected segment</option>
+                    <option value="selected">Active segment</option>
+                    <option value="selection">Selected segments</option>
                     <option value="document">Current document</option>
                     <option value="project">Whole project</option>
                     <option value="visible">Filtered segments</option>
                     <option value="untranslated">Untranslated in document</option>
                   </select>
+                  <small id="localAiScopeCount" role="status" hidden></small>
                 </label>
                 <div class="ai-contextual-actions" role="group" aria-label="Contextual AI actions">
                   <button id="contextualAiTranslateBtn" class="primary" type="button">Translate selected</button>
@@ -1463,6 +1479,7 @@
           </select></label>
         </div>
         <div id="concordanceResults" class="concordance-results"></div>
+        <div id="concordancePages" class="concordance-pages" hidden></div>
       </section>
     </dialog>
 
@@ -1718,6 +1735,16 @@
           <h2 id="tmPretranslateDialogTitle">Pretranslate from TM</h2>
           <p class="muted">Fill empty segments with translation-memory matches at or above this score.</p>
         </div>
+        <label>
+          <span>Scope</span>
+          <select id="tmPretranslateScope">
+            <option value="document">Current file</option>
+            <option value="project">Whole project</option>
+            <option value="visible">Filtered segments</option>
+            <option value="selection">Selected segments</option>
+          </select>
+          <small id="tmPretranslateScopeCount" role="status"></small>
+        </label>
         <label>
           Minimum match percentage
           <input
@@ -1989,7 +2016,7 @@
         <td role="cell" class="num-col"></td>
         <td role="cell" headers="editorSourceColumn" class="source-cell"></td>
         <td role="cell" headers="editorTargetColumn" class="target-cell">
-          <textarea rows="2" spellcheck="true" dir="auto"></textarea>
+          <textarea rows="2" spellcheck="false" dir="auto"></textarea>
           <div class="target-tag-preview hidden" aria-label="Target with protected tags"></div>
         </td>
         <td role="cell" headers="editorStatusColumn" class="status-col"><span class="status-pill"></span></td>

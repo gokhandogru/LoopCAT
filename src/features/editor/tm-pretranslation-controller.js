@@ -1,4 +1,5 @@
 import { reconcileCommittedSegmentVersion, runProjectOperation } from "./project-operation.js";
+import { isUntouchedTarget, reusableTarget } from "./translation-safety.js";
 
 /**
  * Owns TM batch-pretranslation threshold/busy state, eligible-candidate and
@@ -121,6 +122,7 @@ export function createTmPretranslationController(options) {
       segment.revision,
       segment.storageVersion,
       segment.status,
+      isUntouchedTarget(segment),
       segments.isLocked(segment)
     ]);
   }
@@ -132,16 +134,21 @@ export function createTmPretranslationController(options) {
     try {
       const raw = await operation.wait(threshold.request());
       if (raw === null) return null;
-      const matchThreshold = Number(raw);
+      const scoped = typeof raw === "object";
+      const matchThreshold = Number(scoped ? raw.threshold : raw);
       if (!Number.isFinite(matchThreshold) || matchThreshold < 0 || matchThreshold > 100) {
         status.set("Enter a match percentage between 0 and 100.", "dirty");
         return null;
       }
-      const candidates = segments
-        .getDocumentSegments()
+      // The preview snapshots stable IDs. An explicitly empty scope stays empty.
+      const selected = scoped ? new Set(raw.segmentIds || []) : null;
+      const rows = selected
+        ? editorSessionStore.getSegments().filter((segment) => selected.has(segment.id))
+        : segments.getDocumentSegments();
+      const candidates = rows
         .filter(
           (segment) =>
-            !segment.target.trim() &&
+            isUntouchedTarget(segment) &&
             segment.source.trim() &&
             segment.status !== "confirmed" &&
             !segments.isLocked(segment)
@@ -200,11 +207,7 @@ export function createTmPretranslationController(options) {
       }
       const matched = candidates.flatMap((candidate) => {
         const match = matches.get(lookupKeys.get(candidate.segment.id));
-        return match &&
-          match.score >= matchThreshold &&
-          match.target?.trim() &&
-          match.safeToApply !== false &&
-          match.searchComplete === true
+        return match && match.score >= matchThreshold && reusableTarget(match, { automatic: true })
           ? [{ ...candidate, match }]
           : [];
       });
@@ -235,7 +238,7 @@ export function createTmPretranslationController(options) {
         const attempt = proposals;
         updated = attempt.map(({ segment, match }) => {
           const proposal = structuredClone(segment);
-          mutation.applyTarget(proposal, match.adaptedTarget || match.target, "draft", "pretranslate");
+          mutation.applyTarget(proposal, reusableTarget(match, { automatic: true }), "draft", "pretranslate");
           proposal.tmPretranslation = {
             score: Math.max(0, Math.min(100, Math.round(Number(match.score || 0)))),
             tmName: String(match.tmName || "").trim(),

@@ -1,0 +1,71 @@
+name: Format preservation
+on:
+  pull_request:
+    paths:
+      - "*.js"
+      - "*.html"
+      - "src/**"
+      - "desktop/**"
+      - "tests/**"
+      - "scripts/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/format-preservation.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "15 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: file-formats-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  formats:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.0.7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - run: python -m pip install translate-toolkit==3.21.3 phply==1.2.6 srt==3.5.3 openpyxl==3.1.5 XlsxWriter==3.2.9
+      - run: pnpm run verify:file-formats
+      - run: node scripts/verify-format-consumers.cjs --require-all
+      - run: python scripts/verify-localization-consumers.py
+      - run: node scripts/verify-generated-deliveries.cjs
+      - run: node scripts/verify-xliff22-schema.cjs test-artifacts/file-formats/generated/generated-22.xlf
+      - run: node scripts/verify-resource-consumers.cjs
+      - run: node tests/resources-workspace/resource-original-workbook.browser.cjs
+      - run: pnpm run verify:assignments
+      - run: pnpm run verify:browser-runner
+      - if: github.event_name != 'pull_request'
+        run: |
+          pnpm run verify:format-scale
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run verify:subtitles
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run verify:tm-bulk-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run verify:resources
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run verify:exchange
+      - name: Save synthetic examples and per-format results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: document-preservation
+          path: test-artifacts/file-formats
+          retention-days: 14
+          if-no-files-found: warn

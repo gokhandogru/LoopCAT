@@ -2,6 +2,7 @@ import {
   createProjectDocumentDuplicatePolicy,
   validateProjectDocumentImportControllerOptions
 } from "./project-document-import-controller-contract.js";
+import { retainDocumentOriginal } from "./document-fidelity.js";
 
 /**
  * Owns project-document import routing and the shared post-parse persistence,
@@ -198,6 +199,7 @@ export function createProjectDocumentImportController(options) {
     files.assertSize(file, "Project file", files.maxBytes);
     await progress.report("Reading DOCX package", file);
     const result = await formats.extractDocx(file);
+    await retainDocumentOriginal(file, result);
     await progress.report("Saving imported segments", file, segmentDetail(result.segments.length));
     const importedDocumentId = documentId();
     const documents = [
@@ -257,6 +259,7 @@ export function createProjectDocumentImportController(options) {
           }
         : {})
     });
+    await retainDocumentOriginal(file, result);
     await progress.report("Saving imported segments", file, segmentDetail(result.segments.length));
     const importedDocumentId = documentId();
     const documents = [
@@ -315,6 +318,7 @@ export function createProjectDocumentImportController(options) {
       });
       throw error;
     }
+    await retainDocumentOriginal(file, result);
     await progress.report("Saving imported segments", file, segmentDetail(result.segments.length));
     const importedDocumentId = documentId();
     const documents = [

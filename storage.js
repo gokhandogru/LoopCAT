@@ -1,8 +1,8 @@
 (() => {
   const DB_NAME = "cathan-local-cat";
-  const DB_VERSION = 11;
-  const PROJECT_PACKAGE_SCHEMA_VERSION = 9;
-  const BACKUP_SCHEMA_VERSION = 10;
+  const DB_VERSION = 12;
+  const PROJECT_PACKAGE_SCHEMA_VERSION = 11;
+  const BACKUP_SCHEMA_VERSION = 12;
   const LOCAL_WORKSPACE_ID = "local-workspace";
   const LOCAL_USER_ID = "local-user";
   const APP_NAME = "LoopCAT";
@@ -43,6 +43,7 @@
     "projectId",
     "documentId",
     "segmentId", "sourceVersionId", "previousVersionId", "previousSegmentId", "restoredFromVersionId",
+    "entryId",
     "workspaceId",
     "ownerId",
     "createdBy"
@@ -65,6 +66,13 @@
       documents: (Array.isArray(project.documents) ? project.documents : []).filter(value => value && typeof value === "object").map(({ id, name, fileName, sourceFileName, format }) => ({ id, name, fileName, sourceFileName, format })) };
   }
   function emptyProgress() { return { total: 0, confirmed: 0, draft: 0, words: 0, percent: 0 }; }
+  // The catalog is copied to localStorage for fast cold starts. Resource bytes
+  // and occurrence mappings belong only in the authoritative resource record.
+  function catalogResource(resource) {
+    const { originalFiles, ...summary } = resource;
+    if (originalFiles?.length) summary.originalFileCount = originalFiles.length;
+    return summary;
+  }
   function catalogDelta(catalog, changes, generation, rebuilding = false) {
     const projects = new Map(catalog.projects.map(value => [value.id, value]));
     const resources = new Map(catalog.resources.map(value => [value.id, value]));
@@ -75,7 +83,7 @@
       }
       if (change.store === "resources") {
         if (!change.after) resources.delete(change.key);
-        else resources.set(change.key, { ...change.after, entryCount: resources.get(change.key)?.entryCount || 0 });
+        else resources.set(change.key, { ...catalogResource(change.after), entryCount: resources.get(change.key)?.entryCount || 0 });
       }
     }
     for (const change of changes) {
@@ -122,7 +130,7 @@
       const db = await openDatabase();
       const generation = Number((await get("appMeta", "committed-generation"))?.value || 0);
       const epoch = (await get("appMeta", "catalog-epoch"))?.value;
-      let catalog = { version: 1, database: DB_NAME, workspaceId: LOCAL_WORKSPACE_ID, generation, projects: (await getAll("projects")).map(project => ({ ...catalogProject(project), catalogProgress: emptyProgress() })), resources: (await getAll("resources")).map(resource => ({ ...resource, entryCount: 0 })) };
+      let catalog = { version: 1, database: DB_NAME, workspaceId: LOCAL_WORKSPACE_ID, generation, projects: (await getAll("projects")).map(project => ({ ...catalogProject(project), catalogProgress: emptyProgress() })), resources: (await getAll("resources")).map(resource => ({ ...catalogResource(resource), entryCount: 0 })) };
       // Short transactions let editing proceed during a summary rebuild.
       for (const name of ["segments", "tmEntries", "terms"]) {
         let last;
@@ -162,7 +170,30 @@
     if (stored?.value?.version === 1 && stored.value.generation === Number(committed?.value || 0)) { saveCatalogPreview(stored.value); return stored.value; }
     const [projects, resources] = await Promise.all([getAll("projects"), getAll("resources")]);
     scheduleCatalogRebuild();
-    return { version: 1, pending: true, projects: projects.map(project => ({ ...catalogProject(project), catalogPending: true })), resources: resources.map(resource => ({ ...resource, catalogPending: true })) };
+    return { version: 1, pending: true, projects: projects.map(project => ({ ...catalogProject(project), catalogPending: true })), resources: resources.map(resource => ({ ...catalogResource(resource), catalogPending: true })) };
+  }
+  // Display only. Export, import commits and all other mutations still use the
+  // full resource record. Read the generation and catalog in the same snapshot.
+  async function readResourceSummaries(resourceId = "") {
+    const db = await openDatabase();
+    const tx = db.transaction(["appMeta", "resources"], "readonly");
+    const meta = tx.objectStore("appMeta");
+    const [stored, committed] = await Promise.all([
+      requestToPromise(meta.get(CATALOG_KEY)),
+      requestToPromise(meta.get("committed-generation"))
+    ]);
+    const catalog = stored?.value;
+    if (catalog?.version === 1 && catalog.generation === Number(committed?.value || 0) && Array.isArray(catalog.resources)) {
+      const selected = resourceId ? catalog.resources.filter(resource => resource.id === resourceId) : catalog.resources;
+      return selected.map(catalogResource);
+    }
+    // A rebuild can be pending immediately after a restore. Read only the
+    // requested resource instead of loading every original to open one editor.
+    const store = tx.objectStore("resources");
+    const records = resourceId
+      ? [await requestToPromise(store.get(resourceId))].filter(Boolean)
+      : await requestToPromise(store.getAll());
+    return records.map(catalogResource);
   }
   async function resourceEntries(type, resource, { after = null, limit = 100 } = {}) {
     const db = await openDatabase();
@@ -987,7 +1018,7 @@
     const localTargetCode = redactSensitiveText(source.localTargetCode || "").trim();
     const localConcurrency = Number(source.localConcurrency);
     const localTimeoutMs = Number(source.localTimeoutMs);
-    const localPretranslateMode = ["selected", "untranslated", "visible", "project"].includes(
+    const localPretranslateMode = ["selected", "selection", "document", "untranslated", "visible", "project"].includes(
       String(source.localPretranslateMode || "").trim()
     )
       ? String(source.localPretranslateMode).trim()
@@ -1438,7 +1469,7 @@
       tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
     }
     if (oldVersion < 8) migrateToVersion8(db, tx);
-    if (oldVersion < 11) tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
+    if (oldVersion < 12) tx.objectStore("appMeta").put({ key: "schema", version: DB_VERSION });
   }
 
   function normalizedResourceText(value) {
@@ -2330,6 +2361,9 @@
       changes = expanded;
       const journal = [];
       const operationChanges = [];
+      // Avoid reading a potentially large immutable original once per imported
+      // entry. Invalidate this cache on any change to the resource itself.
+      const readOnlyResources = new Map();
       for (const change of changes) {
         const store = tx.objectStore(change.store);
         const key = change.key ?? change.value?.id;
@@ -2362,10 +2396,14 @@
             }
           }
           const resourceId = change.store === "resources" ? key : change.value?.resourceId || previous?.resourceId;
-          const resource = resourceId ? await requestToPromise(tx.objectStore("resources").get(resourceId)) : null;
-          if ((previous?.readOnly && previous?.assignmentId) || (resource?.readOnly && resource?.assignmentId))
+          if (resourceId && !readOnlyResources.has(resourceId)) {
+            const resource = change.store === "resources" ? previous : await requestToPromise(tx.objectStore("resources").get(resourceId));
+            readOnlyResources.set(resourceId, Boolean(resource?.readOnly && resource?.assignmentId));
+          }
+          if ((previous?.readOnly && previous?.assignmentId) || readOnlyResources.get(resourceId))
             throw storagePolicyError("Supplied assignment resources are read-only. Add a new term proposal instead.");
         }
+        if (change.store === "resources") readOnlyResources.delete(key);
         if (change.store === "assignmentRecords" && !change.delete && change.value?.kind === "owner") {
           const next = change.value;
           const owners = await requestToPromise(store.index("projectId").getAll(next.projectId));
@@ -2395,7 +2433,12 @@
         }
         if (change.delete) { store.delete(key); meta.put({ key: `deleted-record:${change.store}:${key}`, value: generation }); values.push(null); }
         else {
-          const value = change.store === "projects" ? preserveCompactedDocx(change.value, previous) : change.value;
+          let value = change.store === "projects" ? preserveCompactedDocx(change.value, previous) : change.value;
+          if (change.store === "resources") {
+            value = { ...value };
+            if (previous?.originalFiles?.length && value.originalFiles === undefined) value.originalFiles = previous.originalFiles;
+            delete value.originalFileCount;
+          }
           const next = { ...value, storageVersion: generation, storageWriter: writerId, storageGeneration: generation };
           store.put(next);
           values.push(next);
@@ -2578,7 +2621,10 @@
   async function bulkPut(storeName, values, options = {}) {
     throwIfAborted(options.signal);
     if (AUTHORITATIVE_STORES.includes(storeName)) {
-      return (await commitMutation(null, null, { changes: values.map((value) => ({ store: storeName, value })), rebaseLocal: true }, options)).values;
+      return (await commitMutation(null, null, {
+        changes: values.map((value, i) => ({ store: storeName, value, ...(options.expectedRows ? { assertValue: options.expectedRows[i] } : {}) })),
+        snapshots: options.snapshots || [], rebaseLocal: !options.expectedRows
+      }, options)).values;
     }
     const db = await openDatabase();
     throwIfAborted(options.signal);
@@ -2839,32 +2885,61 @@
   }
 
   let exchangeBackupValidator;
+  async function checkStoredResource(resource) {
+    if (resource?.originalFiles === undefined) return;
+    const verify = window.CatHan.verifyResourceOriginals;
+    if (!verify) throw new Error("Open this backup with a version of LoopCAT that supports original resource files.");
+    await verify(resource);
+  }
 
   function setExchangeBackupValidator(validate) {
     if (typeof validate !== "function") throw new TypeError("Exchange backup validation requires a function.");
     exchangeBackupValidator = validate;
   }
 
+  function needsExchangeValidation(row) {
+    return row.wirePackage || row.package?.project?.spelling !== undefined || row.spellingBaseline !== undefined ||
+      row.spellingClaims !== undefined || row.files?.some(file => file?.returnedFile?.spellingAdditions !== undefined) ||
+      Object.values(row.submissions || {}).some(file => file?.spellingAdditions !== undefined);
+  }
+
   async function assertExchangeBackup(projects, segments, history) {
     const trash = history.trashEntries || [];
     const allProjects = [...projects, ...trash.filter(row => row.entityType === "project").map(row => row.payload?.project).filter(Boolean)];
     const records = [...(history.assignmentRecords || []), ...trash.flatMap(row => row.payload?.assignmentRecords || [])];
-    if (!records.some(row => row.wirePackage) && !allProjects.some(project => project.assignmentContext?.exchangeVersion === 2 ||
-        Object.values(project.localizationStructures || {}).some(value => value?.exchangeSource))) return;
+    const exchange = records.some(needsExchangeValidation) || allProjects.some(project => project.assignmentContext?.exchangeVersion === 2 ||
+        Object.values(project.localizationStructures || {}).some(value => value?.exchangeSource));
+    const dictionaries = exchange ? [] : allProjects.filter(project => project.spelling !== undefined)
+      .map(({ id, spelling }) => ({ id, spelling }));
+    if (!exchange && !dictionaries.length) return;
     const validate = exchangeBackupValidator;
     if (!validate) throw new Error("Update Loopcat to restore this translation-package backup.");
+    if (!exchange) return validate({ projects: dictionaries, segments: [], records: [] });
     await validate({ projects: allProjects, segments: [...segments, ...trash.flatMap(row => row.payload?.segments || [])], records });
   }
 
   async function assertStagedExchangeBackup(id) {
     // Read one project's exchange graph at a time. Ordinary backup rows remain streamed.
     const candidates = new Set();
+    const dictionaries = [];
+    let words = 0;
     for await (const row of stagingRows(id)) {
-      if (row.store === "assignmentRecords" && row.value.wirePackage) candidates.add(row.value.projectId);
+      if (row.store === "assignmentRecords" && needsExchangeValidation(row.value)) candidates.add(row.value.projectId);
       if (row.store === "projects" && (row.value.assignmentContext?.exchangeVersion === 2 ||
           Object.values(row.value.localizationStructures || {}).some(value => value?.exchangeSource))) candidates.add(row.value.id);
+      else if (row.store === "projects" && row.value.spelling !== undefined) {
+        // Validate standalone dictionaries in bounded batches without loading their segment graphs.
+        dictionaries.push({ id: row.value.id, spelling: row.value.spelling });
+        if (Array.isArray(row.value.spelling?.words)) words += row.value.spelling.words.length;
+        if (dictionaries.length >= 128 || words >= 50000) {
+          await assertExchangeBackup(dictionaries, [], {});
+          dictionaries.length = 0;
+          words = 0;
+        }
+      }
       if (row.store === "trashEntries") await assertExchangeBackup([], [], { trashEntries: [row.value] });
     }
+    if (dictionaries.length) await assertExchangeBackup(dictionaries, [], {});
     for (const projectId of candidates) {
       const projects = [], segments = [], assignmentRecords = [];
       for await (const row of stagingRows(id)) {
@@ -2916,13 +2991,16 @@
   }) {
     const portableContext = createPortableSanitizerContext();
     const importedProject = sanitizePortableValue(project || {}, "", [], portableContext);
+    await window.CatHan.verifyDocumentOriginals?.(importedProject);
     const importedSegments = portableRecordArray(segments, "Project package segments", portableContext);
     const historyRecords = Object.fromEntries(Object.entries({documentVersions,versionSegments,fileLifecycleReceipts,trashEntries,assignmentRecords}).map(([name,rows])=>[name,portableRecordArray(rows,name,portableContext)]));
     assertFileHistoryGraph([importedProject],importedSegments,historyRecords);
+    for (const version of historyRecords.documentVersions) await window.CatHan.verifyDocumentOriginals?.(version);
     await assertExchangeBackup([importedProject], importedSegments, historyRecords);
     const historyChanges=[];
     for(const [store,rows] of Object.entries(historyRecords)) { assertUniqueRecordIds(rows,store); if(rows.some(row=>row.projectId!==importedProject.id)) throw new Error("Historical records belong to another project."); const existing = await getAllByIndex(store,"projectId",importedProject.id); if(replaceProjectId) for(const row of existing) historyChanges.push({store,key:row.id,delete:true,expectedVersion:row.storageVersion||0,projectId:replaceProjectId}); for(const row of rows) historyChanges.push({store,value:{...row,storageVersion:0},insertOnly:true}); }
     const importedResources = portableRecordArray(resources, "Project package resources", portableContext);
+    for (const resource of importedResources) await checkStoredResource(resource);
     const importedTmEntries = portableRecordArray(tmEntries, "Project package TM resources", portableContext);
     const importedTmContributions = portableRecordArray(
       tmContributions,
@@ -3076,12 +3154,61 @@
     return requestToPromise(index.getAll(value));
   }
 
-  async function getAllByIndexMany(storeName, indexName, values = []) {
+  async function getAllByIndexMany(storeName, indexName, values = [], limit = undefined) {
     if (!values.length) return [];
     const db = await openDatabase();
     const tx = db.transaction(storeName, "readonly");
     const index = tx.objectStore(storeName).index(indexName);
-    return Promise.all(values.map((value) => requestToPromise(index.getAll(value))));
+    return Promise.all(values.map((value) => requestToPromise(index.getAll(value, limit))));
+  }
+
+  // Use one read snapshot and bounded windows. IndexedDB does a round-trip
+  // for every cursor continuation, which is too slow for a rare substring.
+  // Only release records in scope to the caller, in stable primary-key order.
+  async function visitTmRows({ resourceId, languagePair, after, signal }, visit) {
+    const db = await openDatabase();
+    if (signal?.aborted) return;
+    const tx = db.transaction("tmEntries", "readonly");
+    const store = tx.objectStore("tmEntries");
+    const field = resourceId ? "resourceId" : "languagePair";
+    const index = store.index(field);
+    const key = resourceId || languagePair;
+    const only = IDBKeyRange.only(key);
+    // The usual first page needs neither a full scan nor a key list.
+    if (!after) {
+      const first = await requestToPromise(index.getAll(only, 128));
+      for (const row of first) if (signal?.aborted || visit(row) === false) return;
+      if (first.length < 128) return;
+      after = first.at(-1).id;
+    }
+    let size = 128;
+    let seek = false;
+    while (!signal?.aborted) {
+      let start = after;
+      // Jump over gaps between resources, including noncontiguous keys.
+      if (seek) {
+        const request = index.openKeyCursor(only);
+        let cursor = await requestToPromise(request);
+        if (cursor && cursor.primaryKey < after) {
+          cursor.continuePrimaryKey(key, after);
+          cursor = await requestToPromise(request);
+        }
+        if (!cursor) return;
+        start = cursor.primaryKey;
+      }
+      const rows = await requestToPromise(store.getAll(IDBKeyRange.lowerBound(start, start === after), size));
+      if (!rows.length) return;
+      let inScope = 0;
+      for (const row of rows) {
+        if (row[field] !== key) continue;
+        if (signal?.aborted || visit(row) === false) return;
+        inScope++;
+      }
+      if (rows.length < size) return;
+      after = rows.at(-1).id;
+      seek = inScope < size / 8;
+      size = 1024;
+    }
   }
 
   async function countByIndex(storeName, indexName, value) {
@@ -3237,12 +3364,24 @@
     const project = await requestToPromise(tx.objectStore("projects").get(projectId));
     if (!project) { await done; throw new Error("Project no longer exists. Export canceled."); }
     const pair = `${project.sourceLang}::${project.targetLang}`;
-    const linkedResourceIds = new Set(
-      (Array.isArray(project.resourceLinks) ? project.resourceLinks : []).map((link) => link.resourceId).filter(Boolean)
-    );
+    const links = Array.isArray(project.resourceLinks) ? project.resourceLinks : [];
+    const linkedResourceIds = new Set(links.map((link) => link.resourceId).filter(Boolean));
+    const definitions = tx.objectStore("resources");
+    // Load complete originals only for linked resources. Older name-only links
+    // may be resolved only if their type and language pair identify one owner.
+    const linkedDefinitions = links.map(async (link) => {
+      if (link.resourceId) return requestToPromise(definitions.get(link.resourceId));
+      const name = link.name || link.cachedName;
+      if (!name || !link.type) return null;
+      const matches = (await requestToPromise(definitions.index("typeName").getAll([link.type, name])))
+        .filter(row => languagePairOf(row) === pair ||
+          (row.type === "termbase" && row.languages?.includes(project.sourceLang) && row.languages?.includes(project.targetLang)));
+      if (matches.length > 1) throw new Error("Ambiguous resource link. Select a unique project resource before export.");
+      return matches[0];
+    });
     const [segments, allResources, allTmEntries, allTerms, allConcepts, allDesignations, contributions, activityEvents, generation, documentVersions, versionSegments, fileLifecycleReceipts, trashEntries, assignmentRecords] = await Promise.all([
       requestToPromise(tx.objectStore("segments").index("projectId").getAll(projectId)),
-      requestToPromise(tx.objectStore("resources").getAll()),
+      Promise.all(linkedDefinitions),
       requestToPromise(tx.objectStore("tmEntries").index("languagePair").getAll(pair)),
       requestToPromise(tx.objectStore("terms").index("languagePair").getAll(pair)),
       requestToPromise(tx.objectStore("termConcepts").getAll()),
@@ -3259,12 +3398,13 @@
     const legacyTbNames = new Set(
       (project.resourceLinks || []).filter((link) => link.type === "termbase").map((link) => link.name || link.cachedName)
     );
-    const resources = allResources.filter((resource) => linkedResourceIds.has(resource.id));
+    const resources = [...new Map(allResources.filter(Boolean).map(resource => [resource.id, resource])).values()];
+    for (const resource of resources) linkedResourceIds.add(resource.id);
     const tmEntries = allTmEntries.filter(
-      (entry) => linkedResourceIds.has(entry.resourceId) || legacyTmNames.has(entry.tmName)
+      (entry) => linkedResourceIds.has(entry.resourceId) || (!entry.resourceId && legacyTmNames.has(entry.tmName))
     );
     const terms = allTerms.filter(
-      (term) => linkedResourceIds.has(term.resourceId) || legacyTbNames.has(term.termBaseName)
+      (term) => linkedResourceIds.has(term.resourceId) || (!term.resourceId && legacyTbNames.has(term.termBaseName))
     );
     const termConcepts = allConcepts.filter((concept) => linkedResourceIds.has(concept.resourceId));
     const conceptIds = new Set(termConcepts.map((concept) => concept.id));
@@ -3294,6 +3434,8 @@
     await done;
     const portableContext = createPortableSanitizerContext();
     const records = Object.fromEntries(AUTHORITATIVE_STORES.map((name, index) => [name, values[index]]));
+    for (const resource of records.resources) await checkStoredResource(resource);
+    for (const project of [...records.projects, ...records.documentVersions]) await window.CatHan.verifyDocumentOriginals?.(project);
     return {
       app: APP_NAME,
       version: 2,
@@ -3315,6 +3457,7 @@
     }
     const portableContext = createPortableSanitizerContext();
     const resources = portableRecordArray(data.resources || [], "Resources", portableContext);
+    for (const resource of resources) await checkStoredResource(resource);
     const tmEntries = portableRecordArray(data.tmEntries, "Translation memory entries", portableContext);
     const tmContributions = portableRecordArray(data.tmContributions || [], "TM contributions", portableContext);
     const projects = portableRecordArray(data.projects, "Projects", portableContext);
@@ -3327,6 +3470,7 @@
     const historical = Object.fromEntries(["documentVersions","versionSegments","fileLifecycleReceipts","assignmentRecords"].map(name=>[name,portableRecordArray(data[name] || [],name,portableContext)]));
     for(const [name,rows] of Object.entries(historical)) assertUniqueRecordIds(rows,name);
     assertFileHistoryGraph(projects,segments,{...historical,trashEntries});
+    for (const project of [...projects, ...historical.documentVersions]) await window.CatHan.verifyDocumentOriginals?.(project);
     await assertExchangeBackup(projects, segments, {...historical, trashEntries});
     assertUniqueRecordIds(resources, "Resources");
     assertUniqueRecordIds(projects, "Projects");
@@ -3450,6 +3594,8 @@
       }
       if (!metadata || !AUTHORITATIVE_STORES.includes(store)) throw new Error("Backup metadata must precede its records.");
       const record = portableRecordArray([value], store, context)[0];
+      if (store === "resources") await checkStoredResource(record);
+      if (store === "projects" || store === "documentVersions") await window.CatHan.verifyDocumentOriginals?.(record);
       assertUniqueRecordIds([record], store);
       if(store==="segments")currentSegmentIds.push({id:record.id});
       if(store==="documentVersions")historyGraph.documentVersions.push({id:record.id,projectId:record.projectId,documentId:record.documentId,version:record.version,documentInfo:{id:record.documentInfo?.id},segmentCount:record.segmentCount});
@@ -3611,6 +3757,38 @@
     for(const document of record.payload?.project?.documents || [])add(document.sourceVersionId);
   }
 
+  function rememberResourceOwner(owners, store, row) {
+    if ((store === "tmEntries" || store === "terms") && row.resourceId) owners[store].set(row.id, row.resourceId);
+  }
+
+  // Occurrence IDs are scoped to a single resource and store. A deleted entry
+  // must never bind to a different resource on the receiving device.
+  function relinkCopiedOriginals(before, after, ids, owners) {
+    if (!before.originalFiles?.length) return;
+    const byId = before.type === "tm" ? owners.tmEntries : owners.terms;
+    after.originalFiles = before.originalFiles.map(file => ({
+      ...file,
+      occurrences: file.occurrences.map(row => ({
+        ...row,
+        entryId: byId.get(row.entryId) === before.id ? ids.get(row.entryId) || null : null
+      }))
+    }));
+  }
+
+  function remapEditorCopy(value, store, ids) {
+    if (store === "projects") {
+      // An independent project cannot accept a review addressed to the original.
+      delete value.wordReviews;
+      if (value.contextLimits?.bySegment) {
+        value.contextLimits.bySegment = Object.fromEntries(Object.entries(value.contextLimits.bySegment)
+          .filter(([id]) => ids.has(id)).map(([id, limit]) => [ids.get(id), limit]));
+      }
+    } else if (store === "segments" && value.reuseOrigin?.seedId) {
+      value.reuseOrigin.seedId = ids.get(value.reuseOrigin.seedId) || "";
+    }
+    return value;
+  }
+
   function stripAssignmentCopyState(value, key = "") {
     if (["structure", "docxStructure", "localizationStructure", "docxStructures", "localizationStructures", "sourceDescriptor"].includes(key)) return value;
     if (Array.isArray(value)) return value.map(item=>stripAssignmentCopyState(item));
@@ -3628,9 +3806,11 @@
     const id = makeId("restore-plan");
     const ids = new Map();
     const namespace = makeId("copy");
+    const owners = { tmEntries: new Map(), terms: new Map() };
     const hashes = [];
     for await (const row of stagingRows(original.id)) {
       ids.set(row.value.id, namespace + ":" + row.value.id);
+      if (mode === "copy") rememberResourceOwner(owners, row.store, row.value);
       addFileCopyIds(row.value,ids,id=>namespace+":"+id);
       hashes.push(await digestBlob(new Blob([JSON.stringify([row.store, row.value])])));
     }
@@ -3639,7 +3819,7 @@
       if(["structure","docxStructure","localizationStructure","docxStructures","localizationStructures","sourceDescriptor"].includes(key))return value;
       if (isSourceJsonPath(path)) return value;
       if (typeof value === "string") {
-        if (((key === "id" && (path.length === 1 || path.includes("segments") || path.includes("project"))) || /^(projectId|segmentId|segmentIds|ownerProjectId|tmEntryId|termId|resourceId|activeTermBaseId|conceptId|designationId|contributionId|parentSegmentId|linkedSegmentId|sourceVersionId|previousVersionId|previousSegmentId|restoredFromVersionId|entryIds)$/.test(key)) && ids.has(value)) return ids.get(value);
+        if (((key === "id" && (path.length === 1 || path.includes("segments") || path.includes("project"))) || /^(projectId|segmentId|segmentIds|ownerProjectId|tmEntryId|termId|resourceId|activeTermBaseId|conceptId|designationId|sourceDesignationId|targetDesignationId|contributionId|parentSegmentId|linkedSegmentId|sourceVersionId|previousVersionId|previousSegmentId|restoredFromVersionId|entryIds)$/.test(key)) && ids.has(value)) return ids.get(value);
         if (/^(tmName|mainTmName|tmNames|termBaseName|termBaseNames)$/.test(key)) return value + " (restored " + namespace.slice(-8) + ")";
         return value;
       }
@@ -3660,7 +3840,8 @@
     const counts = { ...original.counts, ...(mode === "copy" ? { assignmentRecords: 0 } : {}) };
     for await (const row of stagingRows(original.id)) {
       if (mode === "copy" && row.store === "assignmentRecords") continue;
-      const value = mode === "copy" ? remap(stripAssignmentCopyState(row.value)) : row.value;
+      const value = mode === "copy" ? remapEditorCopy(remap(stripAssignmentCopyState(row.value)), row.store, ids) : row.value;
+      if (mode === "copy" && row.store === "resources") relinkCopiedOriginals(row.value, value, ids, owners);
       if (row.store === "projects") {
         if (mode === "copy") value.name += " (restored copy)";
         projects.push({ id: value.id, name: value.name });
@@ -3757,7 +3938,7 @@
         if(["structure","docxStructure","localizationStructure","docxStructures","localizationStructures","sourceDescriptor"].includes(key))return value;
         if (isSourceJsonPath(path)) return value;
         if (typeof value === "string") {
-          if (((key === "id" && (path.length === 1 || path.includes("segments") || path.includes("project"))) || /^(projectId|segmentId|segmentIds|ownerProjectId|tmEntryId|termId|resourceId|activeTermBaseId|conceptId|designationId|contributionId|parentSegmentId|linkedSegmentId|sourceVersionId|previousVersionId|previousSegmentId|restoredFromVersionId|entryIds)$/.test(key)) && ids.has(value)) return ids.get(value);
+          if (((key === "id" && (path.length === 1 || path.includes("segments") || path.includes("project"))) || /^(projectId|segmentId|segmentIds|ownerProjectId|tmEntryId|termId|resourceId|activeTermBaseId|conceptId|designationId|sourceDesignationId|targetDesignationId|contributionId|parentSegmentId|linkedSegmentId|sourceVersionId|previousVersionId|previousSegmentId|restoredFromVersionId|entryIds)$/.test(key)) && ids.has(value)) return ids.get(value);
           if (/^(tmName|mainTmName|tmNames|termBaseName|termBaseNames)$/.test(key)) return value + suffix;
           return value;
         }
@@ -3771,7 +3952,13 @@
               : remap(item, name, [...path, name])
           ]));
       };
-      for (const store of AUTHORITATIVE_STORES) records[store] = records[store].map((record) => remap(record));
+      const owners = { tmEntries: new Map(), terms: new Map() };
+      for (const store of ["tmEntries", "terms"]) for (const row of records[store]) rememberResourceOwner(owners, store, row);
+      for (const store of AUTHORITATIVE_STORES) records[store] = records[store].map((record) => {
+        const copy = remapEditorCopy(remap(record), store, ids);
+        if (store === "resources") relinkCopiedOriginals(record, copy, ids, owners);
+        return copy;
+      });
       records.projects.forEach((project) => { project.name = `${project.name} (restored copy)`; });
       await writeStoresAtomically(Object.fromEntries(AUTHORITATIVE_STORES.map((store) => [store, records[store]])));
     } else await replaceStoresAtomically(records);
@@ -3783,6 +3970,7 @@
   window.CatHan.storage = {
     setExchangeBackupValidator,
     readCatalog,
+    readResourceSummaries,
     readCatalogPreview,
     rebuildCatalog,
     resourceEntries,
@@ -3836,6 +4024,7 @@
     getAll,
     getAllByIndex,
     getAllByIndexMany,
+    visitTmRows,
     countByIndex,
     deleteByKey,
     deleteWhere,

@@ -1,5 +1,6 @@
 import { createResourceUi } from "./resource-ui.js";
 import { openResourceImportDialog } from "./resource-import-dialog.js";
+import { updatedResourceCopy } from "./resource-original-dialog.js";
 
 export function filterResourceLibrary(resources, state) {
   const text = String(state.search || "").toLocaleLowerCase();
@@ -275,8 +276,30 @@ export function createResourceLibraryController({
           ["Export", "export"],
           [resource.archived ? "Restore" : "Archive", resource.archived ? "restore" : "archive"],
           ["Move to Trash", "delete-resource"]
-        ])
+        ]) {
           menu.append(action(label, resource, type, name));
+          if (name === "export")
+            menu.append(
+              button(
+                "Export updated copy",
+                async (event) => {
+                  event.stopPropagation();
+                  actions.open = false;
+                  try {
+                    const live = await storage.get("resources", resource.id);
+                    if (!live) throw new Error(t("Resource unavailable"));
+                    const store = type === "tm" ? "tmEntries" : "terms";
+                    const entries = await storage.getAllByIndex(store, "resourceId", resource.id);
+                    const output = await updatedResourceCopy(ui, transfer, type, live, entries);
+                    if (output) ui.download(output);
+                  } catch (error) {
+                    reportError(error);
+                  }
+                },
+                { "aria-label": t("Export updated copy") + " " + safeMetadata(resource.name) }
+              )
+            );
+        }
         actions.append(menu);
         const row = node(
           "tr",

@@ -6,6 +6,7 @@ import { markQaIncomplete } from "./qa-completeness.js";
  * behind injected boundaries.
  *
  * @param {{
+ *   extendChecks?: (checks: any[], rows: any[]) => any[],
  *   elements: { runButton: any },
  *   session: {
  *     getProject: () => any,
@@ -16,7 +17,7 @@ import { markQaIncomplete } from "./qa-completeness.js";
  *   documents: { currentSegments: () => any[] },
  *   tags: { sourceTags: (segment: any) => any[], missing: (segment: any) => any[] },
  *   qa: { runChecks: (segments: any[], terms: any[], options: object) => any[] },
- *   worker?: any, exchange?: any,
+ *   worker?: any, exchange?: any, spelling?: () => Promise<any>,
  *   presentation: {
  *     clearResults: () => unknown,
  *     renderResults: () => unknown,
@@ -84,7 +85,7 @@ export function createProjectQaController(options) {
 
   let mounted = false;
 
-  async function run() {
+  async function run(request) {
     if (!session.getProject()) return null;
     try {
       testHooks.beforeRun();
@@ -96,13 +97,14 @@ export function createProjectQaController(options) {
         termBaseNames: terms.getNames(),
         ...(typeof terms.getLinks === "function" ? { resourceLinks: terms.getLinks() || [] } : {})
       });
-      const qaSegments = documents.currentSegments().map((segment) => ({
+      const selected = Array.isArray(request?.rows) ? request.rows : documents.currentSegments();
+      const qaSegments = selected.map((segment) => ({
         ...segment,
         tags: tags.sourceTags(segment)
       }));
       const fallback = () =>
         Promise.resolve(
-          qa.runChecks(documents.currentSegments(), termRecords, {
+          qa.runChecks(selected, termRecords, {
             missingTags: tags.missing
           })
         );
@@ -115,12 +117,26 @@ export function createProjectQaController(options) {
       )
         return null;
       const packRun = await options.exchange?.qa(qaSegments, initialProject);
+      // Spelling owns project-wide results and cannot affect Exchange completeness,
+      // file-scoped risk scoring or export eligibility.
+      let spelling;
+      try {
+        spelling = await options.spelling?.();
+      } catch (error) {
+        logger.warn("Spelling check unavailable.", error);
+        spelling = { status: "failed" };
+      }
       if (
         initialProject &&
         (session.getProject()?.id !== initialProject.id || navigation.getDocumentId() !== initialDocument)
       )
         return null;
       if (packRun) for (const finding of packRun.findings) checks.push(finding);
+      if (options.extendChecks) {
+        const extended = options.extendChecks(checks, selected);
+        checks.length = 0;
+        for (const issue of extended) checks.push(issue);
+      }
       if (packRun) markQaIncomplete(checks, packRun.incomplete);
       session.replaceQaChecks(checks);
       presentation.clearResults();
@@ -136,12 +152,15 @@ export function createProjectQaController(options) {
       } catch (activityError) {
         logger.warn("QA activity log failed.", activityError);
       }
+      const total = checks.length + (spelling?.status === "complete" ? spelling.findings.length : 0);
       status.set(
         packRun?.incomplete
           ? "QA incomplete: required Exchange checks not evaluated."
-          : checks.length
-            ? `QA found ${checks.length} issue${checks.length === 1 ? "" : "s"}`
-            : "QA found no issues",
+          : total
+            ? `QA found ${total} issue${total === 1 ? "" : "s"}`
+            : spelling && spelling.status !== "complete"
+              ? "Spelling not checked"
+              : "QA found no issues",
         checks.length || packRun?.incomplete ? "dirty" : "saved"
       );
       return checks;

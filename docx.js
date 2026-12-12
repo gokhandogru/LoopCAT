@@ -956,7 +956,7 @@ function translatedParagraphs(segments) {
 
 function targetFor(segment, fallbackToSource = false) {
   const target = String(segment?.target || "");
-  return target.trim() ? target : (fallbackToSource ? segment.source : "");
+  return target.length || segment?.targetCleared ? target : (fallbackToSource ? segment.source : "");
 }
 
 async function extractDocxSegments(file) {
@@ -1023,8 +1023,10 @@ async function buildTargetDocx(project, segments) {
       const paragraph = paragraphs[paragraphIndex];
       if (!paragraph) throw new Error("The original Word paragraph mapping is missing. Reimport the source file.");
       const fidelity = items[0]?.structure?.fidelityVersion === 2;
-      const target = items.map((segment) => targetFor(segment, false)).join(fidelity ? "" : " ");
-      const source = items.map((segment) => segment.source ?? segment.text ?? "").join(fidelity ? "" : " ");
+      const paragraphValue = (read) => items.map((segment, index) =>
+        (index && !fidelity && !segment.structure?.joinedToPrevious ? " " : "") + read(segment)).join("");
+      const target = paragraphValue((segment) => targetFor(segment, false));
+      const source = paragraphValue((segment) => segment.source ?? segment.text ?? "");
       if (fidelity) {
         if (target !== paragraphFidelityProjection(paragraph).text || deletedRevisionChildren(paragraph).length) {
           replaceParagraphFromFidelityMap(paragraph, target);
@@ -1043,9 +1045,14 @@ async function buildTargetDocx(project, segments) {
     });
     if (!partChanged) return;
     changed = true;
+    const raw = entries.get(partPath).data;
+    const prefix = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf && !partXml.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const rewritten = window.CatHan.localization?.serializeEditedXml
+      ? window.CatHan.localization.serializeEditedXml(partXml, xml)
+      : new XMLSerializer().serializeToString(xml);
     entries.set(partPath, {
       name: partPath,
-      data: textEncoder.encode(new XMLSerializer().serializeToString(xml))
+      data: textEncoder.encode(prefix + rewritten)
     });
   });
   return changed ? zipEntries(entries) : base64ToBytes(packageBase64);

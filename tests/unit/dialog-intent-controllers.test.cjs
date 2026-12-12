@@ -117,6 +117,31 @@ test("TM pretranslation dialog controller resolves apply and cancel intent throu
   assert.equal(await canceled, null);
 });
 
+test("TM pretranslation dialog binds its reviewed scope to stable IDs including hidden selections", async () => {
+  const { createTmPretranslationDialogController } = await moduleAt(
+    "src/features/resources/tm-pretranslation-dialog-controller.js"
+  );
+  const dialogLifecycle = fakeDialogLifecycle();
+  const scopeSelect = fakeElement();
+  const scopeCount = fakeElement();
+  const controller = createTmPretranslationDialogController({
+    dialogLifecycle,
+    elements: { dialog: fakeElement(), thresholdInput: fakeElement(), scopeSelect, scopeCount },
+    preview: (mode) =>
+      mode === "document"
+        ? { ids: ["a"], summary: "1 · Outside current view 0" }
+        : { ids: ["b", "c"], summary: "2 · Outside current view 1" }
+  });
+  const request = controller.request();
+  await Promise.resolve();
+  assert.equal(scopeSelect.value, "document");
+  scopeSelect.value = "selection";
+  scopeSelect.dispatch("change");
+  assert.equal(scopeCount.textContent, "2 · Outside current view 1");
+  dialogLifecycle.close("tm-pretranslation", "apply");
+  assert.deepEqual(await request, { threshold: "85", segmentIds: ["b", "c"] });
+});
+
 test("TM pretranslation dialog controller settles safely and reports an open failure", async () => {
   const { createTmPretranslationDialogController } = await moduleAt(
     "src/features/resources/tm-pretranslation-dialog-controller.js"

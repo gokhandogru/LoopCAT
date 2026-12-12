@@ -1,3 +1,5 @@
+import { spellingSnapshot, spellingWords } from "./assignment-spelling.js";
+
 /** Portable assignment identities and validation. No storage or UI effects. */
 export const ASSIGNMENT_PACKAGE_VERSION = 1;
 export const ASSIGNMENT_REVIEW_POLICIES = Object.freeze(["needs-review", "trusted"]);
@@ -282,7 +284,15 @@ export function validateReturnedFile(file, baseline = null) {
   const errors = [];
   unknownKeys(
     file,
-    new Set(["dispatchId", "documentId", "sourceVersionId", "baselineDigest", "segments", "proposals"]),
+    new Set([
+      "dispatchId",
+      "documentId",
+      "sourceVersionId",
+      "baselineDigest",
+      "segments",
+      "proposals",
+      "spellingAdditions"
+    ]),
     errors,
     "Returned file"
   );
@@ -290,6 +300,13 @@ export function validateReturnedFile(file, baseline = null) {
   for (const key of ["dispatchId", "documentId", "sourceVersionId"])
     if (!identifier(file[key])) errors.push(`Returned file ${key} is required.`);
   if (!DIGEST.test(file.baselineDigest)) errors.push("Returned file baseline digest is required.");
+  if (file.spellingAdditions !== undefined) {
+    try {
+      spellingWords(file.spellingAdditions);
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
   if (file.proposals !== undefined) {
     if (!Array.isArray(file.proposals)) errors.push("Returned term proposals must be an array.");
     else {
@@ -388,6 +405,13 @@ export async function validateTranslationPackage(pkg) {
   if (errors.length) return { ok: false, errors, warnings: [] };
   if (!isObject(pkg.project) || pkg.project.id !== pkg.assignment?.projectId)
     errors.push("Translation project does not match its owner project identity.");
+  if (pkg.project?.spelling !== undefined) {
+    try {
+      spellingSnapshot(pkg.project.spelling, true);
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
   if (!Array.isArray(pkg.project?.documents) || !Array.isArray(pkg.project?.resourceLinks))
     errors.push("Translation project documents and resource links must be arrays.");
   const documents = Array.isArray(pkg.project?.documents) ? pkg.project.documents : [];
@@ -537,6 +561,8 @@ export function validateReturnPackage(pkg, translationPackage = null) {
   for (const file of Array.isArray(pkg.files) ? pkg.files : []) {
     const baseline = translationPackage?.files?.find((item) => item.dispatchId === file?.dispatchId);
     if (translationPackage && !baseline) errors.push("Return contains an unknown file dispatch.");
+    if (translationPackage && file?.spellingAdditions !== undefined && !translationPackage.project?.spelling)
+      errors.push("This dispatch does not support spelling additions.");
     errors.push(...validateReturnedFile(file, baseline).errors);
   }
   return { ok: errors.length === 0, errors, warnings: [] };

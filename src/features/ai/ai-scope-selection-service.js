@@ -1,3 +1,5 @@
+import { isUntouchedTarget } from "../editor/translation-safety.js";
+
 /**
  * Owns shared AI terminology/pretranslation scope selection, stable-ID
  * options, and bounded project-brief samples. Project/session records,
@@ -6,7 +8,7 @@
  * @param {{
  *   project: { get: () => any },
  *   settings: { read: () => any },
- *   segments: { getAll: () => any[], getDocument: () => any[], getActive: () => any },
+ *   segments: { getAll: () => any[], getDocument: () => any[], getActive: () => any, selectedIds?: () => string[] },
  *   filters: { getVisibleIndexes: () => number[] }
  * }} options
  */
@@ -36,6 +38,10 @@ export function createAiScopeSelectionService(options) {
 
   function terminologySegments(settings = settingsBoundary.read()) {
     if (!project.get()) return [];
+    if (settings.mode === "selection") {
+      const selected = new Set(segments.selectedIds?.() || []);
+      return selected.size ? segments.getAll().filter((row) => selected.has(row.id)) : [];
+    }
     if (settings.mode === "selected") return segments.getActive() ? [segments.getActive()] : [];
     if (settings.mode === "visible") {
       return filters
@@ -45,7 +51,7 @@ export function createAiScopeSelectionService(options) {
     }
     if (settings.mode === "project") return segments.getAll();
     if (settings.mode === "untranslated") {
-      return documentSegments().filter((segment) => !String(segment.target || "").trim());
+      return documentSegments().filter(isUntouchedTarget);
     }
     if (settings.mode === "document") return documentSegments();
     return segments.getDocument();
@@ -67,6 +73,7 @@ export function createAiScopeSelectionService(options) {
   }
 
   function pretranslationSegments(settings) {
+    if (settings.mode === "selection") return terminologySegments(settings);
     if (settings.mode === "project" || settings.mode === "visible" || settings.mode === "selected") {
       return segments.getAll();
     }
@@ -77,12 +84,23 @@ export function createAiScopeSelectionService(options) {
   function pretranslationOptions(settings) {
     return {
       mode: settings.mode,
-      selectedSegmentIds: segments.getActive()?.id ? [segments.getActive().id] : [],
+      selectedSegmentIds:
+        settings.mode === "selection"
+          ? segments.selectedIds?.() || []
+          : segments.getActive()?.id
+            ? [segments.getActive().id]
+            : [],
       visibleSegmentIds: filters
         .getVisibleIndexes()
         .map((index) => segments.getAll()[index]?.id)
         .filter(Boolean)
     };
+  }
+
+  function preview(mode) {
+    const ids = terminologySegments({ mode }).map((row) => row.id);
+    const visible = new Set(pretranslationOptions({ mode }).visibleSegmentIds);
+    return { ids, hidden: ids.filter((id) => !visible.has(id)).length };
   }
 
   function hasProjectBriefSamples() {
@@ -91,6 +109,7 @@ export function createAiScopeSelectionService(options) {
 
   return Object.freeze({
     hasProjectBriefSamples,
+    preview,
     pretranslationOptions,
     pretranslationSegments,
     projectBriefSampleSegments,

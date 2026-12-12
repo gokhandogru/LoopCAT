@@ -192,6 +192,28 @@ async function createHarness(overrides = {}) {
 
 const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
+test("Spelling totals survive anonymization without disclosing vocabulary or file names", async () => {
+  const { service } = await createHarness();
+  const data = fixtureData();
+  data.spelling = {
+    status: "complete",
+    count: 101,
+    items: [{ word: "private<word>", index: 101, documentName: "private-name" }]
+  };
+  for (const html of [service.projectReportHtml(data), service.qualityPassportHtml(data)]) {
+    assert.match(html, /101<\/h3>/);
+    assert.match(html, /private-name/);
+    assert.match(html, /private&lt;word&gt;/);
+    assert.doesNotMatch(html, /private<word>/);
+    assert.match(html, /50/);
+  }
+  const hidden = service.projectReportHtml(data, { anonymized: true });
+  assert.match(hidden, /101<\/h3>/);
+  assert.doesNotMatch(hidden, /private-name|private&lt;/);
+  data.spelling = { status: "unchecked", count: 0, items: [] };
+  assert.match(service.projectReportHtml(data), /Ortografia pendent de revisió|Spelling not checked/);
+});
+
 test("ReportDocumentCompositionService preserves complete normal and anonymized Project Report documents", async () => {
   const { service } = await createHarness();
   const data = fixtureData();

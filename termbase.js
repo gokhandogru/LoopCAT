@@ -812,7 +812,7 @@ async function importTerms(terms, options = {}) {
     });
     const tokenRows = chunk.flatMap(indexRecordsForTerm);
     if (writeStoresAtomically) {
-      const resources = (
+      const resources = options.originalPending ? [] : (
         await Promise.all(
           Array.from(new Set(chunk.map((term) => term.resourceId).filter(Boolean)), (resourceId) =>
             get("resources", resourceId)

@@ -76,7 +76,20 @@ function withSourceEncoding(structure, decoded) {
 }
 
 function encodeLocalizationTextOutput(text, normalizedFormat, structure) {
-  if (typeof text !== "string" || !TEXT_ENCODING_PRESERVE_FORMATS.has(normalizedFormat) || !window.CatHan.encoding) return text;
+  if (typeof text !== "string") return text;
+  if (["android-xml", "generic-xml", "resx", "ts-xml", "bilingual-xml", "tmx", "icml"].includes(structure?.format)) {
+    const source = structure.sourceEncoding;
+    const encoder = window.CatHan.encoding;
+    const encoded = encoder && source?.canPreserve && source.encoding !== "utf-8"
+      ? encoder.encodeText(text, source, { allowFallback: true }) : null;
+    const actual = encoded?.encoding || "utf-8";
+    text = text.replace(/^(<\?xml\s[^?]*?\bencoding\s*=\s*)(["'])([^"']*)\2/i, (raw, prefix, quote, encoding) =>
+      encoding.toLowerCase() === actual || (encoding.toLowerCase() === "utf-16" && actual.startsWith("utf-16") && source?.bom)
+        ? raw : prefix + quote + actual.toUpperCase() + quote);
+    if (encoder && (encoded || source?.bom)) return encoder.encodeText(text, { encoding: actual, bom: Boolean(source?.bom) }).content;
+    return text;
+  }
+  if (!TEXT_ENCODING_PRESERVE_FORMATS.has(normalizedFormat) || !window.CatHan.encoding) return text;
   const source = structure?.sourceEncoding?.canPreserve ? structure.sourceEncoding : { encoding: "utf-8" };
   const encoded = window.CatHan.encoding.encodeText(text, source, { allowFallback: true });
   if (["po", "pot"].includes(normalizedFormat)) {
@@ -121,7 +134,7 @@ function assertPackageRange(bytes, offset, length, label) {
   }
 }
 
-function safeArchiveEntryName(rawName) {
+function safeArchiveEntryName(rawName, preserveDirectories = false) {
   const name = String(rawName || "").replaceAll("\\", "/");
   if (!name || name.includes("\0") || name.startsWith("/") || /^[A-Za-z]:/.test(name)) {
     throw new Error(`Localization package has an unsafe archive entry path: ${name || "(empty)"}.`);
@@ -132,7 +145,7 @@ function safeArchiveEntryName(rawName) {
   if (!fileParts.length || fileParts.some((part) => !part || part === "." || part === "..")) {
     throw new Error(`Localization package has an unsafe archive entry path: ${name}.`);
   }
-  return isDirectory ? "" : fileParts.join("/");
+  return isDirectory ? (preserveDirectories ? name : "") : fileParts.join("/");
 }
 
 async function inflateRaw(bytes, limit = MAX_LOCALIZATION_UNZIPPED_BYTES) {
@@ -187,7 +200,7 @@ async function unzipPackageEntries(arrayBufferOrBytes) {
     const centralEntryLength = 46 + fileNameLength + extraLength + commentLength;
     assertPackageRange(bytes, ptr, centralEntryLength, "central directory entry");
     const nameBytes = bytes.slice(ptr + 46, ptr + 46 + fileNameLength);
-    const name = safeArchiveEntryName(localizationTextDecoder.decode(nameBytes));
+    const name = safeArchiveEntryName(localizationTextDecoder.decode(nameBytes), true);
     totalUncompressedSize += uncompressedSize;
     if (totalUncompressedSize > MAX_LOCALIZATION_UNZIPPED_BYTES) {
       throw new Error("Localization package is too large after decompression. Try splitting the project or removing embedded content.");
@@ -204,7 +217,7 @@ async function unzipPackageEntries(arrayBufferOrBytes) {
     const dataStart = localHeaderOffset + 30 + localNameLength + localExtraLength;
     assertPackageRange(bytes, localHeaderOffset, 30 + localNameLength + localExtraLength, `local header for ${name}`);
     const localNameBytes = bytes.slice(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLength);
-    const localName = safeArchiveEntryName(localizationTextDecoder.decode(localNameBytes));
+    const localName = safeArchiveEntryName(localizationTextDecoder.decode(localNameBytes), true);
     if (localName !== name) throw new Error(`Localization package local header name mismatch for ${name}.`);
     assertPackageRange(bytes, dataStart, compressedSize, `compressed data for ${name}`);
     const compressed = bytes.slice(dataStart, dataStart + compressedSize);
@@ -229,7 +242,7 @@ function zipPackageEntries(entries) {
   let offset = 0;
   const seenNames = new Set();
   const items = Array.from(entries.values()).flatMap((entry) => {
-    const entryName = safeArchiveEntryName(entry.name);
+    const entryName = safeArchiveEntryName(entry.name, true);
     if (!entryName) return [];
     if (seenNames.has(entryName)) throw new Error(`Localization package has duplicate archive entry path: ${entryName}.`);
     seenNames.add(entryName);
@@ -301,6 +314,61 @@ function detectTags(text, context) {
 
 function targetText(segment) {
   return String(segment?.target || "");
+}
+
+// Offsets always refer to the unmodified source. Compose once, rejecting
+// stale or overlapping mappings before any part of the output is delivered.
+function applySourceEdits(source, edits) {
+  const result = [];
+  let cursor = 0;
+  for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < cursor || end < start || end > source.length) {
+      throw new Error("Invalid or overlapping source mapping. Reimport the original file before exporting.");
+    }
+    result.push(source.slice(cursor, start), value);
+    cursor = end;
+  }
+  result.push(source.slice(cursor));
+  return result.join("");
+}
+
+// Keep physical separators with the lines they belong to. A multiline edit
+// must not change the following lines, even in a file with mixed endings.
+function rewriteLineBlocks(structure, segments, render) {
+  const lines = structure.sourceLines;
+  const eol = (index) => structure.lineEndings?.[index] || structure.lineEnding || "\n";
+  const values = [];
+  let cursor = 0;
+  const original = (end) => {
+    while (cursor < end) {
+      values.push(lines[cursor], cursor + 1 < lines.length ? eol(cursor) : "");
+      cursor++;
+    }
+  };
+  const firstLine = (item) => item.msgstrStart ?? item.lineStart ?? item.lineIndex;
+  for (const segment of [...segments].sort((a, b) => firstLine(a.structure) - firstLine(b.structure))) {
+    const item = segment.structure;
+    const start = firstLine(item);
+    const end = item.msgstrEnd ?? (item.format === "po" ? start : item.lineEnd ?? start);
+    if (!hasStructureNumber(start) || !hasStructureNumber(end) || start < cursor || end < start || end >= lines.length) {
+      throw new Error("Missing, overlapping or invalid source line mapping.");
+    }
+    original(start);
+    const replacement = segment.target === undefined ? null : render(item, targetText(segment), lines.slice(start, end + 1), segment);
+    if (replacement == null) {
+      original(end + 1);
+      continue;
+    }
+    const parts = replacement.split(/\r\n?|\n/);
+    parts.forEach((value, index) => {
+      if (index) values.push(eol(Math.min(start + index - 1, end)));
+      values.push(value);
+    });
+    cursor = end + 1;
+    if (cursor < lines.length) values.push(eol(end));
+  }
+  original(lines.length);
+  return values.join("");
 }
 
 function normalizedLocalizationFormat(format) {
@@ -655,7 +723,8 @@ function parsePo(text) {
       current.msgstrRanges[pluralIndex].end = index;
     }
   };
-  lines.forEach((line, index) => {
+  lines.forEach((rawLine, index) => {
+    const line = rawLine.trimStart().replace(/^(msgctxt|msgid|msgid_plural|msgstr)\t/, "$1 ");
     if (!line.trim()) {
       flush(index - 1);
       return;
@@ -720,6 +789,8 @@ function parsePo(text) {
             key: `${key}-plural-${pluralIndex}`,
             structure: {
               format: "po",
+              msgctxt: unit.msgctxt,
+              originalText: unit.msgstrs[pluralIndex] || "",
               formatFlags: [...unit.formatFlags],
               key: `${key}-plural-${pluralIndex}`,
               lineStart: unit.startLine,
@@ -738,6 +809,8 @@ function parsePo(text) {
       key,
       structure: {
         format: "po",
+        msgctxt: unit.msgctxt,
+        originalText: unit.msgstr || "",
         formatFlags: [...unit.formatFlags],
         key,
         lineStart: unit.startLine,
@@ -756,18 +829,15 @@ function parsePo(text) {
 function buildPo(segments, structure = null) {
   const sourceLines = structure?.sourceLines;
   if (sourceLines) {
-    const lines = [...sourceLines];
-    [...segments]
-      .filter((segment) => segment.structure?.format === "po" && Number.isFinite(segment.structure?.msgstrStart))
-      .sort((a, b) => b.structure.msgstrStart - a.structure.msgstrStart)
-      .forEach((segment) => {
-        const start = segment.structure.msgstrStart;
-        const end = Number.isFinite(segment.structure.msgstrEnd) ? segment.structure.msgstrEnd : start;
-        const pluralIndex = segment.structure.pluralIndex;
-        const label = pluralIndex === undefined ? "msgstr" : `msgstr[${pluralIndex}]`;
-        lines.splice(start, end - start + 1, `${label} ${quotePo(segment.target || "")}`);
-      });
-    return lines.join("\n");
+    return rewriteLineBlocks(structure, segments, (item, value, lines) => {
+      const label = item.pluralIndex === undefined ? "msgstr" : "msgstr[" + item.pluralIndex + "]";
+      const match = lines[0].match(/^(\s*(msgstr(?:\[\d+\])?)\s+)"/);
+      if (!match || match[2] !== label || lines.slice(1).some((line) => !/^\s*"/.test(line))) {
+        throw new Error("PO translation no longer matches the original msgstr mapping.");
+      }
+      if (value === item.originalText) return null;
+      return match[1] + quotePo(value) + (lines.at(-1).match(/[ \t]+$/)?.[0] || "");
+    });
   }
   return segments
     .map((segment) => `msgid ${quotePo(segment.source || segment.text || "")}\nmsgstr ${quotePo(segment.target || "")}`)
@@ -802,7 +872,7 @@ function parseSrt(text) {
       return [{
         text,
         key,
-        structure: { format: "srt", cueIndex: key, timing }
+        structure: { format: "srt", cueIndex: key, timing, blockIndex }
       }];
     })
     : [];
@@ -840,6 +910,9 @@ function editedSubtitleTiming(segment, original, format) {
 
 function buildSrt(segments, structure = null) {
   const edited = segments.some((segment) => segment.subtitle?.cues || segment.subtitle?.timing);
+  if (!edited && structure?.subtitleLayout && !segments.some((segment) => segment.subtitle?.removedBlocks?.length)) {
+    return rewriteSubtitleText(segments, structure, "srt");
+  }
   if (edited) segments = expandSubtitleSegments(segments);
   if (edited) segments.sort((a, b) => subtitleStartTime(editedSubtitleTiming(a, a.structure?.timing, "srt")) - subtitleStartTime(editedSubtitleTiming(b, b.structure?.timing, "srt")));
   if (structure?.source) {
@@ -854,7 +927,7 @@ function buildSrt(segments, structure = null) {
       return `${cueIndex}\n${timing}\n${cleanSrtCueText(segment.target || "")}`;
     })
     .join("\n\n");
-  return content ? `${content}\n` : "";
+  return content ? (content + "\n").replaceAll("\n", structure?.lineEnding || "\n") : "";
 }
 
 function jsonPathLabel(path) {
@@ -866,76 +939,75 @@ function jsonPathLabel(path) {
   }).join("");
 }
 
-function flattenJson(value, path = []) {
-  if (typeof value === "string") return [{ key: jsonPathLabel(path), path, text: value }];
-  if (Array.isArray(value)) return value.flatMap((item, index) => flattenJson(item, [...path, index]));
-  if (value && typeof value === "object") {
-    return Object.entries(value).flatMap(([key, item]) => flattenJson(item, [...path, key]));
+// JSON.parse validates syntax but drops duplicate keys, rounds numbers and
+// loses escape spelling. Index the original string tokens by typed path. No
+// offsets supplied by a project are trusted when replaying an edit.
+function jsonStringTokens(source) {
+  const parsed = JSON.parse(source);
+  const tokens = source.matchAll(/"(?:\\.|[^"\\])*"|[{}[\],:]|[^\s{}[\],:"]+/g);
+  const strings = new Map();
+  const frames = [];
+  const path = [];
+  for (const token of tokens) {
+    const raw = token[0];
+    if (raw === ":" || raw === ",") continue;
+    if (raw === "}" || raw === "]") {
+      frames.pop();
+      path.pop();
+      continue;
+    }
+    const parent = frames.at(-1);
+    if (parent?.keys && parent.key === undefined) {
+      const key = JSON.parse(raw);
+      if (parent.keys.has(key)) throw new Error("Duplicate JSON key at " + jsonPathLabel([...path, key]) + ". Each key in an object must be unique.");
+      parent.keys.add(key);
+      parent.key = key;
+      continue;
+    }
+    if (parent) {
+      path.push(parent.keys ? parent.key : parent.next++);
+      parent.key = undefined;
+    }
+    if (raw === "{" || raw === "[") {
+      frames.push({ keys: raw === "{" ? new Set() : null, next: 0, key: undefined });
+      continue;
+    }
+    if (raw[0] === '"') {
+      strings.set(JSON.stringify(path), { path: [...path], text: JSON.parse(raw), start: token.index, end: token.index + raw.length });
+    }
+    path.pop();
   }
-  return [];
-}
-
-function setLegacyPath(root, path, value) {
-  const parts = path.replace(/\[(\d+)\]/g, ".$1").split(".");
-  let cursor = root;
-  parts.forEach((part, index) => {
-    const last = index === parts.length - 1;
-    if (last) {
-      cursor[part] = value;
-      return;
-    }
-    cursor[part] = cursor[part] || (/^\d+$/.test(parts[index + 1]) ? [] : {});
-    cursor = cursor[part];
-  });
-}
-
-function cloneJson(value) {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-}
-
-function setJsonPath(root, path, value) {
-  if (!path.length) return value;
-  let cursor = root;
-  path.forEach((part, index) => {
-    if (!cursor || typeof cursor !== "object" || !Object.prototype.hasOwnProperty.call(cursor, part)) {
-      throw new Error("JSON reconstruction path does not exist in the original file.");
-    }
-    const last = index === path.length - 1;
-    if (last) {
-      if (typeof cursor[part] !== "string") throw new Error("JSON reconstruction path must identify a string.");
-      Object.defineProperty(cursor, part, { value, writable: true, enumerable: true, configurable: true });
-      return;
-    }
-    cursor = cursor[part];
-  });
-  return root;
+  return { parsed, strings };
 }
 
 function parseJson(text) {
-  const parsed = JSON.parse(text);
+  const { parsed, strings } = jsonStringTokens(text);
   return {
-    structure: { format: "json", sourceJson: parsed },
-    segments: flattenJson(parsed).map((unit) => ({
-      text: unit.text,
-      key: unit.key,
-      structure: { format: "json", key: unit.key, path: unit.path }
-    }))
+    structure: { format: "json", sourceJson: parsed, source: text },
+    segments: Array.from(strings.values(), ({ path, text }) => {
+      const key = jsonPathLabel(path);
+      return { text, key, structure: { format: "json", key, path } };
+    })
   };
 }
 
 function buildJson(segments, structure = null) {
-  let root = Object.prototype.hasOwnProperty.call(structure || {}, "sourceJson") ? cloneJson(structure.sourceJson) : {};
-  segments.forEach((segment) => {
-    const value = segment.target || "";
-    if (Array.isArray(segment.structure?.path)) {
-      root = setJsonPath(root, segment.structure.path, value);
-    } else if ((segment.structure?.key || segment.id) === "$") {
-      root = value;
-    } else {
-      setLegacyPath(root, segment.structure?.key || segment.id, value);
+  // Legacy projects retain only the parsed tree.
+  const source = structure.source ?? JSON.stringify(structure.sourceJson, null, 2);
+  const { strings } = jsonStringTokens(source);
+  const edits = [];
+  for (const segment of segments) {
+    const key = JSON.stringify(segment.structure.path);
+    const item = strings.get(key);
+    if (!item || (segment.structure.key !== undefined && segment.structure.key !== jsonPathLabel(item.path))) {
+      throw new Error("JSON reconstruction path is missing, repeated or no longer identifies the original string.");
     }
-  });
-  return JSON.stringify(root, null, 2);
+    strings.delete(key);
+    if (segment.target !== undefined && targetText(segment) !== item.text) {
+      edits.push({ start: item.start, end: item.end, value: JSON.stringify(targetText(segment)) });
+    }
+  }
+  return applySourceEdits(source, edits);
 }
 
 function indentOf(line) {
@@ -1010,7 +1082,7 @@ function parseYaml(text) {
     const indent = indentOf(line);
     let parentPath = yamlParentPath(stack, indent);
     const listMatch = line.match(/^(\s*)-\s+(.*)$/);
-    let body = trimmed;
+    let body = line.trimStart();
     let prefix = line.slice(0, line.indexOf(trimmed));
     let arrayItemPath = "";
     if (listMatch) {
@@ -1019,7 +1091,7 @@ function parseYaml(text) {
       const itemIndex = arrayCounters.get(counterKey) || 0;
       arrayCounters.set(counterKey, itemIndex + 1);
       arrayItemPath = `${parentPath || "items"}[${itemIndex}]`;
-      prefix = `${listMatch[1]}- `;
+      prefix = line.slice(0, line.length - listMatch[2].length);
       stack.push({ indent, key: arrayItemPath });
       parentPath = arrayItemPath;
     }
@@ -1029,6 +1101,7 @@ function parseYaml(text) {
     const rawValue = keyMatch ? keyMatch.rawValue : body;
     const path = key ? [parentPath, key].filter(Boolean).join(".") : parentPath;
     const { value, comment } = stripYamlComment(rawValue);
+    const valueSuffix = rawValue.slice(value.length);
     if (!keyMatch && !listMatch) throw new Error(`Unsupported YAML scalar layout on line ${index + 1}. Use single-line scalars or literal/folded blocks.`);
     if (/^[\[{&*!]/.test(value.trim())) throw new Error(`YAML flow collections, anchors, aliases and tags are not supported (line ${index + 1}). Expand them before importing.`);
     if ((value.trim().startsWith('"') && !value.trim().endsWith('"')) || (value.trim().startsWith("'") && !value.trim().endsWith("'"))) throw new Error(`Multiline YAML quoted scalars are not supported (line ${index + 1}). Use a block scalar.`);
@@ -1065,7 +1138,7 @@ function parseYaml(text) {
         segments.push({
           text: blockText,
           key: path,
-          structure: { format: "yaml", key: path, lineStart: index, lineEnd: end, valuePrefix, blockStyle: blockMarker, blockIndent, blockBaseIndent, comment, originalText: blockText }
+          structure: { format: "yaml", key: path, lineStart: index, lineEnd: end, valuePrefix, valueSuffix, blockStyle: blockMarker, blockIndent, blockBaseIndent, comment, originalText: blockText }
         });
       }
       index = end;
@@ -1075,48 +1148,39 @@ function parseYaml(text) {
       segments.push({
         text: unquoteYamlValue(value),
         key: path,
-        structure: { format: "yaml", key: path, lineStart: index, lineEnd: index, valuePrefix, comment }
+        structure: { format: "yaml", key: path, lineStart: index, lineEnd: index, valuePrefix, valueSuffix, comment,
+          quote: /^['"]/.test(value) ? value[0] : "", originalText: unquoteYamlValue(value) }
       });
     }
   }
   return segments;
 }
 
-function buildYaml(segments, structure = null) {
-  const sourceLines = structure?.sourceLines || segments.find((segment) => segment.structure?.sourceLines)?.structure.sourceLines;
-  if (!sourceLines) {
-    return segments
-      .map((segment) => `${segment.structure?.key || segment.id}: ${quoteYamlValue(segment.target || "")}`)
-      .join("\n");
-  }
-  const lines = [...sourceLines];
-  [...segments]
-    .filter((segment) => segment.structure?.format === "yaml")
-    .sort((a, b) => (b.structure?.lineStart || 0) - (a.structure?.lineStart || 0))
-    .forEach((segment) => {
-      const item = segment.structure;
-      const value = segment.target || "";
-      if (item.blockStyle) {
-        if (item.originalText !== undefined && value === item.originalText) return;
-        const indent = " ".repeat(item.blockIndent || 2);
-        const normalized = String(value).replace(/\r\n/g, "\n");
-        if (/^[ \t]/.test(normalized)) {
-          // Quoted scalars preserve leading content spaces without ambiguous indentation.
-          lines.splice(item.lineStart, item.lineEnd - item.lineStart + 1, `${item.valuePrefix}${quoteYamlValue(normalized)}${item.comment ? ` ${item.comment}` : ""}`);
-          return;
-        }
-        const ending = normalized.match(/\n+$/)?.[0].length || 0;
-        const blockStyle = ending === 0 ? "|-" : ending === 1 ? "|" : "|+";
-        const content = ending ? normalized.slice(0, -1) : normalized;
-        const blockLines = content.split("\n").map((line) => `${indent}${line}`);
-        if (item.lineEnd === lines.length - 1 && ending) blockLines.push("");
-        lines.splice(item.lineStart, item.lineEnd - item.lineStart + 1, `${item.valuePrefix}${blockStyle}${item.comment ? ` ${item.comment}` : ""}`, ...blockLines);
-        return;
-      }
-      const comment = item.comment ? ` ${item.comment}` : "";
-      lines[item.lineStart] = `${item.valuePrefix}${quoteYamlValue(value)}${comment}`;
-    });
-  return lines.join("\n");
+function buildYaml(segments, structure) {
+  return rewriteLineBlocks(structure, segments, (item, value, lines) => {
+    if (item.originalText === value) return null;
+    const suffix = item.valueSuffix ?? (item.comment ? " " + item.comment : "");
+    if (!item.blockStyle) {
+      // Preserve the original quoting style where that is unambiguous. Quote
+      // strings which YAML could turn into numbers, dates or other data types.
+      const single = item.quote === "'" && !/[\n\r\x00-\x1f]/.test(value);
+      const plain = !item.quote && /^[\p{L}][\p{L}\p{M}\d _.-]*$/u.test(value) && !/\s$/.test(value) &&
+        !/^(?:yes|no|on|off|true|false|null|y|n)$/i.test(value);
+      const content = single ? "'" + value.replaceAll("'", "''") + "'" : plain ? value : quoteYamlValue(value);
+      return item.valuePrefix + content + suffix;
+    }
+    const normalized = value.replace(/\r\n/g, "\n");
+    if (/^(?:\n)*[ \t]/.test(normalized) || normalized.includes("\r")) {
+      return item.valuePrefix + quoteYamlValue(value) + suffix;
+    }
+    const indent = " ".repeat(item.blockIndent || 2);
+    const ending = normalized.match(/\n+$/)?.[0].length || 0;
+    const style = ending === 0 ? "|-" : ending === 1 ? "|" : "|+";
+    const content = ending ? normalized.slice(0, -1) : normalized;
+    const blockLines = content.split("\n").map((line) => indent + line);
+    if (item.lineEnd === structure.sourceLines.length - 1 && (ending || lines.at(-1) === "")) blockLines.push("");
+    return [item.valuePrefix + style + suffix, ...blockLines].join("\n");
+  });
 }
 
 const htmlBlockSelector = [
@@ -1264,6 +1328,94 @@ function reconstructHtmlChildren(doc, original, translated) {
   return children;
 }
 
+// The browser remains the HTML parser. These offsets are only candidates for
+// preserving source spelling. Accept them only if reparsing produces the exact
+// same document as the protected DOM reconstruction, including template data.
+function htmlSourceSpans(source, doc) {
+  const spans = new Map();
+  const elements = Array.from(doc.querySelectorAll("*"));
+  const walker = doc.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+  const implicit = new Set(["html", "head", "body", "tbody", "colgroup"]);
+  const tokens = /<!--[\s\S]*?-->|<![^>]*>|<\?[^>]*>|<\/[a-z][^>]*>|<([a-z][^\s/>]*)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+  let cursor = 0, index = 0;
+  const mapText = (end) => {
+    if (!source.slice(cursor, end).trim()) return true;
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue.trim()) continue;
+      spans.set(node, { start: cursor, end });
+      return true;
+    }
+    return false;
+  };
+  let match;
+  while ((match = tokens.exec(source))) {
+    if (!mapText(match.index)) return null;
+    cursor = tokens.lastIndex;
+    if (!match[1]) continue;
+    const name = match[1].toLowerCase();
+    while (implicit.has(elements[index]?.localName) && elements[index].localName !== name) index++;
+    const element = elements[index++];
+    if (element?.localName.toLowerCase() !== name) return null;
+    spans.set(element, { start: match.index, end: cursor });
+    if (/^(?:script|style|title|textarea|iframe|noembed|noframes|xmp)$/.test(name)) {
+      const close = new RegExp("</" + name + "(?=[\\s/>])", "ig");
+      close.lastIndex = cursor;
+      const end = close.exec(source);
+      if (!end) return null;
+      tokens.lastIndex = end.index;
+    }
+  }
+  if (!mapText(source.length)) return null;
+  return spans;
+}
+
+function patchHtmlSource(source, before, after) {
+  const spans = htmlSourceSpans(source, before);
+  if (!spans) return null;
+  const edits = [];
+  const pending = [[before.documentElement, after.documentElement]];
+  while (pending.length) {
+    const [original, changed] = pending.pop();
+    if (original.isEqualNode(changed)) continue;
+    if (original.nodeName !== changed.nodeName || original.nodeType !== changed.nodeType) return null;
+    const span = spans.get(original);
+    if (original.nodeType === Node.TEXT_NODE) {
+      if (!span) return null;
+      const raw = source.slice(span.start, span.end);
+      const old = original.data, value = changed.data;
+      let start = 0, end = 0;
+      while (start < old.length && start < value.length && old[start] === value[start]) start++;
+      while (end < old.length - start && end < value.length - start && old[old.length - end - 1] === value[value.length - end - 1]) end++;
+      const removed = old.slice(start, old.length - end);
+      const index = raw.indexOf(removed);
+      // Keep references and CRLF outside an unambiguous edited substring.
+      if (removed && index >= 0 && raw.lastIndexOf(removed) === index) {
+        edits.push({ start: span.start + index, end: span.start + index + removed.length, value: escapeXml(value.slice(start, value.length - end)) });
+      } else edits.push({ ...span, value: escapeXml(value) });
+      continue;
+    }
+    if (original.nodeType !== Node.ELEMENT_NODE) return null;
+    const cleared = !changed.hasChildNodes() && original.childNodes.length === 1 && original.firstChild.nodeType === Node.TEXT_NODE;
+    if (!cleared && original.childNodes.length !== changed.childNodes.length) return null;
+    if (!original.cloneNode(false).isEqualNode(changed.cloneNode(false))) {
+      if (!span) return null;
+      const open = source.slice(span.start, span.end);
+      const patched = open.replace(/(\s+([^\s=/>]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=<>\x60]+)/g, (raw, prefix, name, token) => {
+        const value = changed.getAttribute(name);
+        if (value === null || value === original.getAttribute(name)) return raw;
+        const quote = token[0] === "'" ? "'" : '"';
+        const escaped = escapeXml(value).replaceAll(quote, quote === "'" ? "&#39;" : "&quot;").replaceAll("\r", "&#13;");
+        return prefix + quote + escaped + quote;
+      });
+      edits.push({ ...span, value: patched });
+    }
+    if (cleared) pending.push([original.firstChild, after.createTextNode("")]);
+    else for (let i = 0; i < original.childNodes.length; i++) pending.push([original.childNodes[i], changed.childNodes[i]]);
+  }
+  return applySourceEdits(source, edits);
+}
+
 function buildHtml(segments, structure = null) {
   const source = structure?.source || segments.find((segment) => segment.structure?.htmlSource)?.structure?.htmlSource;
   if (!source) {
@@ -1272,14 +1424,20 @@ function buildHtml(segments, structure = null) {
   const parser = new DOMParser();
   const parserInput = window.CatHan?.appRuntime?.safeHtml?.trusted?.(source) || source;
   const doc = parser.parseFromString(parserInput, "text/html");
+  const before = doc.cloneNode(true);
   /** @type {Array<{element: Element, kind: string, node?: Node, attrName?: string}>} */
   const items = structure?.htmlMappingVersion === 2 ? htmlLocalizationItems(doc) : translatableHtmlElements(doc).map((element) => ({ element, kind: "element" }));
   const ordered = [...segments].sort((a, b) => Number(items[a.structure.elementIndex]?.kind === "attribute") - Number(items[b.structure.elementIndex]?.kind === "attribute"));
   let attributeElements;
+  const seen = new Set();
   ordered.forEach((segment) => {
     const elementIndex = segment.structure?.elementIndex;
     const item = items[elementIndex];
-    if (!item) throw new Error("HTML reconstruction element is missing.");
+    if (!item || seen.has(item) || (segment.structure.kind && item.kind !== segment.structure.kind)) {
+      throw new Error("HTML reconstruction element is missing, repeated or no longer matches the original.");
+    }
+    seen.add(item);
+    if (segment.target === undefined) return;
     const value = targetText(segment);
     if (item.kind === "attribute") {
       attributeElements ||= new Map(items.filter((entry) => entry.kind === "attribute").map((entry) => [entry, translatedAttributeElement(doc, entry)]));
@@ -1288,14 +1446,42 @@ function buildHtml(segments, structure = null) {
       return;
     }
     if (item.kind === "text") { item.node.nodeValue = value; return; }
-    const fragmentInput = window.CatHan?.appRuntime?.safeHtml?.trusted?.(`<body>${value}</body>`) || `<body>${value}</body>`;
+    const original = item.element.innerHTML;
+    if (value === cleanHtmlSegment(original)) return;
+    const leading = original.match(/^\s*/)[0], trailing = original.match(/\s*$/)[0];
+    const fragment = "<body>" + (value.startsWith(leading) ? "" : leading) + value + (value.endsWith(trailing) ? "" : trailing) + "</body>";
+    const fragmentInput = window.CatHan?.appRuntime?.safeHtml?.trusted?.(fragment) || fragment;
     const fragmentDocument = parser.parseFromString(fragmentInput, "text/html");
     if (fragmentDocument.head.childNodes.length) throw new Error("HTML translation cannot introduce document metadata.");
     item.element.replaceChildren(...reconstructHtmlChildren(doc, item.element, fragmentDocument.body));
   });
-  for (const meta of doc.querySelectorAll("meta[charset]")) meta.setAttribute("charset", "utf-8");
-  for (const meta of doc.querySelectorAll('meta[http-equiv="Content-Type" i]')) meta.setAttribute("content", "text/html; charset=utf-8");
-  return `<!doctype html>\n${doc.documentElement.outerHTML}`;
+  for (const meta of doc.querySelectorAll("meta[charset]")) {
+    if (!/^utf-8$/i.test(meta.getAttribute("charset"))) meta.setAttribute("charset", "utf-8");
+  }
+  for (const meta of doc.querySelectorAll('meta[http-equiv="Content-Type" i]')) {
+    const content = meta.getAttribute("content") || "";
+    meta.setAttribute("content", /charset\s*=/i.test(content)
+      ? content.replace(/(charset\s*=\s*["']?)([\w.-]+)/i, (raw, prefix, name) => /^utf-8$/i.test(name) ? raw : prefix + "utf-8")
+      : (content || "text/html") + "; charset=utf-8");
+  }
+  if (before.isEqualNode(doc)) return source;
+  const valid = (html) => {
+    if (html === null) return false;
+    const input = window.CatHan?.appRuntime?.safeHtml?.trusted?.(html) || html;
+    const parsed = parser.parseFromString(input, "text/html");
+    return parsed.isEqualNode(doc) && parsed.documentElement.outerHTML === doc.documentElement.outerHTML;
+  };
+  const patched = patchHtmlSource(source, before, doc);
+  // Empty direct-text targets do not produce a text node when reparsed.
+  doc.normalize();
+  if (valid(patched)) return patched;
+  // Browser repairs, optional tags, moved inline elements, or added/removed
+  // text nodes can defeat offsets. Only return a verified equivalent export.
+  const serializer = new XMLSerializer();
+  const fallback = Array.from(doc.childNodes, (node) => node === doc.documentElement
+    ? doc.documentElement.outerHTML : serializer.serializeToString(node)).join("");
+  if (valid(fallback)) return fallback;
+  throw new Error("The browser could not reconstruct the translated HTML without changing its protected structure.");
 }
 
 function isTranslatableMarkdownText(value) {
@@ -1403,7 +1589,22 @@ function parseMarkdown(text) {
       index += 1;
       continue;
     }
-    if (isMarkdownTableLine(line) || isMarkdownReferenceLine(line) || isMarkdownHorizontalRule(line) || isMarkdownImageOnlyLine(line)) {
+    if (isMarkdownTableLine(line)) {
+      // Keep the entire row together so that escaped pipes and inline code
+      // remain unambiguous. Never expose the alignment divider as text.
+      const start = segments.length;
+      pushLineSegment("table", index, line.match(/^\s*/)[0], line.trim(), line.match(/\s*$/)[0]);
+      if (segments.length > start) segments[start].structure.columns = markdownSeparators(line);
+      index += 1;
+      continue;
+    }
+    if (isMarkdownImageOnlyLine(line)) {
+      const image = line.match(/^(\s*!\[)([^\]]*)(\].*)$/);
+      if (image) pushLineSegment("image-alt", index, image[1], image[2], image[3]);
+      index += 1;
+      continue;
+    }
+    if (isMarkdownReferenceLine(line) || isMarkdownHorizontalRule(line)) {
       index += 1;
       continue;
     }
@@ -1460,28 +1661,21 @@ function parseMarkdown(text) {
   };
 }
 
-function buildMarkdown(segments, structure = null) {
-  const sourceLines = structure?.sourceLines;
-  if (!sourceLines) {
-    return segments.map((segment) => targetText(segment)).join("\n\n");
-  }
-  const lines = [...sourceLines];
-  [...segments]
-    .filter((segment) => segment.structure?.format === "markdown" && Number.isFinite(segment.structure?.lineStart))
-    .sort((a, b) => b.structure.lineStart - a.structure.lineStart)
-    .forEach((segment) => {
-      const item = segment.structure;
-      const value = targetText(segment).replace(/\r/g, "");
-      const start = item.lineStart;
-      const end = Number.isFinite(item.lineEnd) ? item.lineEnd : start;
-      if (item.kind === "paragraph") {
-        lines.splice(start, end - start + 1, ...value.split("\n"));
-        return;
-      }
-      const singleLineValue = value.split("\n").join(" ");
-      lines.splice(start, end - start + 1, `${item.prefix || ""}${singleLineValue}${item.suffix || ""}`);
+function markdownSeparators(value) {
+  return Array.from(value.matchAll(/\\[\s\S]|(\|)/g)).filter((match) => match[1]).length;
+}
+
+function buildMarkdown(segments, structure) {
+  return rewriteLineBlocks(structure, segments, (item, value, lines) => {
+    if (item.kind === "paragraph") return lineTextWithMargins(lines, value);
+    if (item.kind === "table" && (markdownSeparators(value) !== item.columns || /[\r\n]/.test(value))) {
+      throw new Error("Markdown table separators changed. Preserve the column boundaries and escape literal pipes.");
+    }
+    if (item.kind === "image-alt" && Array.from(value.matchAll(/\\[\s\S]|(\])/g)).some((part) => part[1])) {
+      throw new Error("Escape closing brackets in Markdown image descriptions.");
+    }
+    return (item.prefix || "") + value.replace(/\r\n?|\n/g, " ") + (item.suffix || "");
   });
-  return lines.join("\n");
 }
 
 function countDelimitedColumns(line, delimiter) {
@@ -1507,13 +1701,19 @@ function detectDelimitedDelimiter(text, fileName = "") {
     .sort((a, b) => b.count - a.count)[0]?.delimiter || ",";
 }
 
-function parseDelimitedRows(text, delimiter) {
+function parseDelimitedRows(text, delimiter, onCell = null) {
   const rows = [];
   let row = [];
   let cell = "";
   let quoted = false;
-  const value = String(text || "").replace(/^\uFEFF/, "");
-  for (let index = 0; index < value.length; index += 1) {
+  const value = String(text || "");
+  let start = value.startsWith("\uFEFF") ? 1 : 0;
+  const pushCell = (end) => {
+    if (onCell) onCell(rows.length, row.length, start, end, cell);
+    row.push(cell);
+    cell = "";
+  };
+  for (let index = start; index < value.length; index += 1) {
     const char = value[index];
     if (char === '"') {
       if (quoted && value[index + 1] === '"') {
@@ -1523,20 +1723,20 @@ function parseDelimitedRows(text, delimiter) {
         quoted = !quoted;
       }
     } else if (!quoted && char === delimiter) {
-      row.push(cell);
-      cell = "";
+      pushCell(index);
+      start = index + 1;
     } else if (!quoted && (char === "\n" || char === "\r")) {
+      pushCell(index);
       if (char === "\r" && value[index + 1] === "\n") index += 1;
-      row.push(cell);
+      start = index + 1;
       rows.push(row);
       row = [];
-      cell = "";
     } else {
       cell += char;
     }
   }
   if (quoted) throw new Error("The delimited localization file has an unterminated quoted field.");
-  row.push(cell);
+  pushCell(value.length);
   if (row.length > 1 || row.some((item) => String(item || "").trim())) rows.push(row);
   return rows;
 }
@@ -1602,7 +1802,7 @@ function parseDelimitedLocalization(text, fileName, format) {
 
   if (!segments.length) throw new Error("No translatable rows were found in the delimited localization file.");
   return {
-    structure: { format, delimiter, rows, hasHeader, sourceIndex, targetIndex, writeIndex, keyIndex },
+    structure: { format, delimiter, rows, source: text, hasHeader, sourceIndex, targetIndex, writeIndex, keyIndex },
     segments
   };
 }
@@ -1612,6 +1812,32 @@ function buildDelimitedLocalization(segments, structure = null, fallbackDelimite
   const sourceRows = structure?.rows;
   if (!sourceRows) {
     return serializeDelimitedRows(segments.map((segment) => [segment.structure?.key || segment.id || "", segment.source || segment.text || "", segment.target || ""]), delimiter);
+  }
+  if (typeof structure.source === "string") {
+    const source = structure.source;
+    const cells = new Map();
+    const index = structure.writeIndex;
+    if (!hasStructureNumber(index) || index >= sourceRows[0].length) throw new Error("Invalid delimited file column mapping.");
+    parseDelimitedRows(source, delimiter, (row, column, start, end, value) => {
+      if (column <= index) cells.set(row, { column, start, end, value });
+    });
+    const edits = [];
+    for (const segment of segments) {
+      const { rowIndex, writeIndex } = segment.structure;
+      const cell = cells.get(rowIndex);
+      if (!cell || !sourceRows[rowIndex] || (structure.hasHeader && rowIndex === 0) || writeIndex !== index) {
+        throw new Error("Invalid or repeated delimited file row or column mapping.");
+      }
+      cells.delete(rowIndex);
+      const value = targetText(segment);
+      if (cell.column < index) {
+        if (value) edits.push({ start: cell.end, end: cell.end, value: delimiter.repeat(index - cell.column) + quoteDelimitedCell(value, delimiter) });
+      } else if (cell.value !== value) {
+        const quoted = source[cell.start] === '"' && source[cell.end - 1] === '"';
+        edits.push({ start: cell.start, end: cell.end, value: quoted ? '"' + value.replaceAll('"', '""') + '"' : quoteDelimitedCell(value, delimiter) });
+      }
+    }
+    return applySourceEdits(source, edits);
   }
   const rows = sourceRows.map((row) => [...row]);
   segments.forEach((segment) => {
@@ -1634,6 +1860,123 @@ function parseXmlDocument(text, label = "XML") {
   const doc = new DOMParser().parseFromString(parserInput, "application/xml");
   if (xmlParseError(doc)) throw new Error(`${label} is not valid XML.`);
   return doc;
+}
+
+// DOM serialization rewrites every attribute, namespace, entity and line
+// ending. Keep the lexical form of original elements, including the prolog
+// and epilog. Only use the DOM serializer for new or restructured subtrees.
+function serializeEditedXml(source, doc) {
+  const original = parseXmlDocument(source);
+  if (original.documentElement.isEqualNode(doc.documentElement)) return source;
+  const serializer = new XMLSerializer();
+  const elements = original.getElementsByTagName("*");
+  const spans = new Map();
+  const stack = [];
+  let index = 0;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>"'[]|"[^"]*"|'[^']*'|\[[\s\S]*?\]\s*(?=>))*>|<\/[^>]+>|<(?:[^<>"']|"[^"]*"|'[^']*')+>/g;
+  for (const { 0: token, index: start } of source.matchAll(tokens)) {
+    if (token.startsWith("<?") || token.startsWith("<!")) continue;
+    if (token.startsWith("</")) {
+      const span = stack.pop();
+      if (!span || span.name !== token.slice(2, -1).trim()) throw new Error("Cannot map original XML closing tag.");
+      span.close = start;
+      span.end = start + token.length;
+      continue;
+    }
+    const element = elements[index++];
+    const name = token.slice(1).match(/^[^\s/>]+/)?.[0];
+    if (!element || element.nodeName !== name) throw new Error("Cannot map original XML element.");
+    const span = { name, start, openEnd: start + token.length, close: start + token.length, end: start + token.length };
+    spans.set(element, span);
+    if (!token.endsWith("/>")) stack.push(span);
+  }
+  if (stack.length || index !== elements.length) throw new Error("Incomplete original XML mapping.");
+  const attributeValue = (value, quote) => escapeXml(value)
+    .replaceAll(quote, quote === '"' ? "&quot;" : "&apos;")
+    .replaceAll("\t", "&#9;").replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
+  const render = (before, after) => {
+    if (!before || before.nodeName !== after.nodeName || before.namespaceURI !== after.namespaceURI) {
+      return serializer.serializeToString(after);
+    }
+    const span = spans.get(before);
+    if (before.isEqualNode(after)) return source.slice(span.start, span.end);
+    let open = source.slice(span.start, span.openEnd);
+    if (!before.cloneNode(false).isEqualNode(after.cloneNode(false))) {
+      open = open.replace(/(\s+([^\s=]+)\s*=\s*)(["'])([\s\S]*?)\3/g, (raw, prefix, name, quote) => {
+        if (!after.hasAttribute(name)) return "";
+        const value = after.getAttribute(name);
+        return before.getAttribute(name) === value ? raw : prefix + quote + attributeValue(value, quote) + quote;
+      });
+      for (const attr of after.attributes) {
+        if (!before.hasAttribute(attr.name)) {
+          // Serializing an inline element in isolation materializes inherited
+          // namespaces. They are already in scope in the original document.
+          if (attr.namespaceURI === "http://www.w3.org/2000/xmlns/" &&
+              before.lookupNamespaceURI(attr.name === "xmlns" ? null : attr.localName) === attr.value) continue;
+          open = open.replace(/\/?>$/, (close) => " " + attr.name + '="' + attributeValue(attr.value, '"') + '"' + close);
+        }
+      }
+    }
+    if (open.endsWith("/>")) {
+      if (!after.hasChildNodes()) return open;
+      open = open.slice(0, -2) + ">";
+    }
+    const close = source.slice(span.close, span.end) || "</" + after.nodeName + ">";
+    const oldChildren = Array.from(before.children);
+    const parts = [open];
+    let childIndex = 0;
+    let previous = span.openEnd;
+    let previousNode = before.firstChild;
+    let gap = [];
+    // Text, whitespace, comments, CDATA and processing instructions between
+    // elements can be preserved as one exact span if the DOM is unchanged.
+    const writeGap = (boundary, next) => {
+      let same = true;
+      for (const node of gap) {
+        if (!previousNode || previousNode === next || !previousNode.isEqualNode(node)) { same = false; break; }
+        previousNode = previousNode.nextSibling;
+      }
+      if (same && previousNode === next) parts.push(source.slice(previous, boundary));
+      else for (const node of gap) parts.push(serializer.serializeToString(node));
+      gap = [];
+    };
+    for (const node of after.childNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) { gap.push(node); continue; }
+      const old = oldChildren[childIndex];
+      // Inserting a cell before another <c> must not repurpose the existing
+      // cell's original span or move its namespace declaration to a run.
+      const insertedSibling = old && oldChildren.length < after.children.length &&
+        node.nextElementSibling && old.isEqualNode(node.nextElementSibling);
+      if (!old || old.nodeName !== node.nodeName || insertedSibling) {
+        // A newly inserted target has no original span. Leave the following
+        // original child available for matching, including any leading trivia.
+        for (const item of gap) parts.push(serializer.serializeToString(item));
+        gap = [];
+        parts.push(serializer.serializeToString(node));
+        continue;
+      }
+      childIndex++;
+      const childSpan = spans.get(old);
+      writeGap(childSpan.start, old);
+      parts.push(render(old, node));
+      previous = childSpan.end;
+      previousNode = old.nextSibling;
+    }
+    writeGap(span.close, null);
+    parts.push(close);
+    return parts.join("");
+  };
+  const root = spans.get(original.documentElement);
+  const result = source.slice(0, root.start) + render(original.documentElement, doc.documentElement) + source.slice(root.end);
+  parseXmlDocument(result, "Translated XML");
+  return result;
+}
+
+function packageXmlBytes(entries, path, doc) {
+  const source = readPackageText(entries, path);
+  const bom = entries.get(path).data;
+  const prefix = bom[0] === 0xef && bom[1] === 0xbb && bom[2] === 0xbf ? "\uFEFF" : "";
+  return localizationTextEncoder.encode(prefix + serializeEditedXml(source, doc));
 }
 
 function escapeXml(value) {
@@ -1710,6 +2053,10 @@ function parseAndroidXml(text) {
 function replaceXmlChildren(doc, element, value) {
   const text = String(value || "");
   if (!element.children.length) {
+    if (element.childNodes.length === 1 && element.firstChild.nodeType === Node.CDATA_SECTION_NODE && !text.includes("]]>")) {
+      element.firstChild.data = text;
+      return;
+    }
     element.textContent = text;
     return;
   }
@@ -1732,6 +2079,14 @@ function replaceXmlChildren(doc, element, value) {
   });
 }
 
+// Legacy projects may reference earlier indexes that included non-string
+// resources. A unique key can safely resolve these without guessing on repeats.
+function uniqueResourceKeys(items) {
+  const keys = new Map();
+  for (const item of items) keys.set(item.key, keys.has(item.key) ? null : item);
+  return keys;
+}
+
 function buildAndroidXml(segments, structure = null) {
   const source = structure?.source;
   if (!source) {
@@ -1740,20 +2095,25 @@ function buildAndroidXml(segments, structure = null) {
   }
   const doc = parseXmlDocument(source, "Android resource XML");
   const items = translatableAndroidElements(doc);
+  const seen = new Set();
+  const keys = uniqueResourceKeys(items);
   segments.forEach((segment) => {
     const elementIndex = segment.structure?.elementIndex;
-    const item = segment.structure?.key ? items.find((candidate) => candidate.key === segment.structure.key) : items[elementIndex];
-    if (!item) throw new Error("Android resource mapping is missing or no longer translatable. Reimport the original file.");
+    const key = segment.structure?.key;
+    const item = key && items[elementIndex]?.key !== key ? keys.get(key) : items[elementIndex];
+    if (!item || seen.has(item) || (segment.structure.key && item.key !== segment.structure.key)) throw new Error("Android resource mapping is missing, repeated or no longer translatable. Reimport the original file.");
+    seen.add(item);
+    if (targetText(segment) === serializedXmlChildren(item.element)) return;
     const keepQuotedWrapper = !item.element.children.length && /^"[\s\S]*"$/.test(item.element.textContent.trim()) && /^"[\s\S]*"$/.test(targetText(segment).trim());
     replaceXmlChildren(doc, item.element, targetText(segment));
-    const walker = doc.createTreeWalker(item.element, NodeFilter.SHOW_TEXT);
+    const walker = doc.createTreeWalker(item.element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
     while (walker.nextNode()) {
       const value = walker.currentNode.nodeValue;
       const first = value.search(/\S/), last = value.trimEnd().length - 1;
       walker.currentNode.nodeValue = value.replace(/\\[\s\S]|['"]/g, (token, index) => token.startsWith("\\") || (keepQuotedWrapper && token === '"' && (index === first || index === last)) ? token : `\\${token}`);
     }
   });
-  return new XMLSerializer().serializeToString(doc);
+  return serializeEditedXml(source, doc);
 }
 
 function unescapeAppleString(value) {
@@ -1778,19 +2138,21 @@ function parseAppleStrings(text) {
   const lines = source.split(/\r?\n/);
   const pattern = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"((?:\\[\s\S]|[^"\\])*)"\s*=\s*"((?:\\[\s\S]|[^"\\])*)"\s*;/g;
   const segments = [];
+  let lineIndex = 0, offset = 0;
   for (const match of source.matchAll(pattern)) {
     if (match[1] === undefined) continue;
     const key = unescapeAppleString(match[1]);
     const value = unescapeAppleString(match[2]);
     if (!value.trim()) continue;
     const valueStart = match.index + match[0].indexOf('"', match[1].length + 2) + 1;
+    for (; offset < match.index; offset++) if (source[offset] === "\n") lineIndex++;
     segments.push({
       text: value,
       key,
       structure: {
         format: "apple-strings",
         key,
-        lineIndex: source.slice(0, match.index).split("\n").length - 1,
+        lineIndex,
         start: valueStart,
         end: valueStart + match[2].length
       }
@@ -1803,13 +2165,27 @@ function parseAppleStrings(text) {
   };
 }
 
+// Match original ranges against the parser again so that a damaged mapping
+// cannot overwrite comments, executable code, keys or another literal.
+function rewriteLiteralValues(segments, source, parsed, encode) {
+  const originals = new Map(parsed.segments.map((row) => [row.structure.start, row]));
+  const edits = [];
+  for (const segment of segments) {
+    const { start, end, quote, key } = segment.structure;
+    const row = originals.get(start);
+    if (!row || row.structure.end !== end || (quote && quote !== row.structure.quote) || (key && key !== row.key)) {
+      throw new Error("Missing, repeated or invalid string literal mapping. Reimport the original file.");
+    }
+    originals.delete(start);
+    const value = targetText(segment);
+    if (segment.target !== undefined && value !== row.text) edits.push({ start, end, value: encode(value, row.structure) });
+  }
+  return applySourceEdits(source, edits);
+}
+
 function buildAppleStrings(segments, structure = null) {
   if (typeof structure?.source === "string" && segments.every((segment) => Number.isInteger(segment.structure?.start))) {
-    let output = structure.source;
-    [...segments].sort((a, b) => b.structure.start - a.structure.start).forEach((segment) => {
-      output = `${output.slice(0, segment.structure.start)}${escapeAppleString(targetText(segment))}${output.slice(segment.structure.end)}`;
-    });
-    return output;
+    return rewriteLiteralValues(segments, structure.source, parseAppleStrings(structure.source), escapeAppleString);
   }
   const sourceLines = structure?.sourceLines;
   if (!sourceLines) {
@@ -2153,7 +2529,7 @@ async function buildIdmlFile(segments, structure = null) {
     changed = true;
     entries.set(path, {
       name: path,
-      data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml))
+      data: packageXmlBytes(entries, path, xml)
     });
   }
 
@@ -2302,10 +2678,13 @@ function buildGenericXml(segments, structure = null) {
   const items = collectGenericXmlItems(doc, structure.documentFormat || "xml", { protectNestedOptOut: structure.xmlMappingVersion === 2 });
   const ordered = [...segments].sort((a, b) => Number(items[a.structure.itemIndex]?.kind === "attribute") - Number(items[b.structure.itemIndex]?.kind === "attribute"));
   let attributeElements;
+  const seen = new Set();
   ordered.forEach((segment) => {
     const itemIndex = segment.structure?.itemIndex;
-    if (!items[itemIndex]) throw new Error("XML reconstruction element is missing.");
+    if (!items[itemIndex] || seen.has(itemIndex)) throw new Error("XML reconstruction element is missing or repeated.");
+    seen.add(itemIndex);
     const item = items[itemIndex];
+    if (item.kind !== "attribute" && targetText(segment) === item.value) return;
     if (item.kind === "text") { item.node.nodeValue = targetText(segment); return; }
     if (item.kind === "attribute") {
       attributeElements ||= new Map(items.filter((entry) => entry.kind === "attribute").map((entry) => [entry, translatedAttributeElement(doc, entry)]));
@@ -2315,7 +2694,7 @@ function buildGenericXml(segments, structure = null) {
     }
     replaceXmlChildren(doc, item.element, targetText(segment));
   });
-  return new XMLSerializer().serializeToString(doc);
+  return serializeEditedXml(structure.source, doc);
 }
 
 function collectResxItems(doc) {
@@ -2355,14 +2734,17 @@ function buildResx(segments, structure = null) {
   if (!structure?.source) throw new Error("RESX reconstruction source data is missing.");
   const doc = parseXmlDocument(structure.source, "RESX XML");
   const items = collectResxItems(doc);
+  const seen = new Set();
+  const keys = uniqueResourceKeys(items);
   segments.forEach((segment) => {
     const itemIndex = segment.structure?.itemIndex;
     const key = segment.structure?.key;
-    const item = key ? items.find((candidate) => candidate.key === key) : items[itemIndex];
-    if (!item) throw new Error("RESX resource mapping is missing or refers to a non-string resource. Reimport this file before exporting.");
-    item.valueElement.textContent = targetText(segment);
+    const item = key && items[itemIndex]?.key !== key ? keys.get(key) : items[itemIndex];
+    if (!item || seen.has(item) || (key && key !== item.key)) throw new Error("RESX resource mapping is missing, repeated or refers to a non-string resource. Reimport this file before exporting.");
+    seen.add(item);
+    if (item.value !== targetText(segment)) replaceXmlChildren(doc, item.valueElement, targetText(segment));
   });
-  return new XMLSerializer().serializeToString(doc);
+  return serializeEditedXml(structure.source, doc);
 }
 
 function collectTsMessages(doc) {
@@ -2414,34 +2796,49 @@ function buildTsXml(segments, structure = null) {
   if (!structure?.source) throw new Error("TS reconstruction source data is missing.");
   const doc = parseXmlDocument(structure.source, "TS XML");
   const messages = collectTsMessages(doc);
+  const messageMap = new Map(messages.map((message) => [message.messageIndex, message]));
+  const allMessages = doc.getElementsByTagNameNS("*", "message");
+  const seen = new Set();
+  const changed = new Set();
   segments.forEach((segment) => {
     const message = Number.isInteger(segment.structure?.messageIndex)
-      ? messages.find((item) => item.messageIndex === segment.structure.messageIndex)
+      ? messageMap.get(segment.structure.messageIndex)
       : messages[segment.structure?.itemIndex];
-    if (!message) return;
+    if (!message) {
+      // Older projects could include obsolete messages that are now excluded.
+      const original = allMessages[segment.structure?.messageIndex];
+      if (original && ["obsolete", "vanished"].includes(childElementByLocalName(original, "translation")?.getAttribute("type"))) return;
+      throw new Error("Qt TS message mapping is invalid.");
+    }
     let targetElement = message.targetElement;
     if (!targetElement) {
-      targetElement = doc.createElementNS(message.message.namespaceURI || doc.documentElement.namespaceURI || null, "translation");
+      targetElement = doc.createElementNS(message.message.namespaceURI, message.message.prefix ? message.message.prefix + ":translation" : "translation");
+      message.targetElement = targetElement;
       if (message.sourceElement.nextSibling) message.message.insertBefore(targetElement, message.sourceElement.nextSibling);
       else message.message.appendChild(targetElement);
     }
     let valueElement = targetElement;
     if (Number.isInteger(segment.structure?.pluralIndex)) valueElement = directChildElementsByName(valueElement, "numerusform")[segment.structure.pluralIndex];
     if (Number.isInteger(segment.structure?.lengthVariantIndex)) valueElement = valueElement && directChildElementsByName(valueElement, "lengthvariant")[segment.structure.lengthVariantIndex];
-    if (!valueElement) throw new Error("Qt TS plural or length-variant reconstruction data is invalid.");
+    if (!valueElement || seen.has(valueElement) || directChildElementsByName(valueElement, "numerusform").length ||
+        directChildElementsByName(valueElement, "lengthvariant").length) throw new Error("Qt TS plural or length-variant reconstruction data is invalid or repeated.");
+    seen.add(valueElement);
+    if (serializedXmlChildren(valueElement, true) === targetText(segment)) return;
+    changed.add(message);
     if (!valueElement.children.length && message.sourceElement.children.length) {
       valueElement.replaceChildren(...Array.from(message.sourceElement.childNodes, (node) => node.cloneNode(true)));
     }
     replaceXmlChildren(doc, valueElement, targetText(segment));
   });
-  messages.forEach((message) => {
-    const targetElement = childElementByLocalName(message.message, "translation");
-    if (!targetElement) return;
-    const messageSegments = segments.filter((segment) => segment.structure?.messageIndex === message.messageIndex);
-    if (messageSegments.length && messageSegments.every((segment) => targetText(segment).trim())) targetElement.removeAttribute("type");
+  changed.forEach(({ targetElement }) => {
+    const complete = (element) => {
+      const variants = Array.from(element.children).filter((child) => ["numerusform", "lengthvariant"].includes(child.localName));
+      return variants.length ? variants.every(complete) : Boolean(serializedXmlChildren(element).trim());
+    };
+    if (complete(targetElement)) targetElement.removeAttribute("type");
     else targetElement.setAttribute("type", "unfinished");
   });
-  return new XMLSerializer().serializeToString(doc);
+  return serializeEditedXml(structure.source, doc);
 }
 
 function collectBilingualXmlPairs(doc, documentFormat) {
@@ -2449,14 +2846,14 @@ function collectBilingualXmlPairs(doc, documentFormat) {
   const pairs = [];
   const addPair = (sourceElement, targetElement, key, targetName = "target", targetLanguage = "") => {
     if (!sourceElement || usedSources.has(sourceElement)) return;
-    const source = serializedXmlChildren(sourceElement);
+    const source = serializedXmlChildren(sourceElement, true);
     if (!hasMeaningfulText(source)) return;
     usedSources.add(sourceElement);
     pairs.push({
       sourceElement,
       targetElement,
       source,
-      target: targetElement ? serializedXmlChildren(targetElement) : "",
+      target: targetElement ? serializedXmlChildren(targetElement, true) : "",
       targetName,
       targetLanguage,
       key: key || xmlElementKey(sourceElement.parentElement, `${documentFormat}-${pairs.length + 1}`)
@@ -2477,8 +2874,17 @@ function collectBilingualXmlPairs(doc, documentFormat) {
       const settings = doc.querySelector("UserSettings");
       const sourceLanguage = (settings?.getAttribute("SourceLanguage") || "").toLowerCase();
       const targetLanguage = settings?.getAttribute("TargetLanguage") || "";
-      const sourceVariant = variants.find((variant) => (variant.getAttribute("Lang") || "").toLowerCase() === sourceLanguage) || variants[0];
-      const targetVariant = variants.find((variant) => targetLanguage && (variant.getAttribute("Lang") || "").toLowerCase() === targetLanguage.toLowerCase()) || variants.find((variant) => variant !== sourceVariant);
+      const matching = (language, except) => {
+        const candidates = variants.filter((variant) => variant !== except &&
+          (!language || tmxLanguage(variant.getAttribute("Lang")) === tmxLanguage(language)));
+        if (candidates.length > 1) throw new Error("TTX language variants are ambiguous.");
+        return candidates[0];
+      };
+      const sourceVariant = sourceLanguage ? matching(sourceLanguage) : variants[0];
+      if (!sourceVariant || (targetLanguage && tmxLanguage(sourceVariant.getAttribute("Lang")) === tmxLanguage(targetLanguage))) {
+        throw new Error("TTX source language is missing or conflicts with the target language.");
+      }
+      const targetVariant = matching(targetLanguage, sourceVariant);
       if (!targetVariant && !targetLanguage) throw new Error("TTX target-language metadata is missing.");
       addPair(sourceVariant, targetVariant, unit.getAttribute("id") || `tu-${index + 1}`, "Tuv", targetLanguage);
       return;
@@ -2517,12 +2923,18 @@ function buildBilingualXml(segments, structure = null) {
   if (!structure?.source) throw new Error("Bilingual XML reconstruction source data is missing.");
   const doc = parseXmlDocument(structure.source, "Bilingual XML");
   const pairs = collectBilingualXmlPairs(doc, structure.documentFormat || "xml");
+  const seen = new Set();
   segments.forEach((segment) => {
     const pairIndex = segment.structure?.pairIndex;
-    if (!Number.isFinite(pairIndex) || !pairs[pairIndex]) return;
     const pair = pairs[pairIndex];
+    if (!pair || seen.has(pair) || (segment.structure.key && pair.key !== segment.structure.key)) {
+      throw new Error("Bilingual XML segment mapping is missing, repeated or no longer matches the original.");
+    }
+    seen.add(pair);
+    if (pair.target === targetText(segment)) return;
     if (!pair.targetElement) {
-      pair.targetElement = doc.createElementNS(pair.sourceElement.namespaceURI, pair.targetName);
+      const prefix = pair.sourceElement.prefix;
+      pair.targetElement = doc.createElementNS(pair.sourceElement.namespaceURI, prefix ? prefix + ":" + pair.targetName : pair.targetName);
       if (pair.targetLanguage) pair.targetElement.setAttribute("Lang", pair.targetLanguage);
       pair.sourceElement.parentNode.insertBefore(pair.targetElement, pair.sourceElement.nextSibling);
     }
@@ -2531,7 +2943,7 @@ function buildBilingualXml(segments, structure = null) {
     }
     replaceXmlChildren(doc, pair.targetElement, targetText(segment));
   });
-  return new XMLSerializer().serializeToString(doc);
+  return serializeEditedXml(structure.source, doc);
 }
 
 function tmxChildren(element, name) {
@@ -2625,12 +3037,17 @@ function buildTmxDocument(segments, structure) {
     const unit = units[mapping.unitIndex];
     const variants = tmxChildren(unit, "tuv");
     if (!unit || !variants[mapping.sourceVariantIndex] || seen.has(mapping.unitIndex) ||
+        (mapping.key && mapping.key !== (unit.getAttribute("tuid") || `tmx-${mapping.unitIndex + 1}`)) ||
+        tmxVariantIndex(variants, structure.sourceLang) !== mapping.sourceVariantIndex ||
+        tmxVariantIndex(variants, structure.targetLang, mapping.sourceVariantIndex) !== mapping.targetVariantIndex ||
         mapping.sourceVariantIndex === mapping.targetVariantIndex ||
         (mapping.targetVariantIndex >= 0 && !variants[mapping.targetVariantIndex])) {
       throw new Error("TMX translation unit or language variant mapping is invalid.");
     }
     seen.add(mapping.unitIndex);
     let targetVariant = variants[mapping.targetVariantIndex];
+    const value = targetText(segment);
+    if (value === tmxContent(childElementByLocalName(targetVariant, "seg"), [])) continue;
     const create = (name) => doc.createElementNS(unit.namespaceURI, unit.prefix ? `${unit.prefix}:${name}` : name);
     if (!targetVariant) {
       targetVariant = create("tuv");
@@ -2644,13 +3061,15 @@ function buildTmxDocument(segments, structure) {
     }
     const codes = [...new Set(mapping.inlineCodes)].filter(Boolean).sort((a, b) => b.length - a.length);
     const pattern = codes.length ? new RegExp(`(${codes.map((code) => code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g") : null;
-    const value = targetText(segment);
+    if (!pattern && !targetElement.children.length) {
+      replaceXmlChildren(doc, targetElement, value);
+      continue;
+    }
     const content = pattern ? value.split(pattern).map((part) => codes.includes(part) ? part : escapeXml(part)).join("") : escapeXml(value);
     const fragment = parseXmlDocument(`<wrapper>${content}</wrapper>`, "TMX target inline content");
     targetElement.replaceChildren(...Array.from(fragment.documentElement.childNodes, (node) => doc.importNode(node, true)));
   }
-  // XMLSerializer emits Unicode; do not retain a legacy encoding declaration.
-  return new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^?]*\?>\s*/i, "");
+  return serializeEditedXml(structure.source, doc);
 }
 
 function splitTextBlocks(text) {
@@ -2694,18 +3113,15 @@ function parsePlainText(text, documentFormat = "txt") {
   return { structure: { format: "plain-text", documentFormat, sourceLines: lines }, segments };
 }
 
-function buildPlainText(segments, structure = null) {
-  const lines = [...(structure?.sourceLines || [])];
-  [...segments]
-    .filter((segment) => Number.isFinite(segment.structure?.lineStart))
-    .sort((a, b) => b.structure.lineStart - a.structure.lineStart)
-    .forEach((segment) => {
-      const start = segment.structure.lineStart;
-      const end = Number.isFinite(segment.structure.lineEnd) ? segment.structure.lineEnd : start;
-      const replacement = String(targetText(segment)).replace(/\r/g, "").split("\n");
-      lines.splice(start, end - start + 1, ...replacement);
-    });
-  return lines.join("\n");
+function lineTextWithMargins(lines, value) {
+  const original = lines.join("\n");
+  const prefix = original.match(/^[ \t]*/)[0];
+  const suffix = original.match(/[ \t]*$/)[0];
+  return (value.startsWith(prefix) ? "" : prefix) + value + (value.endsWith(suffix) ? "" : suffix);
+}
+
+function buildPlainText(segments, structure) {
+  return rewriteLineBlocks(structure, segments, (_item, value, lines) => lineTextWithMargins(lines, value));
 }
 
 function propertiesSeparatorIndex(line) {
@@ -2785,15 +3201,11 @@ function parsePropertiesText(text) {
   return { structure: { format: "properties", sourceLines: lines }, segments };
 }
 
-function buildProperties(segments, structure = null) {
-  const lines = [...(structure?.sourceLines || [])];
-  [...segments].sort((a, b) => b.structure.lineIndex - a.structure.lineIndex).forEach((segment) => {
-    const lineIndex = segment.structure?.lineIndex;
-    if (!Number.isFinite(lineIndex)) return;
-    const lineEnd = Number.isInteger(segment.structure.lineEnd) ? segment.structure.lineEnd : lineIndex;
-    lines.splice(lineIndex, lineEnd - lineIndex + 1, `${segment.structure?.prefix || ""}${encodePropertiesValue(targetText(segment))}`);
+function buildProperties(segments, structure) {
+  return rewriteLineBlocks(structure, segments, (item, value, _lines, segment) => {
+    if (value === (segment.source ?? segment.text)) return null;
+    return (item.prefix || "") + encodePropertiesValue(value);
   });
-  return lines.join("\n");
 }
 
 function decodeCodeString(raw, quote, documentFormat) {
@@ -2855,6 +3267,7 @@ function parseCodeStringText(text, documentFormat = "php") {
     const before = source.slice(0, match.index);
     // Resource identifiers and comments are scaffolding, never translations.
     if (/^\s*(?:=>|:)/.test(after) || (/\[\s*$/.test(before) && /^\s*\]/.test(after))) continue;
+    if (documentFormat === "ts" && /\b(?:from|import|(?:import|require)\s*\()\s*$/.test(before)) continue;
     if (documentFormat === "php" && quote === "`") continue;
     const value = decodeCodeString(raw, quote, documentFormat);
     if (!hasMeaningfulText(value)) continue;
@@ -2880,20 +3293,14 @@ function parseCodeStringText(text, documentFormat = "php") {
 }
 
 function buildCodeStringText(segments, structure = null) {
-  let output = String(structure?.source || "");
-  [...segments]
-    .filter((segment) => Number.isFinite(segment.structure?.start) && Number.isFinite(segment.structure?.end))
-    .sort((a, b) => b.structure.start - a.structure.start)
-    .forEach((segment) => {
-      const quote = segment.structure?.quote || '"';
-      const value = targetText(segment);
-      const encoded = structure?.documentFormat === "dtd"
-        ? value.replace(/&(?!(?:[A-Za-z_:][\w.:-]*|#\d+|#x[\da-fA-F]+);)/g, "&amp;").replace(/%/g, "&#37;").replace(/</g, "&lt;").replaceAll(quote, quote === '"' ? "&quot;" : "&apos;")
-        : encodeCodeString(value, quote, structure?.documentFormat, segment.structure?.interpolation || []);
-      const replacement = `${quote}${encoded}${quote}`;
-      output = `${output.slice(0, segment.structure.start)}${replacement}${output.slice(segment.structure.end)}`;
-    });
-  return output;
+  const { source, documentFormat } = structure;
+  const parsed = documentFormat === "dtd" ? parseQuotedText(source) : parseCodeStringText(source, documentFormat);
+  return rewriteLiteralValues(segments, source, parsed, (value, { quote, interpolation }) => {
+    const encoded = documentFormat === "dtd"
+      ? value.replace(/&(?!(?:[A-Za-z_:][\w.:-]*|#\d+|#x[\da-fA-F]+);)/g, "&amp;").replace(/%/g, "&#37;").replace(/</g, "&lt;").replaceAll(quote, quote === '"' ? "&quot;" : "&apos;")
+      : encodeCodeString(value, quote, documentFormat, interpolation);
+    return quote + encoded + quote;
+  });
 }
 
 function parseQuotedText(text, documentFormat = "dtd") {
@@ -2954,15 +3361,8 @@ function parseMifText(text) {
 }
 
 function buildMifText(segments, structure = null) {
-  let output = String(structure?.source || "");
-  [...segments]
-    .filter((segment) => Number.isFinite(segment.structure?.start) && Number.isFinite(segment.structure?.end))
-    .sort((a, b) => b.structure.start - a.structure.start)
-    .forEach((segment) => {
-      const replacement = `${segment.structure?.prefix || "<String `"}${encodeCodeString(targetText(segment), "'")}${segment.structure?.suffix || "'>"}`;
-      output = `${output.slice(0, segment.structure.start)}${replacement}${output.slice(segment.structure.end)}`;
-    });
-  return output;
+  return rewriteLiteralValues(segments, structure.source, parseMifText(structure.source),
+    (value, { prefix, suffix }) => prefix + encodeCodeString(value, "'") + suffix);
 }
 
 function subtitleTimingPattern(format) {
@@ -3025,7 +3425,48 @@ function subtitleStartTime(line) {
   return match ? ((Number(match[1] || 0) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number(match[4]) : 0;
 }
 
+// Text-only edits keep numbering (including unnumbered SRT), literal timing
+// lines, NOTE/STYLE blocks, blank separators and final newline as authored.
+function rewriteSubtitleText(segments, structure, format) {
+  const source = format === "srt" ? structure.source : structure.blocks.map((block, index) =>
+    block.join("\n") + (structure.subtitleLayout[index] || "")).join("");
+  const sourceLines = source.split("\n");
+  const pattern = format === "srt" ? SRT_TIMING_PATTERN : subtitleTimingPattern(format);
+  const mappings = [];
+  let first = 0;
+  for (let cursor = 0; cursor <= sourceLines.length; cursor++) {
+    if (sourceLines[cursor]?.trim()) continue;
+    if (cursor === first) {
+      first++;
+      continue;
+    }
+    const lines = sourceLines.slice(first, cursor);
+    const timing = format === "vtt" && /^(?:WEBVTT|NOTE|STYLE|REGION)(?:[ \t]|$)/.test(lines[0])
+      ? -1 : lines.findIndex((line) => pattern.test(line.trim()));
+    mappings.push(timing < 0 ? null : { lineStart: first + timing + 1, lineEnd: cursor - 1, timing: lines[timing].trim() });
+    first = cursor + 1;
+  }
+  const mapped = segments.map((segment) => {
+    const item = segment.structure;
+    const mapping = mappings[item.blockIndex];
+    if (!mapping || mapping.lineEnd < mapping.lineStart ||
+        (format === "srt" ? item.timing : structure.blocks[item.blockIndex]?.[item.timingIndex]?.trim()) !== mapping.timing) {
+      throw new Error("Subtitle cue does not match the original timing or text mapping.");
+    }
+    editedSubtitleTiming(segment, mapping.timing, format);
+    return { target: segment.target, structure: mapping };
+  });
+  return rewriteLineBlocks({ ...structure, sourceLines }, mapped, (_item, value, lines) => {
+    if (value === cleanSrtCueText(lines.join("\n"))) return null;
+    return value.replace(/\r\n?/g, "\n").split("\n").filter((line) => line.trim()).join("\n");
+  });
+}
+
 function buildSubtitleText(segments, structure = null, _format = "vtt") {
+  if (structure?.subtitleLayout && !segments.some((segment) =>
+    segment.subtitle?.cues || segment.subtitle?.timing || segment.subtitle?.removedBlocks?.length)) {
+    return rewriteSubtitleText(segments, structure, _format);
+  }
   const blocks = (structure?.blocks || []).map((block) => [...block]);
   const removedBlocks = new Set(segments.flatMap((segment) => segment.subtitle?.removedBlocks || []));
   const replacements = new Map();
@@ -3057,7 +3498,7 @@ function buildSubtitleText(segments, structure = null, _format = "vtt") {
     outputBlocks = outputBlocks.map((block) => cueLine(block) ? sorted[index++] : block);
   }
   const output = outputBlocks.map((block) => block.join("\n")).join("\n\n");
-  return structure?.sourceEndedWithNewline ? `${output}\n` : output;
+  return (structure?.sourceEndedWithNewline && !output.endsWith("\n") ? output + "\n" : output).replaceAll("\n", structure?.lineEnding || "\n");
 }
 
 function openXmlKindForEntries(entries) {
@@ -3525,7 +3966,7 @@ async function buildMultilingualExcelFile(segments, structure) {
     }
     dimension.setAttribute("ref", `${excelColumnLetter(minColumn)}${minRow}:${excelColumnLetter(maxColumn)}${maxRow}`);
   }
-  entries.set(settings.sheetPath, { name: settings.sheetPath, data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml)) });
+  entries.set(settings.sheetPath, { name: settings.sheetPath, data: packageXmlBytes(entries, settings.sheetPath, xml) });
   return zipPackageEntries(entries);
 }
 
@@ -3616,7 +4057,7 @@ async function buildOpenXmlPackageFile(segments, structure = null) {
       if (kind === "spreadsheet" && openXmlTextModel(item.container, kind).plain.length > 32767) throw new Error("Excel text exceeds the 32,767-character cell limit.");
       partChanged ||= changedItem;
     });
-    if (partChanged) entries.set(path, { name: path, data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml)) });
+    if (partChanged) entries.set(path, { name: path, data: packageXmlBytes(entries, path, xml) });
     changed ||= partChanged;
   }
   return changed ? zipPackageEntries(entries) : base64ToBytes(structure.packageBase64);
@@ -3626,12 +4067,21 @@ function openDocumentTextPaths(entries) {
   return ["content.xml", "styles.xml"].filter((path) => entries.has(path));
 }
 
+function openDocumentGeneratedValue(element) {
+  const cell = element.parentElement;
+  if (localNameLower(cell) !== "table-cell") return false;
+  const valueType = cell.getAttributeNS("urn:oasis:names:tc:opendocument:xmlns:office:1.0", "value-type") || cell.getAttribute("office:value-type");
+  return cell.hasAttributeNS("urn:oasis:names:tc:opendocument:xmlns:table:1.0", "formula") ||
+    cell.hasAttribute("table:formula") || Boolean(valueType && valueType !== "string");
+}
+
 function collectOpenDocumentItemsForPath(doc, path) {
   return Array.from(doc.getElementsByTagName("*"))
     .filter((element) => ["p", "h"].includes(localNameLower(element)) && !elementOptedOut(element))
     .map((element, itemIndex) => ({
       element,
       itemIndex,
+      generated: openDocumentGeneratedValue(element),
       value: serializedXmlChildren(element),
       key: `${path}#${itemIndex + 1}`
     }))
@@ -3700,6 +4150,9 @@ async function parseOpenDocumentPackageFile(file) {
   textPaths.forEach((path) => {
     const xml = parseXmlDocument(readPackageText(entries, path), `OpenDocument part ${path}`);
     collectOpenDocumentItemsForPath(xml, path).forEach((item) => {
+      // Numeric and formula display values come from the cell. Keep their
+      // original indexes available for previously saved mappings only.
+      if (item.generated) return;
       segments.push({
         text: item.value,
         key: item.key,
@@ -3752,6 +4205,7 @@ async function buildOpenDocumentPackageFile(segments, structure = null) {
       if (!Number.isInteger(itemIndex) || !item || visited.has(itemIndex) || (segment.structure.key && segment.structure.key !== item.key)) {
         throw new Error("OpenDocument content mapping is missing, invalid or duplicated.");
       }
+      if (item.generated && item.value !== targetText(segment)) throw new Error("Cannot replace generated OpenDocument formula results or numeric cells.");
       visited.add(itemIndex);
       let node = item.element, depth = 0;
       while (node.parentElement) { depth += 1; node = node.parentElement; }
@@ -3771,7 +4225,7 @@ async function buildOpenDocumentPackageFile(segments, structure = null) {
     if (nestedDrafts.some((draft) => draft.embeddedTarget !== openDocumentContentKey(draft.element))) {
       throw new Error("OpenDocument parent and nested translations disagree. Edit nested content in its own segment, and keep its source or matching target in the parent.");
     }
-    if (partChanged) entries.set(path, { name: path, data: localizationTextEncoder.encode(new XMLSerializer().serializeToString(xml)) });
+    if (partChanged) entries.set(path, { name: path, data: packageXmlBytes(entries, path, xml) });
     changed ||= partChanged;
   }
   return changed ? zipPackageEntries(entries) : base64ToBytes(structure.packageBase64);
@@ -3814,7 +4268,7 @@ function buildIcmlText(segments, structure = null) {
     occupied.add(key);
     changed = setIdmlLiteralText(contents[contentIndex], targetText(segment), nodeIndex) || changed;
   });
-  return changed ? new XMLSerializer().serializeToString(doc) : structure.source;
+  return changed ? serializeEditedXml(structure.source, doc) : structure.source;
 }
 
 async function parseLocalizationFile(file, options = {}) {
@@ -3824,7 +4278,9 @@ async function parseLocalizationFile(file, options = {}) {
   if (OPENXML_TYPES.has(ext)) return parseOpenXmlPackageFile(file);
   if (OPENDOCUMENT_TYPES.has(ext)) return parseOpenDocumentPackageFile(file);
   const decoded = await decodeLocalizationTextFile(file, options);
-  const text = decoded.text;
+  const physicalText = decoded.text;
+  const lineMapped = ["txt", "po", "pot", "yaml", "yml", "md", "markdown", "properties", "srt", "vtt", "sbv"].includes(ext);
+  const text = lineMapped ? physicalText.replace(/\r\n?/g, "\n") : physicalText;
   if (ext === "icml") {
     const parsed = parseIcmlText(text, file.name);
     parsed.structure = withSourceEncoding(parsed.structure, decoded);
@@ -3844,12 +4300,13 @@ async function parseLocalizationFile(file, options = {}) {
   }
   else if (ext === "srt") {
     segments = parseSrt(text);
-    structure = { format: "srt", source: text.replace(/\r/g, "") };
+    structure = { format: "srt", source: text.replace(/^\uFEFF/, ""), subtitleLayout: true };
   }
   else if (ext === "vtt" || ext === "sbv") {
     const subtitle = parseSubtitleText(text, ext);
     segments = subtitle.segments;
     structure = subtitle.structure;
+    structure.subtitleLayout = text.match(/\n[ \t]*\n(?:[ \t]*\n)*/g) || [];
   }
   else if (ext === "json") {
     const json = parseJson(text);
@@ -3947,6 +4404,11 @@ async function parseLocalizationFile(file, options = {}) {
     ...segment,
     tags: segment.tags || detectTags(segment.text, segment.structure)
   }));
+  if (lineMapped) {
+    const endings = physicalText.match(/\r\n?|\n/g) || [];
+    if (endings.length && endings.some((ending) => ending !== endings[0])) structure.lineEndings = endings;
+    else if (endings.length && endings[0] !== "\n") structure.lineEnding = endings[0];
+  }
   structure = withSourceEncoding(structure, decoded);
   return {
     fileName: file.name,
@@ -3994,5 +4456,5 @@ function buildLocalizationFile(format, segments, structure = null) {
   return encodeLocalizationTextOutput(output, normalizedFormat, structure);
 }
 
-window.CatHan.localization = { parseLocalizationFile, buildLocalizationFile, inspectMultilingualExcel };
+window.CatHan.localization = { parseLocalizationFile, buildLocalizationFile, inspectMultilingualExcel, serializeEditedXml };
 })();

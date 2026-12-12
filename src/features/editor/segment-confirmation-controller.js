@@ -17,6 +17,7 @@ function tmDocumentContextKey(segment, documentIndex = -1) {
  * stay behind injected application boundaries.
  *
  * @param {{
+ *   onConfirmed?: (project: any,segment: any) => any,
  *   element: any,
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[] },
  *   commands: { bus: { execute: (command: any) => Promise<unknown> }, create: (options: object) => any, changed: () => void },
@@ -248,6 +249,11 @@ export function createSegmentConfirmationController(options) {
 
       await commands.bus.execute(command);
       commands.changed();
+      if (options.onConfirmed && segment.status === "confirmed") {
+        Promise.resolve()
+          .then(() => options.onConfirmed(project, segment))
+          .catch((error) => warn("Repetition review failed.", error));
+      }
       status.set(
         warnings.length ? `Saved; ${warnings.join("; ")}; Undo is available` : "Saved",
         warnings.length ? "dirty" : "saved"

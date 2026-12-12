@@ -30,22 +30,57 @@
   box-shadow: var(--elevation-none);
 }
 
+.liquid-glass-edition button:disabled,
+.liquid-glass-edition button.primary:disabled,
+.liquid-glass-edition :is(#confirmBtn, #nextOpenBtn, #replaceAllBtn):disabled {
+  border-color: var(--color-line);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-disabled);
+  opacity: 1;
+  cursor: default;
+}
+
 .liquid-glass-edition input,
 .liquid-glass-edition select,
 .liquid-glass-edition textarea {
   min-height: 38px;
-  border-color: var(--color-line);
+  border-color: var(--color-control-line);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background-color: var(--color-input);
   color: var(--color-text);
   box-shadow: var(--elevation-none);
+}
+
+.liquid-glass-edition
+  input:not(:where([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])),
+.liquid-glass-edition select,
+.liquid-glass-edition textarea {
+  padding-inline: 10px;
+}
+
+.liquid-glass-edition input:is([type="checkbox"], [type="radio"]) {
+  min-height: 0;
+}
+
+.liquid-glass-edition textarea {
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+
+.liquid-glass-edition :is(input, textarea)::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.liquid-glass-edition :is(input, select, textarea):enabled:hover {
+  border-color: var(--color-accent);
 }
 
 .liquid-glass-edition input:focus,
 .liquid-glass-edition select:focus,
 .liquid-glass-edition textarea:focus {
   border-color: var(--color-focus);
-  background: var(--color-surface);
+  background-color: var(--color-input);
   box-shadow: var(--elevation-none);
 }
 
@@ -364,8 +399,7 @@
   gap: var(--space-2) var(--space-4);
 }
 
-.liquid-glass-edition .analysis-header > span,
-.liquid-glass-edition .file-list-header > span {
+.liquid-glass-edition .analysis-header > span {
   margin-inline-start: auto;
   text-align: end;
 }
@@ -432,9 +466,49 @@
   flex-wrap: wrap;
 }
 
-.liquid-glass-edition .dialog-card :is(.dialog-actions button, summary) {
+.liquid-glass-edition .dialog-card :is(.dialog-actions button, summary),
+.liquid-glass-edition :is(.project-advanced-options, .ai-settings-form) button {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.liquid-glass-edition .language-pair-chip-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  column-gap: var(--space-3);
+}
+
+.liquid-glass-edition .project-advanced-options,
+.liquid-glass-edition .project-advanced-options > summary {
+  border-radius: var(--radius-md);
+}
+
+.liquid-glass-edition .project-advanced-options > summary {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+  padding-block: var(--space-1);
+  border: 0;
+}
+
+.liquid-glass-edition .project-advanced-options[open] > summary {
+  border-block-end: 1px solid var(--color-line);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.liquid-glass-edition :is(.project-storage-config, .project-resource-config) {
+  min-inline-size: 0;
+  padding: var(--space-3);
+}
+
+.liquid-glass-edition .project-resource-config :is(.project-resource-summary, #projectResourceDefaultNotice) {
+  margin: 0;
+}
+
+@media (width <= 30rem) {
+  .liquid-glass-edition .project-advanced-body {
+    padding: var(--space-2);
+  }
 }
 
 @media (pointer: coarse) {
@@ -780,11 +854,16 @@
   display: none;
 }
 
+.liquid-glass-edition .project-ai-options {
+  gap: 0;
+}
+
 .liquid-glass-edition .project-ai-options > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
   cursor: pointer;
 }
 
@@ -793,15 +872,54 @@
 }
 
 .liquid-glass-edition .project-ai-settings-mount {
-  margin-top: var(--space-3);
+  margin-block-start: var(--space-3);
+}
+
+.liquid-glass-edition .project-ai-options > summary,
+.liquid-glass-edition .ai-settings-form :is(.local-ai-drawer, .local-ai-inline-details) > summary {
+  padding: var(--space-2) var(--space-3);
+}
+
+.liquid-glass-edition .ai-settings-form .local-ai-inline-details > summary {
+  display: flex;
+  align-items: center;
+}
+
+.liquid-glass-edition .ai-settings-form .local-ai-inline-details > summary::before {
+  flex-shrink: 0;
+}
+
+.liquid-glass-edition .ai-settings-form button {
+  padding-block: var(--space-1);
+}
+
+/* The native details wrapper groups the fields into a single grid item. */
+.liquid-glass-edition .ai-settings-form :is(.local-ai-drawer, .local-ai-inline-details)[open]::details-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.liquid-glass-edition .ai-settings-form .local-ai-provider-summary:empty {
+  display: none;
+}
+
+.liquid-glass-edition .ai-settings-form input:placeholder-shown {
+  text-overflow: ellipsis;
 }
 
 .liquid-glass-edition .actionable-empty-state {
   display: grid;
+  grid-column: 1 / -1;
   justify-items: start;
-  gap: var(--space-2);
+  gap: var(--space-3);
   max-width: 520px;
-  padding: var(--space-8) 0;
+  padding: clamp(var(--space-4), 3vw, var(--space-6));
+}
+
+.liquid-glass-edition .actionable-empty-state button {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 
 .liquid-glass-edition .actionable-empty-state h3,
@@ -811,6 +929,7 @@
 
 .liquid-glass-edition .actionable-empty-state p {
   color: var(--color-text-muted);
+  text-wrap: pretty;
 }
 
 @media (max-width: 799px) {

@@ -1,0 +1,169 @@
+diff --git a/packages/translation-packages/src/contracts.ts b/packages/translation-packages/src/contracts.ts
+index fd7880d..a95307a 100644
+--- a/packages/translation-packages/src/contracts.ts
++++ b/packages/translation-packages/src/contracts.ts
+@@ -119,6 +119,21 @@ const linkSchema = z
+     penalty: z.number().min(0).max(100),
+   })
+   .strict();
++const spellingWordsSchema = z
++  .array(
++    z.string().refine((word) => {
++      const normalized = word.trim().normalize('NFC');
++      return normalized.length > 0 && normalized.length <= 256 && !/\p{Cc}/u.test(word);
++    }),
++  )
++  .max(50_000);
++const spellingSchema = z
++  .object({
++    locale: z.string().max(80).regex(/^[a-z]{2,8}(?:-[a-z0-9]{2,8})*$/i).optional(),
++    packId: z.string().max(256).refine((value) => !!value.trim() && !/\p{Cc}/u.test(value)).optional(),
++    words: spellingWordsSchema.optional(),
++  })
++  .strict();
+ const assignmentSchema = z
+   .object({
+     format: z.literal('loopcat-translation-package'),
+@@ -132,6 +147,7 @@ const assignmentSchema = z
+         name: z.string().min(1).max(300),
+         sourceLanguage: language,
+         targetLanguage: language,
++        spelling: spellingSchema.optional(),
+       })
+       .strict(),
+     assignment: z
+@@ -171,6 +187,7 @@ const returnFileSchema = z
+     sourceDigest: digest,
+     baselineDigest: digest,
+     segments: z.array(z.object({ id, state: segmentStateSchema }).strict()).max(100_000),
++    spellingAdditions: spellingWordsSchema.optional(),
+     termProposals: z.array(proposalSchema).max(100_000),
+   })
+   .strict();
+@@ -194,6 +211,7 @@ export type ReturnFile = ReturnPackage['files'][number];
+ export type ReturnInput = Omit<ReturnPackage, 'digest'>;
+ 
+ export const CONTRACT_CAPABILITY = 'packages.workflow.v2';
++export const SPELLING_CAPABILITY = 'loopcat.spelling.v1';
+ 
+ function assert(condition: unknown, message: string): asserts condition {
+   if (!condition) throw new Error(message);
+@@ -253,6 +271,10 @@ export function parseAssignment(input: unknown): AssignmentPackage {
+   const pack = assignmentSchema.parse(input);
+   verifyDigest(pack);
+   unique(pack.requiredCapabilities, 'capability');
++  assert(
++    pack.requiredCapabilities.includes(SPELLING_CAPABILITY) === Boolean(pack.project.spelling),
++    'Assignment spelling capability does not match the project dictionary.',
++  );
+   assert(
+     pack.requiredCapabilities.includes(CONTRACT_CAPABILITY),
+     'The package workflow capability is required.',
+@@ -383,6 +405,10 @@ export function validateReturn(assignment: AssignmentPackage, returned: ReturnPa
+       .map((l) => l.resourceId),
+   );
+   for (const returnedFile of returned.files) {
++    assert(
++      !returnedFile.spellingAdditions || assignment.project.spelling,
++      'This dispatch does not support spelling additions.',
++    );
+     const sent = files.get(returnedFile.fileId);
+     assert(
+       sent &&
+diff --git a/packages/translation-packages/src/loopcat-v1.ts b/packages/translation-packages/src/loopcat-v1.ts
+index 39109d6..7fdfef5 100644
+--- a/packages/translation-packages/src/loopcat-v1.ts
++++ b/packages/translation-packages/src/loopcat-v1.ts
+@@ -13,6 +13,7 @@ import {
+   parseReturn,
+   validateReturn,
+   CONTRACT_CAPABILITY,
++  SPELLING_CAPABILITY,
+   type AssignmentPackage,
+   type PackageFile,
+   type SegmentState,
+@@ -234,7 +235,12 @@ export async function fromLoopcatV1(raw: unknown): Promise<AssignmentPackage> {
+     id: pkg.id,
+     createdAt: date(pkg.exportedAt || pkg.createdAt || pkg.assignment.createdAt),
+     origin: { app: 'loopcat', projectId: project.id },
+-    project: { name: project.name, sourceLanguage, targetLanguage },
++    project: {
++      name: project.name,
++      sourceLanguage,
++      targetLanguage,
++      ...(project.spelling !== undefined ? { spelling: project.spelling } : {}),
++    },
+     assignment: {
+       id: pkg.assignment.id,
+       revision: pkg.assignment.revision,
+@@ -243,7 +249,7 @@ export async function fromLoopcatV1(raw: unknown): Promise<AssignmentPackage> {
+       ...(pkg.assignment.dueDate ? { dueDate: date(pkg.assignment.dueDate) } : {}),
+       reviewPolicy: pkg.assignment.reviewPolicy || 'needs-review',
+     },
+-    requiredCapabilities: [CONTRACT_CAPABILITY],
++    requiredCapabilities: project.spelling ? [CONTRACT_CAPABILITY, SPELLING_CAPABILITY] : [CONTRACT_CAPABILITY],
+     files,
+     resources,
+     resourceLinks: project.resourceLinks.map((link: LoopcatRecord) => ({
+@@ -348,6 +354,7 @@ export async function toLoopcatV1(raw: unknown): Promise<LoopcatRecord> {
+     name: pack.project.name,
+     sourceLang: pack.project.sourceLanguage,
+     targetLang: pack.project.targetLanguage,
++    ...(pack.project.spelling ? { spelling: pack.project.spelling } : {}),
+     documents,
+     docxStructures,
+     localizationStructures,
+@@ -397,6 +404,20 @@ export async function toLoopcatV1(raw: unknown): Promise<LoopcatRecord> {
+   return result;
+ }
+ 
++// The pinned v1 validator predates spelling. Validate its exact projection here.
++// The strict v2 return schema validates spellingAdditions in both directions.
++function legacyReturnView(input: LoopcatRecord) {
++  if (!Array.isArray(input?.files)) return input;
++  return {
++    ...input,
++    files: input.files.map((file: LoopcatRecord) => {
++      if (file?.spellingAdditions === undefined) return file;
++      const { spellingAdditions: _words, ...rest } = file;
++      return rest;
++    }),
++  };
++}
++
+ export async function returnFromLoopcatV1(
+   raw: unknown,
+   wire: AssignmentPackage,
+@@ -404,7 +425,7 @@ export async function returnFromLoopcatV1(
+ ): Promise<ReturnPackage> {
+   const input = raw as LoopcatRecord;
+   digestJson(input);
+-  valid(await validateReturnPackage(input, legacy));
++  valid(await validateReturnPackage(legacyReturnView(input), legacy));
+   const returned = sealReturn({
+     format: 'loopcat-return-package',
+     schemaVersion: 2,
+@@ -429,6 +450,7 @@ export async function returnFromLoopcatV1(
+           const state = stateFromLoopcatView(row, original.baseline);
+           return { id: row.id, state };
+         }),
++        ...(f.spellingAdditions !== undefined ? { spellingAdditions: f.spellingAdditions } : {}),
+         termProposals: (f.proposals || []).map((p: LoopcatRecord) => ({
+           id: p.id,
+           resourceId: p.resourceId,
+@@ -473,6 +495,7 @@ export async function returnToLoopcatV1(
+             ...stateToLoopcat(segment.state, original),
+           };
+         }),
++        ...(file.spellingAdditions ? { spellingAdditions: file.spellingAdditions } : {}),
+         proposals: file.termProposals.map((p) => ({
+           id: p.id,
+           resourceId: p.resourceId,
+@@ -486,6 +509,6 @@ export async function returnToLoopcatV1(
+       };
+     }),
+   };
+-  valid(await validateReturnPackage(result, legacy));
++  valid(await validateReturnPackage(legacyReturnView(result), legacy));
+   return result;
+ }

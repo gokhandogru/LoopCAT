@@ -184,6 +184,18 @@ function createHarness(createProjectExportBuildService, overrides = {}) {
   };
 }
 
+test("reference material requires an explicit sharing decision on every portable export", async () => {
+  const { createProjectExportBuildService } = await loadFactory();
+  const { currentProject, service } = createHarness(createProjectExportBuildService);
+  currentProject.contextReferences = [{ id: "image", segmentId: "s1", name: "private" }];
+  const standard = await service.buildProjectPackage();
+  assert.equal(standard.project.contextReferences, undefined);
+  const shared = await service.buildProjectPackage(currentProject, null, { shareReferences: true });
+  assert.deepEqual(shared.project.contextReferences, currentProject.contextReferences);
+  assert.equal(currentProject.contextReferences.length, 1);
+  assert.equal((await service.buildProjectPackage()).project.contextReferences, undefined);
+});
+
 test("ProjectExportBuildService preserves the default no-project guard before every effect", async () => {
   const { createProjectExportBuildService } = await loadFactory();
   const { calls, service } = createHarness(createProjectExportBuildService, { currentProject: null });
@@ -324,7 +336,8 @@ test("ProjectExportBuildService builds the current project with exact store quer
     targetLang: "tr-TR",
     termBaseNames: ["Main TB", "Reference TB"]
   });
-  assert.equal(calls.filter(([name]) => name === "getLinks").length, 2);
+  // The project and portable references use the same resolved link snapshot.
+  assert.equal(calls.filter(([name]) => name === "getLinks").length, 1);
   assert.equal(calls.filter(([name]) => name === "sanitize").length, 6);
   assert.ok(calls.filter(([name]) => name === "sanitize").every((entry) => entry[4] === context));
 });

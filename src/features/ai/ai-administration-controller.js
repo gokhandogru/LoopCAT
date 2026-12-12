@@ -371,6 +371,7 @@ export function createAiAdministrationController(options) {
       elements.contextualTranslateButton.disabled = contextualBusy;
       const labels = {
         selected: "Translate selected",
+        selection: "Translate selected segments",
         document: "Translate document",
         project: "Translate project",
         visible: "Translate filtered",

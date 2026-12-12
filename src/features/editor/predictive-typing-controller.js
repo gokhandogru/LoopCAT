@@ -1,16 +1,10 @@
 import { caretPrefix, completePrefix, prepareCompletionCandidates } from "./predictive-typing-service.js";
+import { suggestionContext as resourceSignature } from "./translation-safety.js";
 
 function requireElement(value, label) {
   if (!value?.addEventListener || !value?.classList)
     throw new TypeError(`PredictiveTypingController requires ${label}.`);
   return value;
-}
-
-function resourceSignature(project, segment) {
-  const links = (project?.resourceLinks || [])
-    .map((link) => [link.resourceId, link.lookup, link.priority, link.penalty])
-    .join("|");
-  return `${project?.id || ""}:${segment?.id || ""}:${links}`;
 }
 
 /** Cursor-local, non-modal predictive typing over a bounded prepared cache. */
@@ -91,6 +85,7 @@ export function createPredictiveTypingController(options) {
     const usage = usageByProject.get(project.id) || {};
     cache = prepareCompletionCandidates({
       tmMatches: sources.getTm(),
+      fragments: sources.getFragments?.() || [],
       termMatches: sources.getTerms(),
       locale: project.targetLang,
       usage
@@ -214,7 +209,7 @@ export function createPredictiveTypingController(options) {
     activeIndex = 0;
     activeEditor = editor;
     activeRowIndex = rowIndex;
-    matchedPrefix = prefix;
+    matchedPrefix = { ...prefix, value: editor.value, signature: cacheSignature };
     listbox.replaceChildren();
     const ownerDocument = listbox.ownerDocument || globalThis.document;
     matches.forEach((candidate, index) => {
@@ -269,6 +264,16 @@ export function createPredictiveTypingController(options) {
     const candidate = visible[index];
     if (!candidate || !activeEditor || !matchedPrefix) return false;
     const value = String(activeEditor.value || "");
+    if (
+      value !== matchedPrefix.value ||
+      matchedPrefix.signature !== resourceSignature(session.getProject(), session.getSegment()) ||
+      activeEditor.selectionStart !== matchedPrefix.end ||
+      activeEditor.selectionEnd !== matchedPrefix.end ||
+      !prepare().some((item) => item.text === candidate.text && item.resourceId === candidate.resourceId)
+    ) {
+      hide();
+      return false;
+    }
     const expected = `${value.slice(0, matchedPrefix.start)}${candidate.insertion}${value.slice(matchedPrefix.end)}`;
     if (typeof activeEditor.setRangeText === "function") {
       activeEditor.setRangeText(candidate.insertion, matchedPrefix.start, matchedPrefix.end, "end");

@@ -6,6 +6,16 @@ const root = path.resolve(__dirname, "..");
 const outputRoot = path.join(root, ".cache", "renderer");
 const productionDir = path.join(outputRoot, "production");
 const testDir = path.join(outputRoot, "test");
+// Capture the publisher once, at build time. Never use a URL from a project,
+// downloaded catalogue, or renderer preference to extend desktop network access.
+const spellingSource = process.env.LOOPCAT_SPELLING_SOURCE || "";
+if (
+  spellingSource &&
+  (!/^https:\/\/[a-z0-9.-]+\/(?:[a-zA-Z0-9_-]+\/)*$/.test(spellingSource) ||
+    new URL(spellingSource).href !== spellingSource)
+) {
+  throw new Error("LOOPCAT_SPELLING_SOURCE must be an HTTPS directory ending in /.");
+}
 const applicationCompositionFilter = /src[\\/]app[\\/]application-composition\.js$/;
 const testBuildDeclaration = 'const LOOPCAT_TEST_BUILD = window.location.hash === "#app-workflow-test";';
 const workflowDriverMarker = "/* LOOPCAT_TEST_WORKFLOW_DRIVER */";
@@ -89,7 +99,8 @@ function testSourcePlugin() {
 }
 
 function rendererIndex(entryMarkup, baseHref = "") {
-  const source = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const source = spellingSource ? html.replace("connect-src 'self'", "connect-src 'self' " + spellingSource) : html;
   const firstScript = '    <script src="./linguistic-core.js"></script>';
   const lastScript = '    <script src="./app.js"></script>';
   const start = source.indexOf(firstScript);
@@ -127,7 +138,14 @@ async function buildVariant({
     minify,
     metafile: true,
     plugins,
-    logLevel: "silent"
+    logLevel: "silent",
+    ...(entryNames === "spelling-worker"
+      ? {
+          loader: { ".wasm": "binary" },
+          define: { process: "undefined", "import.meta.url": "self.location.href" },
+          external: ["module", "fs/promises"]
+        }
+      : {})
   });
   return result.metafile;
 }
@@ -146,6 +164,7 @@ function generatedProductionAssetsSource(rendererAssetPaths) {
   const webDistributionAssets = [...new Set([...base.webDistributionAssets, ...rendererAssetPaths])];
   const manifest = {
     appVersion: base.appVersion,
+    spellingSource,
     contractVersion: base.contractVersion,
     runtimeAssets,
     offlineAssets,
@@ -205,7 +224,16 @@ async function main() {
     splitting: false,
     minify: true
   });
+  const spellingWorkerMeta = await buildVariant({
+    entry: "src/features/spelling/worker.js",
+    outdir: productionDir,
+    entryNames: "spelling-worker",
+    format: "iife",
+    splitting: false,
+    minify: true
+  });
   const fileWorkerSources = {
+    "./spelling-worker.js": fs.readFileSync(path.join(productionDir, "spelling-worker.js"), "utf8"),
     "./package-exchange-worker.js": fs.readFileSync(path.join(productionDir, "package-exchange-worker.js"), "utf8"),
     "./subtitle-media-worker.js": fs.readFileSync(path.join(productionDir, "subtitle-media-worker.js"), "utf8"),
     "./resource-query-worker.js": fs.readFileSync(path.join(productionDir, "resource-query-worker.js"), "utf8"),
@@ -273,6 +301,7 @@ async function main() {
         ...(archiveWorkerMeta.outputs || {}),
         ...(packageWorkerMeta.outputs || {}),
         ...(exchangeWorkerMeta.outputs || {}),
+        ...(spellingWorkerMeta.outputs || {}),
         ...(resourceQueryWorkerMeta.outputs || {}),
         ...(subtitleWorkerMeta.outputs || {})
       }
@@ -291,6 +320,7 @@ async function main() {
     path.join(productionDir, "index.html"),
     rendererIndex('<script src="./bootstrap.js"></script>')
       .replace("worker-src 'self'", "worker-src 'self' blob:")
+      .replace("script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';")
       .replace("trusted-types loopcat-bootstrap", "trusted-types loopcat-file-workers loopcat-bootstrap")
   );
   fs.writeFileSync(

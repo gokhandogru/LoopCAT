@@ -100,6 +100,15 @@ export function createReviewMetadataController(options) {
       applyValues(segment, values);
       recordAssignmentOwnerReview(segment, editorSessionStore.getProject?.(), now);
       mutation.touch(segment);
+      if (segment.reviewState === "reviewed") {
+        segment.reviewedRevision = segment.revision;
+        segment.reviewedAt = now();
+        segment.reviewedBy = editorSessionStore.getProject?.()?.ownerId || "local";
+      } else {
+        delete segment.reviewedRevision;
+        delete segment.reviewedAt;
+        delete segment.reviewedBy;
+      }
       savingRevision = Number(segment.revision || 0);
       persistence.clearPending(segment);
       beforeSave(segment);

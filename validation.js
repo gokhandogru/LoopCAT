@@ -4,8 +4,8 @@
   const PACKAGE_TYPE = "project-package";
   const PACKAGE_VERSION = 1;
   const MIN_SCHEMA_VERSION = 3;
-  const MAX_PACKAGE_SCHEMA_VERSION = 9;
-  const MAX_BACKUP_SCHEMA_VERSION = 10;
+  const MAX_PACKAGE_SCHEMA_VERSION = 11;
+  const MAX_BACKUP_SCHEMA_VERSION = 12;
   const PACKAGE_FORMAT = "loopcat-project-package";
   const CONTRACT_VERSION = "loopcat-package-v1";
   const STORAGE_MODES = new Set(["browser-cache", "workspace-folder"]);
@@ -479,6 +479,26 @@
     issueBucket = "errors"
   ) {
     validateAnalysisMetadata(report, project || {});
+    if (project?.repetitionMode != null && !["auto", "review", "off"].includes(project.repetitionMode))
+      add(report,"errors","Unknown repetition policy.");
+    if (project?.savedViews != null && (!Array.isArray(project.savedViews) || project.savedViews.some(view =>
+      !isObject(view) || typeof view.name !== "string" || !["file","project","visible","selection"].includes(view.scope) ||
+      !["type","cause","severity","document"].includes(view.group) || !isObject(view.filters))))
+      add(report,"errors","Invalid saved view.");
+    if (project?.contextReferences != null) {
+      const files = project.contextReferences;
+      if (!Array.isArray(files) || files.length>40 || files.some(ref=> !isObject(ref) ||
+        typeof ref.segmentId !== "string" || typeof ref.documentId !== "string" || typeof ref.dataUrl !== "string" ||
+        !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(ref.dataUrl)) ||
+        files.reduce((n,ref)=>n+ref.dataUrl.length,0)>12*1024*1024)
+        add(report,"errors","Invalid screenshot data.");
+    }
+    if (project?.contextLimits != null && (!isObject(project.contextLimits) ||
+        (project.contextLimits.bySegment != null && !isObject(project.contextLimits.bySegment))))
+      add(report,"errors","Invalid context limits.");
+    if (project?.wordReviews != null && (!Array.isArray(project.wordReviews) || project.wordReviews.some(review =>
+        !isObject(review) || review.projectId !== project.id || typeof review.id !== "string" || !Array.isArray(review.rows))))
+      add(report,"errors","Invalid Word review identity.");
     if (project && Object.hasOwn(project, "exchangeLocalBinding")) add(report, "errors", label + " contains device-only Exchange activation metadata.");
     if (project && Object.hasOwn(project,"exchangeRequirements")) {
       const refs=project.exchangeRequirements;
@@ -1026,6 +1046,40 @@
     for (const project of parents.values()) if (project.assignmentContext?.role === "translator" && !records.some(record=>record?.kind === "recipient" && record.projectId === project.id && record.assignment?.id === project.assignmentContext.assignmentId)) add(report, "errors", "Translator project is missing its assignment binding.");
   }
 
+  function validateOriginalResources(report, data) {
+    if (!Array.isArray(data?.resources)) return;
+    let count = 0;
+    let totalBytes = 0;
+    for (const resource of data.resources) {
+      if (resource?.originalFiles === undefined) continue;
+      if (!Array.isArray(resource.originalFiles)) {
+        add(report, "errors", "Invalid resource original file list.");
+        continue;
+      }
+      const seen = new Set();
+      for (const original of resource.originalFiles) {
+        if (!original?.id || seen.has(original.id) || !original.fileName ||
+          typeof original.bytesBase64 !== "string" || !original.bytesBase64.length || original.bytesBase64.length % 4 ||
+          original.bytesBase64.length > 200 * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(original.sha256 || "") ||
+          !Array.isArray(original.occurrences) || original.occurrences.some((row, i) =>
+            row?.index !== i || (row.entryId !== null && (typeof row.entryId !== "string" || !row.entryId.trim())))) {
+          add(report, "errors", "Invalid original resource file or entry mapping.");
+          continue;
+        }
+        seen.add(original.id);
+        const text = original.bytesBase64;
+        const bytes = text.length / 4 * 3 - (text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0);
+        totalBytes += bytes;
+        add(report, "preserved", `${resource.name || resource.type} · ${original.fileName} · ${bytes} B`);
+        count++;
+      }
+    }
+    if (count) {
+      add(report, "preserved", "Includes complete original resource files, including unselected languages and hidden sheets.");
+      add(report, "preserved", `${count} · ${totalBytes} B`);
+    }
+  }
+
   function validateProjectPackage(pkg) {
     const report = emptyReport();
     if (!isObject(pkg)) {
@@ -1241,12 +1295,14 @@
       });
     }
 
+    validateOriginalResources(report, pkg.resources);
     validateAssignmentRecords(report, pkg.assignmentRecords, [pkg.project], Number(pkg.schemaVersion) >= 9);
     return finalize(report);
   }
 
   function validateBackupFile(data) {
     const report = emptyReport();
+    validateOriginalResources(report, data);
     if (!isObject(data)) {
       add(report, "errors", "Backup file must be a JSON object.");
       return finalize(report);
@@ -1670,20 +1726,22 @@
     const sourceSegments = Array.isArray(segments) ? segments : [];
     const policy = deliveryExportPolicy({ format: format || documentInfo?.type || "project", structure });
     let emptyTargetCount = 0;
+    let sourceFallbackCount = 0;
     let draftTargetCount = 0;
     const exportSegments = sourceSegments.map((segment) => {
       const target = String(segment?.target ?? "");
       if (globalThis.LoopCATLinguistics?.isPreservedXliffLayout?.(segment)) return { ...segment, target };
-      const empty = !target.trim();
+      const empty = target.length === 0;
+      const fallback = empty && policy === "source-fallback" && segment?.targetCleared !== true;
+      if (fallback) sourceFallbackCount += 1;
       if (empty) emptyTargetCount += 1;
       else if (segment?.status !== "confirmed") draftTargetCount += 1;
       return {
         ...segment,
-        target: empty && policy === "source-fallback" ? String(segment?.source ?? segment?.text ?? "") : target
+        target: fallback ? String(segment?.source ?? segment?.text ?? "") : target
       };
     });
-    const sourceFallbackCount = policy === "source-fallback" ? emptyTargetCount : 0;
-    const preservedEmptyTargetCount = policy === "preserve-empty" ? emptyTargetCount : 0;
+    const preservedEmptyTargetCount = policy === "review" ? 0 : emptyTargetCount - sourceFallbackCount;
     return {
       policy,
       segments: exportSegments,
@@ -1757,19 +1815,20 @@
     const forbiddenTermIssues = terms.length
       ? authoredTargetSegments.filter((segment) => hasForbiddenTerm(segment, terms)).length
       : 0;
-    if (emptyTargets && plan.policy === "source-fallback") {
+    if (plan.sourceFallbackCount) {
       add(
         report,
         "warnings",
-        `${emptyTargets} empty target segment${emptyTargets === 1 ? "" : "s"} will export source text.`
+        `${plan.sourceFallbackCount} empty target segment${plan.sourceFallbackCount === 1 ? "" : "s"} will export source text.`
       );
-    } else if (emptyTargets && plan.policy === "preserve-empty") {
+    }
+    if (plan.preservedEmptyTargetCount) {
       add(
         report,
         "warnings",
-        `${emptyTargets} empty target segment${emptyTargets === 1 ? "" : "s"} will remain empty in the exported interchange file.`
+        `${plan.preservedEmptyTargetCount} empty target segment${plan.preservedEmptyTargetCount === 1 ? "" : "s"} will remain empty in the exported interchange file.`
       );
-    } else if (emptyTargets) {
+    } else if (emptyTargets && plan.policy === "review") {
       add(
         report,
         "warnings",

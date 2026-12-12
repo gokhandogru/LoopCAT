@@ -614,6 +614,20 @@ test("TM commit preserves queued human typing and its next autosave inherits the
   assert.equal(autosave.size(), 0);
 });
 
+test("TM pretranslation applies only previewed row IDs and never widens an empty scope", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  for (const segmentIds of [[], ["missing"], ["s2", "s3", "locked", "confirmed", "filled"]]) {
+    const harness = createHarness(createTmPretranslationController, {
+      threshold: { threshold: "80", segmentIds },
+      documentSegments: []
+    });
+    await harness.controller.pretranslate();
+    const saved = harness.calls.find(([name]) => name === "save")?.[1] || [];
+    assert.deepEqual(saved, segmentIds.includes("s2") ? ["s2", "s3"] : []);
+    assert.equal(harness.segments[0].target, "");
+  }
+});
+
 test("TM pretranslation requires complete search before automatically applying exact or fuzzy suggestions", async () => {
   const { createTmPretranslationController } = await loadFactory();
   for (const [score, searchComplete] of [
@@ -635,4 +649,47 @@ test("TM pretranslation requires complete search before automatically applying e
     );
     assert.match(harness.statuses.at(-1)[0], /search is incomplete/);
   }
+});
+
+test("TM batch protects intentional blanks, incomplete adaptations and numeric review proposals", async () => {
+  const { createTmPretranslationController } = await loadFactory();
+  const initialSegments = [
+    { targetCleared: true },
+    { target: " " },
+    { status: "draft" },
+    { reviewState: "reviewed" },
+    { reviewState: "blocked" },
+    { humanEdited: true },
+    { source: "Unsafe" },
+    { source: "Numbers" },
+    { source: "Partial" },
+    { source: "Remap" }
+  ].map((row, id) => ({ id: "s" + id, source: "Excluded", target: "", status: "empty", ...row }));
+  const harness = createHarness(createTmPretranslationController, {
+    initialSegments,
+    batchSize: 10,
+    lookup: (queries) => {
+      assert.deepEqual(
+        queries.map((row) => row.source),
+        ["Unsafe", "Numbers", "Partial", "Remap"]
+      );
+      return queries.map(({ source }) => [
+        {
+          source,
+          target: "Raw",
+          score: 98,
+          safeToApply: source !== "Unsafe",
+          searchComplete: true,
+          numericMismatch: source === "Numbers",
+          matchKind: source === "Partial" ? "subsegment" : "fuzzy",
+          adaptedTarget: "Adapted"
+        }
+      ]);
+    }
+  });
+  await harness.controller.pretranslate();
+  assert.deepEqual(
+    initialSegments.map((row) => row.target),
+    ["", " ", "", "", "", "", "", "", "", "Adapted"]
+  );
 });

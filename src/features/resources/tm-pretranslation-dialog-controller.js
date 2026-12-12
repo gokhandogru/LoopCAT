@@ -4,12 +4,13 @@ function requireElement(value, name) {
 }
 
 /**
- * Owns only the threshold-prompt lifecycle. TM lookup, matching, persistence,
+ * Owns threshold and scope selection. TM lookup, matching, persistence,
  * and command execution remain behind the injected caller.
  *
  * @param {{
  *   dialogLifecycle: { register: (definition: object) => string, open: (id: string, options?: object) => Promise<boolean>, close: (id: string, returnValue?: string) => boolean },
- *   elements: { dialog: any, thresholdInput: any },
+ *   elements: { dialog: any, thresholdInput: any, scopeSelect?: any, scopeCount?: any },
+ *   preview?: (mode: string) => { ids: string[], summary: string },
  *   defaultThreshold?: string | number,
  *   scheduleFrame?: (callback: () => void) => unknown,
  *   onError?: (error: unknown, context: { phase: string }) => void
@@ -28,6 +29,13 @@ export function createTmPretranslationDialogController(options) {
   const scheduleFrame = typeof options?.scheduleFrame === "function" ? options.scheduleFrame : (callback) => callback();
   const onError = typeof options?.onError === "function" ? options.onError : () => {};
   let pendingRequest = null;
+  let segmentIds = [];
+  function updateScope() {
+    const preview = options.preview?.(elements.scopeSelect?.value);
+    segmentIds = preview?.ids || [];
+    if (elements.scopeCount) elements.scopeCount.textContent = preview?.summary || "";
+  }
+  elements.scopeSelect?.addEventListener("change", updateScope);
 
   function settle(value) {
     if (!pendingRequest) return false;
@@ -43,6 +51,10 @@ export function createTmPretranslationDialogController(options) {
     initialFocus: thresholdInput,
     beforeOpen: () => {
       thresholdInput.value = defaultThreshold;
+      if (elements.scopeSelect) {
+        elements.scopeSelect.value = "document";
+        updateScope();
+      }
       dialog.returnValue = "";
     },
     afterOpen: () => {
@@ -52,6 +64,10 @@ export function createTmPretranslationDialogController(options) {
       });
     },
     onClose: () => {
+      if (dialog.returnValue === "apply" && elements.scopeSelect) {
+        settle({ threshold: thresholdInput.value, segmentIds });
+        return;
+      }
       settle(dialog.returnValue === "apply" ? thresholdInput.value : null);
     }
   });

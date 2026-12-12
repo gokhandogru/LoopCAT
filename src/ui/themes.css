@@ -152,7 +152,9 @@
   background: var(--color-line);
 }
 
-:root[data-theme="dark"] .liquid-glass-edition :is(button, summary, .file-button, .icon-file, .compact-checkbox),
+:root[data-theme="dark"]
+  .liquid-glass-edition
+  :is(button, summary, .file-button, .icon-file, .compact-checkbox):where(:not(.shell-navigation *)),
 :root[data-theme="dark"]
   .liquid-glass-edition
   .project-toolbar
@@ -164,7 +166,9 @@
   box-shadow: none;
 }
 
-:root[data-theme="dark"] .liquid-glass-edition :is(button, summary, .file-button, .icon-file):hover,
+:root[data-theme="dark"]
+  .liquid-glass-edition
+  :is(button, summary, .file-button, .icon-file):where(:not(.shell-navigation *)):hover,
 :root[data-theme="dark"]
   .liquid-glass-edition
   .project-toolbar

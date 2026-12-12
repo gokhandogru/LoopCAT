@@ -43,6 +43,7 @@ function createHarness(createProjectQaController, overrides = {}) {
     return [];
   };
   const options = {
+    spelling: overrides.spelling,
     elements: { runButton },
     session: {
       getProject() {
@@ -176,6 +177,20 @@ function createHarness(createProjectQaController, overrides = {}) {
   };
 }
 
+test("Spelling is advisory even when the spelling service fails or finds a warning", async () => {
+  const { createProjectQaController } = await loadFactory();
+  for (const [spelling, label] of [
+    [() => Promise.resolve({ status: "complete", findings: [{ word: "worldd" }] }), "QA found 1 issue"],
+    [() => Promise.reject(Error("worker failed")), "Spelling not checked"],
+    [() => Promise.resolve({ status: "unchecked", findings: [] }), "Spelling not checked"]
+  ]) {
+    const h = createHarness(createProjectQaController, { checks: [], spelling });
+    assert.deepEqual(await h.controller.run(), []);
+    assert.deepEqual(h.observed.replacedChecks, []);
+    assert.deepEqual(h.calls.at(-1), ["status", label, "saved"]);
+  }
+});
+
 test("ProjectQaController preserves the no-project guard with exact short-circuit effects", async () => {
   const { createProjectQaController } = await loadFactory();
   const harness = createHarness(createProjectQaController, { project: null });
@@ -223,7 +238,6 @@ test("ProjectQaController preserves fallback terminology, document, tag, cache, 
       "currentSegments",
       "sourceTags",
       "sourceTags",
-      "currentSegments",
       "runChecks",
       "replaceQaChecks",
       "clearResults",

@@ -2,6 +2,14 @@ import { adjustSubtitleBoundaries } from "./subtitle-model.js";
 
 const SEGMENT_HISTORY_LIMIT = 25;
 const SEGMENT_TYPING_HISTORY_WINDOW_MS = 30000;
+const EDIT_FIELDS = [
+  "reviewedBy",
+  "reviewedAt",
+  "reviewedRevision",
+  "qaExceptions",
+  "consistencyException",
+  "reuseOrigin"
+];
 
 /**
  * Owns target-history, reversible patch, revision, and filter-invalidating
@@ -75,6 +83,7 @@ export function createSegmentTargetStateService(options) {
     const last = history[history.length - 1];
     const canCoalesceTyping =
       reason === "edit" &&
+      segment.reviewState !== "reviewed" &&
       last?.reason === "edit" &&
       last.toTarget === fromTarget &&
       last.toStatus === fromStatus &&
@@ -92,6 +101,9 @@ export function createSegmentTargetStateService(options) {
         toTarget,
         fromStatus,
         toStatus,
+        ...(segment.reviewState === "reviewed"
+          ? { fromReviewState: "reviewed", reviewedBy: segment.reviewedBy || "", reviewedAt: segment.reviewedAt || "" }
+          : {}),
         revisionBefore: Number(segment.revision || 0),
         createdAt: now,
         updatedAt: now
@@ -107,14 +119,20 @@ export function createSegmentTargetStateService(options) {
     const nextTarget = String(target || "");
     const nextStatus = status || (nextTarget.trim() ? "draft" : "empty");
     recordHistory(segment, nextTarget, nextStatus, reason);
+    if (segment.target !== nextTarget) {
+      if (segment.reviewState === "reviewed") segment.reviewState = "needs-review";
+      for (const key of EDIT_FIELDS) delete segment[key];
+    }
     adjustSubtitleBoundaries(segment, String(segment.target || ""), nextTarget);
+    if (nextTarget) delete segment.targetCleared;
+    else if (segment.target && reason === "edit") segment.targetCleared = true;
     segment.target = nextTarget;
     segment.status = nextStatus;
     if (segment.assignmentProvenance && segment.assignmentProvenance.ownerReviewedTarget !== nextTarget) {
       segment.assignmentProvenance = { ...segment.assignmentProvenance };
       delete segment.assignmentProvenance.ownerReviewedAt;
       delete segment.assignmentProvenance.ownerReviewedTarget;
-      segment.reviewState = "needs-review";
+      if (segment.reviewState !== "blocked") segment.reviewState = "needs-review";
     }
     if (reason !== "pretranslate") delete segment.tmPretranslation;
   }
@@ -127,6 +145,7 @@ export function createSegmentTargetStateService(options) {
   function capturePatch(segment) {
     return {
       target: String(segment?.target || ""),
+      ...(segment?.targetCleared ? { targetCleared: true } : {}),
       status: segment?.status || "empty",
       targetHistory: clone(Array.isArray(segment?.targetHistory) ? segment.targetHistory : []),
       revision: Number(segment?.revision || 0),
@@ -134,6 +153,9 @@ export function createSegmentTargetStateService(options) {
       tmPretranslation: optionalField(segment, "tmPretranslation"),
       aiPretranslation: optionalField(segment, "aiPretranslation"),
       reviewState: optionalField(segment, "reviewState"),
+      ...(EDIT_FIELDS.some((key) => Object.hasOwn(segment, key))
+        ? { editFields: Object.fromEntries(EDIT_FIELDS.map((key) => [key, optionalField(segment, key)])) }
+        : {}),
       ...(segment?.assignmentProvenance
         ? { assignmentProvenance: optionalField(segment, "assignmentProvenance") }
         : {}),
@@ -149,6 +171,8 @@ export function createSegmentTargetStateService(options) {
 
   function applyPatch(segment, patch) {
     segment.target = String(patch?.target || "");
+    if (!segment.target && patch?.targetCleared) segment.targetCleared = true;
+    else delete segment.targetCleared;
     segment.status = patch?.status || (segment.target.trim() ? "draft" : "empty");
     segment.targetHistory = clone(Array.isArray(patch?.targetHistory) ? patch.targetHistory : []);
     segment.revision = Number(patch?.revision || 0);
@@ -156,6 +180,9 @@ export function createSegmentTargetStateService(options) {
     applyOptionalField(segment, "tmPretranslation", patch?.tmPretranslation);
     applyOptionalField(segment, "aiPretranslation", patch?.aiPretranslation);
     applyOptionalField(segment, "reviewState", patch?.reviewState);
+    for (const key of EDIT_FIELDS) applyOptionalField(segment, key, patch?.editFields?.[key]);
+    if (patch?.discussion)
+      for (const key of ["comments", "reviewNote"]) applyOptionalField(segment, key, patch.discussion[key]);
     if (patch?.assignmentProvenance || segment.assignmentProvenance)
       applyOptionalField(segment, "assignmentProvenance", patch?.assignmentProvenance);
     applyOptionalField(segment, "aiApplication", patch?.aiApplication);

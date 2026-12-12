@@ -152,6 +152,34 @@ export function createFileLifecycleService({
       documentType: prepared.documentType
     }));
     const comparison = await compare(before.segments, incoming, before.project.sourceLang, options.signal);
+    // Add choices only for exact, structurally safe matches. A positional
+    // suggestion on a changed source is not an anchor for a client question.
+    const previousById = new Map(before.segments.map((s) => [s.id, s]));
+    for (const row of comparison.rows) {
+      const previous = previousById.get(row.previousSegmentId);
+      const sameSource = row.safeReuse && row.disposition === "unchanged" && previous?.source === row.source;
+      const candidates = [
+        ...(sameSource ? previous.comments || [] : []),
+        ...(options.restoredFromVersionId ? incoming[row.index].comments || [] : [])
+      ];
+      const ids = new Set(
+        (previous?.comments || [])
+          .filter((c) => c.state === "resolved")
+          .map((c) => c.id)
+          .filter(Boolean)
+      );
+      row.openComments = candidates.filter((comment) => {
+        if (
+          comment.state === "resolved" ||
+          comment.qualityDecision ||
+          !(comment.body || comment.text) ||
+          ids.has(comment.id)
+        )
+          return false;
+        if (comment.id) ids.add(comment.id);
+        return true;
+      });
+    }
     await validate(
       prepared,
       incoming.map((s) => ({ ...s, target: s.target || "" }))
@@ -217,6 +245,7 @@ export function createFileLifecycleService({
     const { project, document, segments } = p.before;
     const versionId = id("version"),
       createdAt = new Date().toISOString();
+    const previousById = new Map(segments.map((s) => [s.id, s]));
     const nextSegments = p.incoming.map((incoming, index) => {
       if (p.parentRows) {
         const parent = p.parentRows[index];
@@ -258,7 +287,13 @@ export function createFileLifecycleService({
         throw Error("Resolve every incoming translation conflict before applying the update.");
       const useIncoming = row.conflict && choice === "incoming";
       const target = useIncoming ? row.incomingTarget : row.target;
-      const previousSubtitle = segments.find((segment) => segment.id === row.previousSegmentId);
+      const previousSubtitle = previousById.get(row.previousSegmentId);
+      const selectedComments = new Set(choices.openComments?.[index] || []);
+      const carried = (row.openComments || []).flatMap((comment, position) => {
+        if (!selectedComments.has(position)) return [];
+        const { text, ...metadata } = comment;
+        return [{ ...metadata, id: comment.id || id("comment"), body: comment.body || text, state: "open" }];
+      });
       let subtitle;
       if (previousSubtitle?.subtitle && SUBTITLE_FORMATS.has(incoming.structure?.format)) {
         subtitle = structuredClone(previousSubtitle.subtitle);
@@ -285,12 +320,13 @@ export function createFileLifecycleService({
         index,
         documentIndex: index,
         target,
+        ...(!useIncoming && !target && row.safeReuse && previousSubtitle?.targetCleared ? { targetCleared: true } : {}),
         status: target ? (useIncoming ? "draft" : row.status) : "empty",
         revision: 0,
         createdAt,
         updatedAt: createdAt,
         reviewState: target && (useIncoming || row.reviewRequired) ? "needs-review" : "",
-        comments: [],
+        comments: carried,
         history: [],
         targetHistory: [],
         aiSuggestions: [],
@@ -308,6 +344,7 @@ export function createFileLifecycleService({
                   : "needs-review"
             }
           : {}),
+        ...(carried.length ? { reviewState: "needs-review" } : {}),
         ...(row.previousSegmentId
           ? {
               sourceCarryover: {

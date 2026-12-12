@@ -154,7 +154,7 @@ const LOCAL_AI_PROVIDER_GUIDANCE = {
 const LOCAL_AI_SETTINGS_STORAGE = "loopcat.localAi.settings";
 const DEFAULT_LOCAL_AI_TIMEOUT_MS = 120000;
 const LOCAL_AI_PROVIDER_IDS = new Set(["ollama", "openai", "deepseek", "gemini", "anthropic", "deepl", "cohere", "mistral", "xai", "perplexity", "groq", "together", "openrouter", "huggingface", "deepinfra", "fireworks", "azure-openai", "openai-compatible", "opus-cat"]);
-const LOCAL_AI_PRETRANSLATION_MODES = new Set(["selected", "document", "untranslated", "visible", "project"]);
+const LOCAL_AI_PRETRANSLATION_MODES = new Set(["selected", "selection", "document", "untranslated", "visible", "project"]);
 const LOCAL_AI_VARIANT_MODES = new Set(["standard", "formal", "concise", "locale", "plain"]);
 const LOCAL_AI_ADAPT_MODES = new Set(["simplify", "formalize", "localize", "shorten"]);
 const AI_REVIEW_RISK_LEVELS = ["none", "low", "medium", "high", "critical"];
@@ -1849,9 +1849,18 @@ function isLockedSegment(segment = {}) {
 
 function segmentSkipReason(segment = {}, settings = {}) {
   if (!String(segment.source || "").trim()) return "empty-source";
-  if (isLockedSegment(segment)) return "locked";
+  if (isLockedSegment(segment) || segment.editable === false || segment.translatable === false ||
+      segment.structure?.editable === false || segment.structure?.translatable === false || segment.structure?.preserveLayout === true ||
+      ["blank", "markup"].includes(segment.structure?.xliffPart?.kind)) return "locked";
   if (segment.status === "confirmed") return "confirmed";
-  if (!settings.overwriteExisting && String(segment.target || "").trim()) return "existing-target";
+  if (segment.confirmed || segment.reviewed || segment.invalid || segment.targetCleared ||
+      segment.status === "reviewed" || segment.status === "blocked" ||
+      segment.reviewState === "reviewed" || segment.reviewState === "blocked") return "protected-target";
+  // Keep this compatibility runtime in sync with translation-safety.js.
+  // Explicit overwrite permits ordinary drafts, never intentional blanks.
+  if (segment.target && !String(segment.target).trim()) return "protected-target";
+  if (!settings.overwriteExisting && (segment.target !== "" || segment.humanEdited || segment.reviewState ||
+      (segment.status && segment.status !== "empty"))) return "existing-target";
   return "";
 }
 
@@ -1859,7 +1868,7 @@ function scopeSegmentsForPretranslation(segments = [], options = {}) {
   const mode = LOCAL_AI_PRETRANSLATION_MODES.has(options.mode) ? options.mode : "untranslated";
   const selectedIds = new Set(options.selectedSegmentIds || []);
   const visibleIds = new Set(options.visibleSegmentIds || []);
-  if (mode === "selected") return segments.filter((segment) => selectedIds.has(segment.id));
+  if (mode === "selected" || mode === "selection") return segments.filter((segment) => selectedIds.has(segment.id));
   if (mode === "visible") return segments.filter((segment) => visibleIds.has(segment.id));
   return segments;
 }
@@ -1892,6 +1901,9 @@ function aiPretranslationMetadata(result = {}) {
 }
 
 function applyAiPretranslation(segment, result) {
+  if (typeof result?.translatedText !== "string" || !result.translatedText.trim()) {
+    throw new Error("The translation provider returned an empty target.");
+  }
   segment.target = String(result.translatedText || "");
   segment.status = "draft";
   segment.reviewState = "needs-review";

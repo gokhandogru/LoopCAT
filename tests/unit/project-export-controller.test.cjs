@@ -203,6 +203,49 @@ function createHarness(createProjectExportController, overrides = {}) {
   };
 }
 
+test("oversized JSON is rebuilt as one complete ZIP, with no draft download or duplicate history", async (t) => {
+  const { createProjectExportController } = await loadFactory();
+  const previousWindow = globalThis.window;
+  const originalBlob = globalThis.Blob;
+  t.after(() => {
+    globalThis.Blob = originalBlob;
+    if (previousWindow === undefined) Reflect.deleteProperty(globalThis, "window");
+    else globalThis.window = previousWindow;
+  });
+  let bytes = 50 * 1024 * 1024;
+  globalThis.Blob = class extends originalBlob {
+    get size() {
+      return bytes;
+    }
+  };
+  const zipped = [];
+  globalThis.window = {
+    CatHan: {
+      archive: {
+        writePackage: (value) => {
+          zipped.push(value);
+          return Promise.resolve({ data: "archive", digest: "hash" });
+        }
+      }
+    }
+  };
+  const harness = createHarness(createProjectExportController);
+  await harness.service.exportBrowserBackup({ format: "json" });
+  assert.equal(zipped.length, 0);
+  bytes++;
+  await harness.service.exportBrowserBackup({ format: "json" });
+  await harness.service.exportProjectPackage({ format: "json" });
+  assert.deepEqual(zipped, [harness.backupRecord, harness.finalPackage]);
+  const downloads = harness.calls.filter(([name]) => name === "download");
+  assert.deepEqual(
+    downloads.map((row) => row[4]),
+    ["application/json", "application/zip", "application/zip"]
+  );
+  assert.match(downloads[1][2], /\.loopcat-backup\.zip$/);
+  assert.match(downloads[2][2], /\.loopcat\.zip$/);
+  assert.equal(harness.getProject().exportHistory.length, 2);
+});
+
 test("R13 export completion preserves the current editor when navigation changes during the write", async () => {
   const { createProjectExportController } = await loadFactory();
   const harness = createHarness(createProjectExportController);

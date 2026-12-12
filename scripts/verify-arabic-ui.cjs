@@ -380,8 +380,11 @@ async function main() {
       // User-owned values may be in any language. The adjacent field labels and all other text still go through the audit.
       if (Object.hasOwn(projectInfoValues, item.fixtureField) && item.text === projectInfoValues[item.fixtureField])
         continue;
+      if (item.element === "context-fallback" && fixture.segments.some((s) => !s.target && s.source === item.text))
+        continue;
       // Technical names, protocol syntax, fixture data and shortcuts are intentional.
       const residual = item.text
+        .replace(/DeepL API (?:Free|Pro)|API (?:Free|Pro)|UTF-8|:fx|latency_optimized|quality_optimized|en-US|pt-PT/g, "")
         .replace(/https?:\/\/\S+|(?:GET|POST)\s+\/\S+|antioch-review\.html|0\.0\.4-dev\.\d+|gpt-[\w.-]+/g, "")
         .replace(
           /LoopCAT|OpenAI|Anthropic(?: Claude)?|DeepSeek|Google Gemini|Cohere Command|Mistral AI|xAI Grok|Perplexity Sonar|Sonar|Groq|Together AI|OpenRouter|Hugging Face(?: Inference Providers)?|DeepInfra|Fireworks AI|Ollama(?: Cloud)?|OPUS-CAT(?: MT)?|OPUS-MT|LM Studio|Azure|Node\.js|PowerShell|Codex|Gokhan Dogru|LinkedIn: gokhan-dogru-localization|Antioch TM|translategemma|default|API|CORS|URL|JSON|HTML|TMX|KiB|MiB|KB|MB|GB|Ctrl\/Cmd\+Enter|Alt\+Enter|\b(?:en|ar|ca|de|es|fr|tr)\b/g,

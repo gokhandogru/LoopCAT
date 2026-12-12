@@ -1,3 +1,5 @@
+import { verifyResourceOriginals } from "./resource-originals.js";
+
 /**
  * Owns project-package and browser-backup construction plus write-validation
  * policy. Downloads, export history, activity persistence, workspace writes,
@@ -88,6 +90,10 @@ export function createProjectExportBuildService(options) {
         ...committed.project,
         ...(buildOptions.exportHistory ? { exportHistory: buildOptions.exportHistory } : {})
       };
+    if (!buildOptions.shareReferences && project.contextReferences) {
+      project = { ...project };
+      delete project.contextReferences;
+    }
     const projectSegments =
       committed?.segments ||
       segmentRecords ||
@@ -115,7 +121,13 @@ export function createProjectExportBuildService(options) {
           }),
           storage.listActivityEvents(project.id)
         ]);
-    const resourceLinks = resources.getLinks(project);
+    const resourceLinks = resources.getLinks(project).map((link) => {
+      if (link.resourceId || !committed?.resources) return link;
+      const owner = committed.resources.find(
+        (row) => row.type === link.type && row.name === (link.name || link.cachedName)
+      );
+      return owner ? { ...link, resourceId: owner.id } : link;
+    });
     const resourceIds = new Set(resourceLinks.map((link) => link.resourceId).filter(Boolean));
     const tmNames = new Set(resources.getTmNames(project));
     const scopedTm = tmEntries.filter((entry) => resourceIds.has(entry.resourceId) || tmNames.has(entry.tmName));
@@ -136,7 +148,7 @@ export function createProjectExportBuildService(options) {
       project: portable.sanitize(
         {
           ...project,
-          resourceLinks: resources.getLinks(project),
+          resourceLinks,
           aiSettings: ai.normalizeProjectSettings(project.aiSettings)
         },
         "",
@@ -213,6 +225,7 @@ export function createProjectExportBuildService(options) {
       )
     };
     const packageValidation = portable.validateProjectPackage(pkg);
+    for (const resource of pkg.resources.resources || []) await verifyResourceOriginals(resource);
     return {
       ...pkg,
       validation: packageValidation,

@@ -112,12 +112,12 @@ function decodeXmlEntities(value) {
 function xmlTextContent(value) {
   return String(value || "").split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g).map((part) => {
     if (part.startsWith("<![CDATA[")) return part.slice(9, -3);
-    return decodeXmlEntities(part.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "").replace(/<[^>]+>/g, ""));
+    return decodeXmlEntities(part.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "").replace(/<(?:[^<>"']|"[^"]*"|'[^']*')*>/g, ""));
   }).join("");
 }
 
 function createElementBlockRegex(tagName) {
-  return new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${tagName})\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`, "gi");
+  return new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${tagName})(?=\\s|>)((?:[^<>"']|"[^"]*"|'[^']*')*)(?<!/)>([\\s\\S]*?)<\\/\\1\\s*>`, "gi");
 }
 
 function firstElementInner(text, tagName) {
@@ -183,7 +183,14 @@ function pairedVariantIndexes(variants, options, defaults) {
   return { sourceIndex, targetIndex };
 }
 
-function tmxEntryFromTu(tuInner, tuAttrs, defaults, options, now) {
+function importedTimestamp(attrs, field, fallback) {
+  const raw = getAttribute(attrs, field);
+  if (!/^\d{8}T\d{6}Z$/.test(raw)) return fallback;
+  const parsed = new Date(`${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}T${raw.slice(9, 11)}:${raw.slice(11, 13)}:${raw.slice(13, 15)}Z`);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : fallback;
+}
+
+function tmxEntryFromTu(tuInner, tuAttrs, defaults, options, now, unit) {
   const tuSourceLang = getAttribute(tuAttrs, "srclang");
   const variants = [];
   const tuvPattern = createElementBlockRegex("tuv");
@@ -199,18 +206,29 @@ function tmxEntryFromTu(tuInner, tuAttrs, defaults, options, now) {
   const { sourceIndex, targetIndex } = pairedVariantIndexes(variants, options, defaults);
   const source = variants[sourceIndex]?.text || "";
   const target = variants[targetIndex]?.text || "";
+  // Two legacy unlabelled variants follow the selected resource's order.
+  // Additional languages make that positional fallback unsafe.
+  if (options.requireLanguagePair && variants.length !== 2 && (!variants[sourceIndex]?.lang || !variants[targetIndex]?.lang)) return null;
   if (!source || !target) return null;
+  const props = new Map();
+  const unitMetadata = tuInner.replace(createElementBlockRegex("tuv"), "");
+  for (const prop of unitMetadata.matchAll(createElementBlockRegex("prop"))) {
+    props.set(getAttribute(prop[2], "type").toLowerCase(), redactSensitiveText(xmlTextContent(prop[3])).trim());
+  }
+  const projectName = options.projectName && !options.includeOriginalLocation ? defaults.projectName : props.get("origin") || defaults.projectName;
   return {
+    ...(options.includeOriginalLocation ? { originalLocation: { unit, sourceIndex, targetIndex } } : {}),
     id: makeId("tm"),
     source,
     target,
     sourceLang: defaults.sourceLang,
     targetLang: defaults.targetLang,
     languagePair: `${defaults.sourceLang}::${defaults.targetLang}`,
-    projectName: defaults.projectName,
+    projectName,
+    domain: props.get("domain") || props.get("x-loopcat-domain") || "",
     tmName: defaults.tmName,
-    createdAt: now,
-    updatedAt: now
+    createdAt: importedTimestamp(tuAttrs, "creationdate", now),
+    updatedAt: importedTimestamp(tuAttrs, "changedate", now)
   };
 }
 
@@ -221,11 +239,13 @@ function parseTmx(text, options = {}) {
   const entries = [];
   const defaults = { sourceLang, targetLang, tmName, projectName };
   const tuPattern = createElementBlockRegex("tu");
+  let unitCount = 0;
   let tuMatch;
   while ((tuMatch = tuPattern.exec(String(text || "")))) {
-    const entry = tmxEntryFromTu(tuMatch[3], tuMatch[2], defaults, options, now);
+    const entry = tmxEntryFromTu(tuMatch[3], tuMatch[2], defaults, options, now, unitCount++);
     if (entry) entries.push(entry);
   }
+  options.onUnitCount?.(unitCount);
   return entries;
 }
 
@@ -268,11 +288,12 @@ async function parseTmxAsync(text, options = {}, progress = {}) {
 
   while ((tuMatch = tuPattern.exec(value))) {
     unitCount += 1;
-    const entry = tmxEntryFromTu(tuMatch[3], tuMatch[2], defaults, options, now);
+    const entry = tmxEntryFromTu(tuMatch[3], tuMatch[2], defaults, options, now, unitCount - 1);
     if (entry) entries.push(entry);
     await report(false);
   }
   await report(true);
+  options.onUnitCount?.(unitCount);
   return entries;
 }
 
@@ -285,7 +306,7 @@ function buildTmx(entries, optionsInput = {}) {
   const body = (entries || [])
     .map((entry) => tmxEntryRecord(entry, options))
     .map((entry) => `    <tu${tmxDateAttribute("creationdate", entry.createdAt)}${tmxDateAttribute("changedate", entry.updatedAt)}>
-      <prop type="origin">${esc(redactSensitiveText(entry.projectName || "").trim())}</prop>
+      <prop type="origin">${esc(redactSensitiveText(entry.projectName || "").trim())}</prop>${entry.domain ? `\n      <prop type="domain">${esc(redactSensitiveText(entry.domain).trim())}</prop>` : ""}
       <tuv xml:lang="${esc(entry.sourceLang)}"><seg>${esc(entry.source)}</seg></tuv>
       <tuv xml:lang="${esc(entry.targetLang)}"><seg>${esc(entry.target)}</seg></tuv>
     </tu>`)

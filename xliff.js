@@ -764,11 +764,34 @@ function genericBilingualRows(project, segments) {
   });
 }
 
+// Readers may collapse whitespace under the default XML whitespace policy.
+// Mark only the affected units on generated files and changed targets on
+// native files. XLIFF 1.2 carries this policy on the enclosing trans-unit.
+function needsXliffSpace(value) {
+  return /^[ \t\r\n]|[ \t\r\n]$| {2}|[\t\r\n]/.test(value ?? "");
+}
+
+function xliffSpaceAttribute(segment) {
+  return needsXliffSpace(segment.source) || needsXliffSpace(segment.target) ? ' xml:space="preserve"' : "";
+}
+
+function keepXliffSpace(element, value, previous) {
+  if (!needsXliffSpace(value) || effectiveAttribute(element, "xml:space") === "preserve") return;
+  // An edit to one word must leave an existing multiline block's authored
+  // whitespace policy intact. Only opt in for new significant whitespace.
+  const significant = (text) => JSON.stringify([
+    text.match(/^[ \t\r\n]+/)?.[0], text.match(/[ \t\r\n]+$/)?.[0],
+    text.match(/[ \t\r\n]{2,}|[\t\r\n]/g)
+  ]);
+  if (significant(String(previous ?? "")) !== significant(String(value)))
+    element.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+}
+
 function buildXliff(project, segments) {
   const metadata = xliffProjectMetadata(project);
   const units = genericBilingualRows(project, segments)
     .map((segment, index) => xliffSegmentRecord(segment, index))
-    .map((segment, index) => `      <trans-unit id="${esc(segment.id || index + 1)}" resname="${index + 1}">
+    .map((segment, index) => `      <trans-unit id="${esc(segment.id || index + 1)}" resname="${index + 1}"${xliffSpaceAttribute(segment)}>
         <source>${segment.literalContent ? escText(segment.source) : xliffInlineContent(segment.source)}</source>
         <target state="${stateForXliff12(segment)}">${segment.literalContent ? escText(segment.target) : xliffInlineContent(segment.target || "")}</target>
         <note>LoopCAT segment ${index + 1}</note>
@@ -895,7 +918,7 @@ function buildXliff22(project, segments) {
       const sourceInline = segment.literalContent ? { output: escText(segment.source), data: [] } : compileGenericXliff22Inline(segment.source);
       const targetInline = segment.literalContent ? { output: escText(segment.target) } : compileGenericXliff22Inline(segment.target || "", sourceInline.plan);
       const target = `\n        <target>${targetInline.output}</target>`;
-      return `    <unit id="u${index + 1}" name="${esc(segment.id || `segment-${index + 1}`)}">
+      return `    <unit id="u${index + 1}" name="${esc(segment.id || `segment-${index + 1}`)}"${xliffSpaceAttribute(segment)}>
       <notes>
         <note id="n${index + 1}" ref="#s${index + 1}">LoopCAT segment ${index + 1}</note>
       </notes>${originalDataXml(sourceInline.data)}
@@ -932,7 +955,7 @@ function appendInlineFragment(xml, element, content) {
 function ensureDirectChildAfter(xml, parent, name, afterElement = null) {
   const existing = firstChildByName(parent, name, parent.namespaceURI || "");
   if (existing) return existing;
-  const element = xml.createElementNS(parent.namespaceURI || xml.documentElement?.namespaceURI || null, name);
+  const element = xml.createElementNS(parent.namespaceURI || xml.documentElement?.namespaceURI || null, parent.prefix ? parent.prefix + ":" + name : name);
   if (afterElement?.nextSibling) parent.insertBefore(element, afterElement.nextSibling);
   else parent.appendChild(element);
   return element;
@@ -943,6 +966,20 @@ function nativeSegmentLookup(segments) {
   const byPosition = new Map(), byIdentity = new Map();
   const key = (...parts) => JSON.stringify(parts);
   const positional = segments.every((segment) => !segment.structure);
+  const resolved = new Set();
+  const claim = (segment, unit, file, native = null) => {
+    if (!segment) return null;
+    const mapping = segment.structure;
+    if (resolved.has(segment) ||
+        (mapping?.unitId && mapping.unitId !== attr(unit, "id")) ||
+        (mapping?.fileId && mapping.fileId !== attr(file, "id")) ||
+        (mapping?.fileOriginal && mapping.fileOriginal !== attr(file, "original")) ||
+        (native && mapping?.segmentId && mapping.segmentId !== attr(native, "id"))) {
+      throw new Error("XLIFF segment identity is ambiguous or no longer matches the original.");
+    }
+    resolved.add(segment);
+    return segment;
+  };
   const first = (map, identity, value) => { if (!map.has(identity)) map.set(identity, value); };
   segments.forEach((segment, order) => {
     const structure = segment.structure;
@@ -963,21 +1000,36 @@ function nativeSegmentLookup(segments) {
     if (structure.unitId && structure.segmentId) first(byIdentity, key(structure.fileId || "", structure.unitId, structure.segmentId), segment);
   });
   return {
-    markers: (index) => markersByUnit.get(index) || [],
+    verify() {
+      if (resolved.size !== segments.length) throw new Error("XLIFF contains repeated or unmapped segment rows. Reimport the original file.");
+    },
+    markers(index, unit) {
+      const markers = markersByUnit.get(index) || [];
+      if (!markers.length) return markers;
+      const file = ancestorByName(unit, "file");
+      const ids = new Set();
+      for (const segment of markers) {
+        const mid = segment.structure.segmentMid;
+        if (ids.has(mid)) throw new Error("XLIFF segment marker is repeated.");
+        ids.add(mid);
+        claim(segment, unit, file);
+      }
+      return markers;
+    },
     unit(unit, index, fileIndex, uniqueId) {
       const id = attr(unit, "id"), file = ancestorByName(unit, "file");
       const indexed = byUnit.get(index) || legacyUnits.get(key("index", fileIndex, id)) || legacyUnits.get(key("original", attr(file, "original"), id));
-      if (indexed) return indexed;
+      if (indexed) return claim(indexed, unit, file);
       const unscoped = legacyUnits.get(key("unscoped", "", id));
       if (unscoped && !uniqueId) throw new Error("Legacy XLIFF unit identity is ambiguous across files. Reimport the original file.");
-      return unscoped || (positional ? segments[index] : null);
+      return claim(unscoped || (positional ? segments[index] : null), unit, file);
     },
     segment(file, unit, native, unitIndex, segmentIndex) {
       const fileId = attr(file, "id");
       const specific = byPosition.get(key(unitIndex, segmentIndex, fileId));
       const generic = byPosition.get(key(unitIndex, segmentIndex, ""));
       const position = specific && generic ? (specific.order < generic.order ? specific : generic) : specific || generic;
-      return position?.segment || byIdentity.get(key(fileId, attr(unit, "id"), attr(native, "id"))) || null;
+      return claim(position?.segment || byIdentity.get(key(fileId, attr(unit, "id"), attr(native, "id"))), unit, file, native);
     }
   };
 }
@@ -1199,7 +1251,7 @@ function updateXliff12Targets(xml, segments) {
   units.forEach((unit) => idCounts.set(attr(unit, "id"), (idCounts.get(attr(unit, "id")) || 0) + 1));
   units.forEach((unit, index) => {
     if (effectiveAttribute(unit, "translate", "yes").toLowerCase() === "no") return;
-    const segmented = lookup.markers(index);
+    const segmented = lookup.markers(index, unit);
     if (segmented.length) {
       const segmentedSource = firstChildByName(unit, "seg-source");
       const sourceMarkers = descendantsByName(segmentedSource, "mrk").filter((node) => attr(node, "mtype") === "seg");
@@ -1224,7 +1276,10 @@ function updateXliff12Targets(xml, segments) {
         if (!source || !marker) throw new Error(`XLIFF segment marker ${mid} is missing.`);
         const originalValue = xliff12NodeContent(marker);
         stateChanged ||= Boolean(segment.status && segment.status !== statusForXliff12Target(target, originalValue));
-        if (originalValue !== String(segment.target ?? "")) updateXliff12TargetElement(xml, marker, segment, source);
+        if (originalValue !== String(segment.target ?? "")) {
+          keepXliffSpace(unit, segment.target, originalValue);
+          updateXliff12TargetElement(xml, marker, segment, source);
+        }
       }
       if (stateChanged || !existing) target.setAttribute("state", segmented.every((segment) => segment.status === "confirmed") ? "translated" : "needs-review-translation");
       return;
@@ -1239,8 +1294,12 @@ function updateXliff12Targets(xml, segments) {
     if (!contentChanged && !stateChanged) return;
     const targetElement = existing || ensureDirectChildAfter(xml, unit, "target", sourceElement);
     if (stateChanged || !existing) targetElement.setAttribute("state", stateForXliff12(segment));
-    if (contentChanged) updateXliff12TargetElement(xml, targetElement, segment, sourceElement);
+    if (contentChanged) {
+      keepXliffSpace(unit, segment.target, originalValue);
+      updateXliff12TargetElement(xml, targetElement, segment, sourceElement);
+    }
   });
+  lookup.verify();
 }
 
 function templateMapForXliff2Segment(segmentElement) {
@@ -1334,18 +1393,39 @@ function updateXliff2Targets(xml, segments, project) {
       }
       if (!contentChanged) return;
       const targetElement = existing || ensureDirectChildAfter(xml, segmentElement, "target", sourceElement);
+      keepXliffSpace(targetElement, segment.target, originalValue);
       if (!attr(root, "trgLang") && cleanText(project?.targetLang)) root.setAttribute("trgLang", cleanText(project.targetLang));
       if (characterContent(sourceElement) && characterContent(targetElement)) updateLiteralTarget(xml, targetElement, sourceElement, segment);
       else appendXliff2InlineContent(xml, targetElement, segment.target || "", segmentElement);
     });
   });
+  lookup.verify();
 }
 
-// The DOM normalizes declarations, entity spellings and physical newlines. For
-// text-only edits splice the changed character range into the original XML.
+function updatedXliffOpeningTag(token, before, after) {
+  const escapeValue = (value) => esc(value).replaceAll("'", "&apos;").replaceAll("\r", "&#13;").replaceAll("\n", "&#10;").replaceAll("\t", "&#9;");
+  let result = token.replace(/(\s+([^\s=]+)\s*=\s*)(["'])([\s\S]*?)\3/g, (raw, prefix, name, quote) => {
+    if (!after.hasAttribute(name)) return "";
+    const value = after.getAttribute(name);
+    return before.getAttribute(name) === value ? raw : prefix + quote + escapeValue(value) + quote;
+  });
+  for (const attr of after.attributes) {
+    if (!before.hasAttribute(attr.name)) {
+      result = result.replace(/\/?>$/, (close) => " " + attr.name + '="' + escapeValue(attr.value) + '"' + close);
+    }
+  }
+  return result;
+}
+
+// Patch text ranges, workflow attributes and inserted/restructured targets
+// independently. The source, notes and vendor metadata keep their original
+// declarations, whitespace, namespace prefixes and entity spellings.
 function originalTextExport(input, before, after) {
-  if (/<!DOCTYPE\b/i.test(input)) return null;
   const changes = new Map();
+  const attributes = new Map();
+  const newTargets = new Map();
+  const content = new Map();
+  const serializer = new XMLSerializer();
   const pending = [[before.documentElement, after.documentElement]];
   while (pending.length) {
     const [a, b] = pending.pop();
@@ -1353,24 +1433,69 @@ function originalTextExport(input, before, after) {
     if (a.nodeType === Node.TEXT_NODE || a.nodeType === Node.CDATA_SECTION_NODE) {
       if (a.data !== b.data) changes.set(a, b.data);
     } else if (a.nodeType === Node.ELEMENT_NODE) {
-      if (!a.cloneNode(false).isEqualNode(b.cloneNode(false)) || a.childNodes.length !== b.childNodes.length) return null;
-      for (let i = 0; i < a.childNodes.length; i++) pending.push([a.childNodes[i], b.childNodes[i]]);
+      if (a.namespaceURI !== b.namespaceURI) return null;
+      if (!a.cloneNode(false).isEqualNode(b.cloneNode(false))) attributes.set(a, b);
+      const beforeNodes = Array.from(a.childNodes);
+      const afterNodes = Array.from(b.childNodes);
+      if (afterNodes.length === beforeNodes.length + 1 && ["trans-unit", "segment"].includes(a.localName)) {
+        const index = afterNodes.findIndex((node) => node.localName === "target" && node.namespaceURI === b.namespaceURI);
+        const previous = beforeNodes[index - 1];
+        if (!previous || !["source", "seg-source"].includes(previous.localName)) return null;
+        const target = afterNodes.splice(index, 1)[0];
+        newTargets.set(previous, serializer.serializeToString(target));
+      }
+      if (afterNodes.length !== beforeNodes.length || beforeNodes.some((node, i) => node.nodeName !== afterNodes[i].nodeName)) {
+        if (!["target", "mrk", "g", "pc"].includes(a.localName)) return null;
+        content.set(a, afterNodes.map((node) => serializer.serializeToString(node)).join(""));
+        continue;
+      }
+      for (let i = 0; i < beforeNodes.length; i++) pending.push([beforeNodes[i], afterNodes[i]]);
     } else if (!a.isEqualNode(b)) return null;
   }
-  if (!changes.size) return input;
+  if (!changes.size && !attributes.size && !newTargets.size && !content.size) return input;
   const elements = Array.from(before.getElementsByTagName("*"));
   const stack = [];
   const patches = [];
   let elementIndex = 0;
-  const tokens = /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<\/[^>]*>|<(?:[^<>"']|"[^"]*"|'[^']*')+>|[^<]+/g;
+  const tokens = /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>"'[]|"[^"]*"|'[^']*'|\[[\s\S]*?\]\s*(?=>))*>|<\/[^>]*>|<(?:[^<>"']|"[^"]*"|'[^']*')+>|[^<]+/g;
+  const insertTarget = (element, offset) => {
+    if (newTargets.has(element)) {
+      patches.push({ start: offset, end: offset, value: newTargets.get(element) });
+      newTargets.delete(element);
+    }
+  };
   for (const { 0: token, index } of input.matchAll(tokens)) {
-    if (token.startsWith("<?") || token.startsWith("<!--")) continue;
-    if (token.startsWith("</")) { stack.pop(); continue; }
+    if (token.startsWith("<?") || token.startsWith("<!--") || token.startsWith("<!DOCTYPE")) continue;
+    if (token.startsWith("</")) {
+      const frame = stack.pop();
+      if (!frame || frame.element.nodeName !== token.slice(2, -1).trim()) return null;
+      if (content.has(frame.element)) {
+        patches.push({ start: frame.start, end: index, value: content.get(frame.element) });
+        content.delete(frame.element);
+      }
+      insertTarget(frame.element, index + token.length);
+      continue;
+    }
     const cdata = token.startsWith("<![CDATA[");
     if (token[0] === "<" && !cdata) {
       const element = elements[elementIndex++];
-      if (!element) return null;
-      if (!token.endsWith("/>")) stack.push({ nodes: Array.from(element.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE || n.nodeType === Node.CDATA_SECTION_NODE), cursor: 0 });
+      if (!element || element.nodeName !== token.slice(1).match(/^[^\s/>]+/)?.[0]) return null;
+      const end = index + token.length;
+      let value = token;
+      if (attributes.has(element)) {
+        value = updatedXliffOpeningTag(value, element, attributes.get(element));
+        attributes.delete(element);
+      }
+      if (token.endsWith("/>")) {
+        if (content.has(element)) {
+          value = value.slice(0, -2) + ">" + content.get(element) + "</" + element.nodeName + ">";
+          content.delete(element);
+        }
+      } else {
+        stack.push({ element, start: end, nodes: Array.from(element.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE || n.nodeType === Node.CDATA_SECTION_NODE), cursor: 0 });
+      }
+      if (value !== token) patches.push({ start: index, end, value });
+      if (token.endsWith("/>")) insertTarget(element, end);
       continue;
     }
     const frame = stack.at(-1);
@@ -1409,10 +1534,11 @@ function originalTextExport(input, before, after) {
     patches.push({ start: base + start, end: base + end, value: cdata ? replacement : escText(replacement) });
     changes.delete(node);
   }
-  if (changes.size) return null;
+  if (changes.size || attributes.size || newTargets.size || content.size || stack.length || elementIndex !== elements.length) return null;
   let cursor = 0;
   const result = [];
   for (const patch of patches) {
+    if (patch.start < cursor) return null;
     result.push(input.slice(cursor, patch.start), patch.value);
     cursor = patch.end;
   }
@@ -1430,10 +1556,12 @@ function encodeNativeXliff(text, structure) {
   const label = actual.toUpperCase();
   if (declaration) {
     const fixed = /\bencoding\s*=/.test(declaration)
-      ? declaration.replace(/(\bencoding\s*=\s*)(["'])[^"']*\2/i, (_, prefix, quote) => `${prefix}${quote}${label}${quote}`)
-      : declaration.replace(/\?>$/, ` encoding="${label}"?>`);
+      ? declaration.replace(/(\bencoding\s*=\s*)(["'])([^"']*)\2/i, (raw, prefix, quote, encoding) =>
+        encoding.toLowerCase() === actual || (encoding.toLowerCase() === "utf-16" && actual.startsWith("utf-16") && requested.bom)
+          ? raw : `${prefix}${quote}${label}${quote}`)
+      : actual === "utf-8" ? declaration : declaration.replace(/\s*(standalone\s*=.*)?\?>$/, (_, standalone) => ` encoding="${label}"${standalone ? " " + standalone : ""}?>`);
     text = fixed + text.slice(declaration.length);
-  } else text = `<?xml version="1.0" encoding="${label}"?>\n${text}`;
+  } else if (actual !== "utf-8") text = `<?xml version="1.0" encoding="${label}"?>\n${text}`;
   return encoder
     ? encoder.encodeText(text, { encoding: actual, bom: Boolean(requested.bom) && encoded.preserved }).content
     : new TextEncoder().encode(text);

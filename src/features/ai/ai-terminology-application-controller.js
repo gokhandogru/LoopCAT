@@ -11,7 +11,7 @@ import { validateAiTerminologyApplicationControllerOptions } from "./ai-command-
  * @param {{
  *   editorSessionStore: { getProject: () => any, getSegments: () => any[], replaceSegments: (segments: any[]) => void },
  *   selection: { getActiveSegment: () => any, getActiveIndex: () => number },
- *   scope: { getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[] },
+ *   scope: { getSelectionSegments?: () => any[], getVisibleSegments: () => any[], getDocumentSegments: () => any[], isLocked: (segment: any) => boolean, getTags: (segment: any) => any[] },
  *   settings: { persist: (operation?: any) => Promise<any>, runtimeConfig: (settings: any) => any, assertReady: (settings: any, config: any, action: string) => void },
  *   providers: { get: (settings: any) => any, sharesExternally: (settings: any) => boolean },
  *   consent: { externalShare: (details: object) => boolean | Promise<boolean> },
@@ -246,6 +246,7 @@ export function createAiTerminologyApplicationController(options) {
   function scopeSegments(settings = {}) {
     const mode = settings.mode || "untranslated";
     if (mode === "selected") return selection.getActiveSegment() ? [selection.getActiveSegment()] : [];
+    if (mode === "selection") return scope.getSelectionSegments?.() || [];
     if (mode === "visible") return scope.getVisibleSegments();
     if (mode === "project") return editorSessionStore.getSegments();
     if (mode === "untranslated") {

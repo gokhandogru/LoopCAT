@@ -1,13 +1,15 @@
+import { plainSuggestion, reusableTarget, suggestionContext } from "./translation-safety.js";
+
 /**
  * Owns concordance keyword selection, linked-TM search, safe result rendering,
  * target insertion intent, and overlay lifecycle. Repository, localization,
  * resource selection, target commands, and browser DOM primitives are injected.
  *
  * @param {{
- *   elements: { overlay: any, closeButton: any, meta: any, results: any, openButton?: any, queryInput?: any, scopeSelect?: any, resourceSelect?: any, searchButton?: any },
- *   session: { getProject: () => any },
+ *   elements: { overlay: any, closeButton: any, meta: any, results: any, openButton?: any, queryInput?: any, scopeSelect?: any, resourceSelect?: any, searchButton?: any, pages?: any },
+ *   session: { getProject: () => any, getSegment?: () => any, selection?: (segment: any) => {start: number, end: number} },
  *   navigation: { getView: () => string },
- *   tm: { listEntries: () => Promise<any[]>, getNames: () => string[], getLinks?: () => any[] },
+ *   tm: { listEntries: () => Promise<any[]>, getNames: () => string[], getLinks?: () => any[], search?: (options: object) => Promise<{items:any[], next?:object}> },
  *   resources: { summary: () => any },
  *   languages: { display: () => string },
  *   localization: { label: (key: string, values?: object) => string, source: (text: string) => string, sourceHtml: (text: string) => string },
@@ -78,6 +80,13 @@ export function createConcordanceController(options) {
   let searchVersion = 0;
   let visibleButtons = [];
   let returnTarget = null;
+  let activeRequest;
+  let editorContext = "";
+  let editorSelection = null;
+  const context = () => {
+    const segment = session.getSegment?.();
+    return JSON.stringify([suggestionContext(session.getProject(), segment), segment?.target, segment?.status]);
+  };
   const handleSearchClick = () => void search();
 
   function selectedKeyword() {
@@ -100,12 +109,42 @@ export function createConcordanceController(options) {
 
   function close() {
     searchVersion++;
+    activeRequest?.abort();
+    clearPages();
     elements.overlay.classList.add("hidden");
     if (elements.overlay.open) elements.overlay.close();
     elements.results.replaceChildren();
     visibleButtons = [];
     activeIndex = 0;
     returnTarget?.focus?.();
+  }
+
+  function clearPages() {
+    if (!elements.pages) return;
+    elements.pages.hidden = true;
+    elements.pages.replaceChildren();
+  }
+
+  function renderPages(keyword, history, next, version) {
+    if (!elements.pages || (!next && history.length === 1)) return;
+    const makeButton = (label, enabled, nextHistory) => {
+      const button = dom.createElement("button");
+      button.type = "button";
+      button.disabled = !enabled;
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        if (version === searchVersion) void search(keyword, nextHistory);
+      });
+      return button;
+    };
+    const page = dom.createElement("span");
+    page.textContent = localization.source("Page") + " " + history.length;
+    elements.pages.replaceChildren(
+      makeButton(localization.source("Previous page"), history.length > 1, history.slice(0, -1)),
+      page,
+      makeButton(localization.source("Next page"), Boolean(next), [...history, next])
+    );
+    elements.pages.hidden = false;
   }
 
   function reveal() {
@@ -126,10 +165,15 @@ export function createConcordanceController(options) {
 
   function selectedResourceEntries(entries) {
     const hasResourceLinks = typeof tm.getLinks === "function";
-    const links = hasResourceLinks ? tm.getLinks() || [] : [];
+    const links = hasResourceLinks ? (tm.getLinks() || []).filter((link) => link.lookup !== false) : [];
     if (hasResourceLinks && !links.length) return [];
     const allowedNames = new Set(
-      hasResourceLinks ? links.map((link) => link.cachedName || link.name).filter(Boolean) : tm.getNames()
+      hasResourceLinks
+        ? links
+            .filter((link) => !link.resourceId)
+            .map((link) => link.cachedName || link.name)
+            .filter(Boolean)
+        : tm.getNames()
     );
     const allowedIds = new Set(
       links
@@ -140,7 +184,8 @@ export function createConcordanceController(options) {
     const selectedResourceId = elements.resourceSelect?.value || "";
     return entries.filter(
       (entry) =>
-        (allowedIds.has(entry.resourceId) || allowedNames.has(entry.tmName)) &&
+        (allowedIds.has(entry.resourceId) ||
+          ((!entry.resourceId || !hasResourceLinks) && allowedNames.has(entry.tmName))) &&
         (!selectedResourceId || entry.resourceId === selectedResourceId)
     );
   }
@@ -163,10 +208,13 @@ export function createConcordanceController(options) {
     if (options.some((option) => option.value === current)) elements.resourceSelect.value = current;
   }
 
-  async function search(keyword = elements.queryInput?.value || selectedKeyword()) {
+  async function search(keyword = elements.queryInput?.value || selectedKeyword(), history = [undefined]) {
     const project = session.getProject();
     if (!project) return;
     const version = ++searchVersion;
+    activeRequest?.abort();
+    const request = (activeRequest = new AbortController());
+    clearPages();
     keyword = String(keyword || "")
       .trim()
       .replace(/\s+/g, " ");
@@ -186,21 +234,49 @@ export function createConcordanceController(options) {
     }
     if (elements.queryInput) elements.queryInput.value = keyword;
     const query = text.normalizeCase(keyword);
-    const entries = await tm.listEntries();
-    if (version !== searchVersion || session.getProject()?.id !== project.id) return;
-    const scope = elements.scopeSelect?.value || "source";
-    const results = selectedResourceEntries(entries)
-      .filter((entry) => entry.sourceLang === project.sourceLang && entry.targetLang === project.targetLang)
-      .filter(
-        (entry) =>
-          (scope !== "target" && text.normalizeCase(entry.source).includes(query)) ||
-          (scope !== "source" && text.normalizeCase(entry.target).includes(query))
-      )
-      .sort(
-        (left, right) =>
-          new Date(right.updatedAt || right.createdAt || 0).getTime() -
-          new Date(left.updatedAt || left.createdAt || 0).getTime()
-      );
+    const scope = elements.scopeSelect?.value || "both";
+    let results;
+    if (tm.search) {
+      visibleButtons = [];
+      elements.results.replaceChildren();
+      elements.meta.textContent = localization.source("Searching translation memories…");
+      reveal();
+      try {
+        const page = await tm.search({
+          query: keyword,
+          sourceLang: project.sourceLang,
+          targetLang: project.targetLang,
+          side: scope,
+          resourceId: elements.resourceSelect?.value,
+          resourceLinks: tm.getLinks?.() || [],
+          cursor: history.at(-1),
+          signal: request.signal
+        });
+        if (version !== searchVersion || editorContext !== context()) return;
+        results = page.items;
+        renderPages(keyword, history, page.next, version);
+      } catch (error) {
+        if (version !== searchVersion) return;
+        elements.meta.textContent = localization.source("Concordance search failed.");
+        status.set(error.message, "dirty");
+        return;
+      }
+    } else {
+      const entries = await tm.listEntries();
+      if (version !== searchVersion || session.getProject()?.id !== project.id) return;
+      results = selectedResourceEntries(entries)
+        .filter((entry) => entry.sourceLang === project.sourceLang && entry.targetLang === project.targetLang)
+        .filter(
+          (entry) =>
+            (scope !== "target" && text.normalizeCase(entry.source).includes(query)) ||
+            (scope !== "source" && text.normalizeCase(entry.target).includes(query))
+        )
+        .sort(
+          (left, right) =>
+            new Date(right.updatedAt || right.createdAt || 0).getTime() -
+            new Date(left.updatedAt || left.createdAt || 0).getTime()
+        );
+    }
     elements.meta.textContent = localization.label("concordanceResultSummary", {
       keyword,
       resource: resources.summary().tmLabel,
@@ -235,6 +311,23 @@ export function createConcordanceController(options) {
         card.querySelectorAll?.(".concordance-source, .concordance-target").forEach((line) => {
           line.dir = "auto";
         });
+        const value = reusableTarget(entry);
+        if (!value || !plainSuggestion(value)) {
+          const warning = dom.createElement("span");
+          warning.textContent = localization.source("Protected codes require manual review.");
+          card.querySelector("footer").append(warning);
+          fragment.append(card);
+          return;
+        }
+        function insert(atCaret) {
+          if (version !== searchVersion || context() !== editorContext || reusableTarget(entry) !== value) return;
+          target.insert(value, {
+            channel: "concordance",
+            resourceId: entry.id || "",
+            ...(atCaret && editorSelection ? { atCaret: true, selection: editorSelection } : {})
+          });
+          close();
+        }
         const insertButton = dom.createElement("button");
         insertButton.type = "button";
         insertButton.textContent = localization.source("Insert target");
@@ -243,18 +336,23 @@ export function createConcordanceController(options) {
           activeIndex = visibleButtons.indexOf(insertButton);
           syncActive(false);
         });
-        insertButton.addEventListener("click", () => {
-          target.insert(entry.target, {
-            channel: "concordance",
-            resourceId: entry.id || ""
-          });
-          close();
-        });
+        insertButton.addEventListener("click", () => insert(true));
         visibleButtons.push(insertButton);
         card.querySelector("footer").append(insertButton);
+        if (editorSelection) {
+          insertButton.textContent = localization.source("Insert at caret");
+          insertButton.setAttribute("aria-label", insertButton.textContent + " · " + value);
+          const replace = dom.createElement("button");
+          replace.type = "button";
+          replace.textContent = localization.source("Replace target");
+          replace.setAttribute("aria-label", replace.textContent + " · " + value);
+          replace.addEventListener("click", () => insert(false));
+          card.querySelector("footer").append(replace);
+        }
         fragment.append(card);
       });
       elements.results.replaceChildren(fragment);
+      elements.results.scrollTop = 0;
     }
     reveal();
     activeIndex = 0;
@@ -266,12 +364,23 @@ export function createConcordanceController(options) {
     if (navigation.getView() !== "editor" || !session.getProject()) return;
     const keyword = selectedKeyword();
     returnTarget = dom.getActiveElement();
+    editorContext = context();
+    const segment = session.getSegment?.();
+    editorSelection = segment ? session.selection?.(segment) : null;
     renderResourceOptions();
     await search(keyword);
   }
 
   const handleClose = () => close();
   const handleOpen = () => void open();
+  const invalidate = () => {
+    searchVersion++;
+    activeRequest?.abort();
+    visibleButtons = [];
+    clearPages();
+    elements.results.replaceChildren();
+    elements.meta.textContent = languages.display();
+  };
   const handleOverlayClick = (event) => {
     if (event.target === elements.overlay) close();
   };
@@ -306,6 +415,9 @@ export function createConcordanceController(options) {
     elements.overlay.addEventListener("keydown", handleKeydown);
     elements.searchButton?.addEventListener?.("click", handleSearchClick);
     elements.queryInput?.addEventListener?.("keydown", handleSearchKeydown);
+    elements.queryInput?.addEventListener?.("input", invalidate);
+    elements.scopeSelect?.addEventListener?.("change", handleSearchClick);
+    elements.resourceSelect?.addEventListener?.("change", handleSearchClick);
     mounted = true;
     return true;
   }
@@ -318,6 +430,10 @@ export function createConcordanceController(options) {
     elements.overlay.removeEventListener("keydown", handleKeydown);
     elements.searchButton?.removeEventListener?.("click", handleSearchClick);
     elements.queryInput?.removeEventListener?.("keydown", handleSearchKeydown);
+    elements.queryInput?.removeEventListener?.("input", invalidate);
+    elements.scopeSelect?.removeEventListener?.("change", handleSearchClick);
+    elements.resourceSelect?.removeEventListener?.("change", handleSearchClick);
+    activeRequest?.abort();
     mounted = false;
     return true;
   }

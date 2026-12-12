@@ -406,11 +406,11 @@ function looksHuman(value) {
   return true;
 }
 
-function add(messagesByText, text, description, location) {
+function add(messagesByText, text, description, location, explicit = false) {
   const message = String(text || "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!looksHuman(message)) return;
+  if (!message || (!explicit && !looksHuman(message))) return;
   if (!messagesByText.has(message)) {
     messagesByText.set(message, { description, locations: [] });
   }
@@ -736,6 +736,12 @@ function main() {
   extractScript(messagesByText, reportExportControllerPath, "src/reports/report-export-controller.js");
 
   const existing = existingMessages();
+  for (const area of ["core","review","context","reuse"]) {
+    const file = "./productivity-" + area + "-i18n.cjs";
+    for (const message of Object.keys(require(file))) {
+      add(messagesByText, message, "Translator productivity workflows.", "scripts/" + file.slice(2), true);
+    }
+  }
   for (const [message, locations] of require("./resource-i18n-messages.cjs").collectResourceMessages(root)) {
     for (const location of locations) add(messagesByText, message, "Resource library and dedicated TM/TB editor.", location);
   }

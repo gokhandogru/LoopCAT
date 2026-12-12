@@ -7,6 +7,7 @@ import { markQaIncomplete } from '../features/quality/qa-completeness.js';
  *
  * @param {{
  *   exchange?: any,
+ *   spelling?: () => Promise<any>,
  *   session: { getProject: () => any, getSegments: () => any[] },
  *   autosave: { flush: () => Promise<any> },
  *   resources: { getTmNames: () => string[], getTermBaseNames: () => string[], summarize: (project: any) => any },
@@ -111,6 +112,9 @@ export function createReportDataService(options) {
       markQaIncomplete(qaChecks, packRun.incomplete);
       if (packRun.incomplete) validation.warnings.push("Required Exchange checks: Not evaluated.");
     }
+    const spelling = options.spelling
+      ? await Promise.resolve().then(() => options.spelling()).catch(() => ({status:"failed",findings:[]}))
+      : undefined;
     const qualityPassport = reporting.buildQualityPassportData({
       project: session.getProject(),
       segments: session.getSegments(),
@@ -126,6 +130,11 @@ export function createReportDataService(options) {
     });
     return {
       generatedAt: timestamp(),
+      ...(spelling ? { spelling: {
+        status: spelling.status,
+        count: spelling.findings.length,
+        items: spelling.findings.slice(0, 50).map(({word,index,documentName})=>({word,index,documentName}))
+      } } : {}),
       project: session.getProject(),
       resources: resources.summarize(session.getProject()),
       analysis,

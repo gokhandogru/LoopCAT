@@ -1,3 +1,5 @@
+import { forbidden, forbiddenTargetFilter, plainSuggestion, reusableTarget } from "./translation-safety.js";
+
 const MAX_CANDIDATES = 512;
 const MAX_EXAMINED_CHARACTERS = 65_536;
 const MAX_SUGGESTION_LENGTH = 160;
@@ -50,8 +52,15 @@ function tmKind(match) {
   return "fuzzy";
 }
 
-export function prepareCompletionCandidates({ tmMatches = [], termMatches = [], locale = "", usage = {} } = {}) {
+export function prepareCompletionCandidates({
+  tmMatches = [],
+  fragments = [],
+  termMatches = [],
+  locale = "",
+  usage = {}
+} = {}) {
   const byText = new Map();
+  const blocked = forbiddenTargetFilter(termMatches, locale);
   let examinedCharacters = 0;
   const compare = (a, b) =>
     rankFor(a.kind) - rankFor(b.kind) ||
@@ -61,14 +70,14 @@ export function prepareCompletionCandidates({ tmMatches = [], termMatches = [], 
     a.text.length - b.text.length;
   function add(text, candidate) {
     const value = String(text || "").trim();
-    if (!value || value.length > MAX_SUGGESTION_LENGTH || /<[^>]*>|\{\{?[^}]*\}?\}/u.test(value)) return;
+    if (!value || value.length > MAX_SUGGESTION_LENGTH || !plainSuggestion(value) || blocked(value)) return;
     const key = localeLower(value, locale);
     const next = { ...candidate, text: value, normalizedText: key, usage: Number(usage[key]) || 0 };
     const current = byText.get(key);
     if (!current || compare(next, current) < 0) byText.set(key, next);
   }
   for (const term of termMatches) {
-    if (term.isForbidden || term.status === "forbidden" || !term.targetTerm) continue;
+    if (forbidden(term) || !term.targetTerm) continue;
     add(term.targetTerm, {
       kind: term.status === "admitted" ? "terminologyAdmitted" : "terminologyPreferred",
       resourceId: term.resourceId || "",
@@ -80,10 +89,11 @@ export function prepareCompletionCandidates({ tmMatches = [], termMatches = [], 
       why: `${term.status === "admitted" ? "Admitted" : "Preferred"} terminology for “${term.sourceTerm || "source term"}”`
     });
   }
-  for (const match of tmMatches) {
+  for (const match of [...fragments, ...tmMatches]) {
+    if (match.requiresReview || match.substitution || match.numericMismatch || match.searchComplete === false) continue;
     if (Number(match.effectiveScore ?? match.score) < 70) continue;
-    const target = String(match.target || "");
-    if (!target || examinedCharacters + target.length > MAX_EXAMINED_CHARACTERS) break;
+    const target = reusableTarget(match);
+    if (!target || examinedCharacters + target.length > MAX_EXAMINED_CHARACTERS || !plainSuggestion(target)) continue;
     examinedCharacters += target.length;
     const words = targetWordSpans(target, locale);
     const kind = tmKind(match);

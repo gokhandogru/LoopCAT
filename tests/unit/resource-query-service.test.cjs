@@ -4,7 +4,7 @@ const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 const vm = require("node:vm");
 const esbuild = require("esbuild");
-const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
+const { IDBFactory, IDBKeyRange, IDBObjectStore } = require("fake-indexeddb");
 const root = path.resolve(__dirname, "../..");
 const load = (name) => import(pathToFileURL(path.join(root, "src/features/resources", name)).href);
 
@@ -141,7 +141,7 @@ test("query client rejects obsolete searches and aborts without exposing stale r
   service.dispose();
 });
 
-test("resource query worker reads only resourceId rows and invalidates cached pages after committed writes", async () => {
+test("resource query worker reads only resourceId rows and invalidates cached pages after committed writes", async (t) => {
   const indexedDB = new IDBFactory();
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open("cathan-local-cat", 9);
@@ -198,6 +198,8 @@ test("resource query worker reads only resourceId rows and invalidates cached pa
     Map,
     Set
   });
+  const read = t.mock.method(IDBObjectStore.prototype, "get");
+  const keys = t.mock.method(IDBObjectStore.prototype, "getKey");
   const input = { type: "tm", resourceId: "one", limit: 100 };
   await self.onmessage({ data: { type: "query", id: 1, input } });
   assert.equal(messages[0].result.total, 1);
@@ -217,5 +219,42 @@ test("resource query worker reads only resourceId rows and invalidates cached pa
   await self.onmessage({ data: { type: "query", id: 4, input } });
   assert.equal(messages[2].result.generation, messages[1].result.generation);
   assert.equal(messages[2].result.total, 2);
+  await self.onmessage({ data: { type: "query", id: 5, input: { ...input, resourceId: "absent" } } });
+  assert.match(messages[3].error.message, /no longer exists/);
+  assert.equal(read.mock.calls.filter((call) => call.this.name === "resources").length, 0);
+  assert.equal(keys.mock.calls.filter((call) => call.this.name === "resources").length, 5);
+
+  // Dense primary-key ranges still contain foreign and legacy records. A
+  // full-resource export, like a page, must never include those records.
+  const batches = t.mock.method(IDBObjectStore.prototype, "getAll");
+  const dense = Array.from({ length: 2400 }, (_, i) => ({
+    id: "m" + String(i).padStart(4, "0"),
+    source: "Dense " + i,
+    resourceId: i % 20 ? "one" : "other"
+  }));
+  await write([...dense, { id: "m1000a", source: "unassigned" }], 4);
+  await self.onmessage({ data: { type: "query", id: 6, input, all: true } });
+  const exported = messages[4].result;
+  assert.equal(exported.length, 2282);
+  assert.ok(exported.every((row) => row.resourceId === "one"));
+  assert.equal(new Set(exported.map((row) => row.id)).size, exported.length);
+  assert.ok(batches.mock.calls.length >= 2);
+  assert.ok(batches.mock.calls.every((call) => call.arguments[1] <= 2048));
+
+  // An interleaved suffix triggers indexed fallback, with neither duplicate
+  // rows nor loss of later updates after the generation changed.
+  const sparse = Array.from({ length: 4400 }, (_, i) => ({
+    id: "n" + String(i).padStart(4, "0"),
+    source: "Sparse " + i,
+    resourceId: i % 100 ? "other" : "one"
+  }));
+  await write([...sparse, { id: "c", source: "new value", resourceId: "one" }], 5);
+  await self.onmessage({ data: { type: "query", id: 7, input, all: true } });
+  const changed = messages[5].result;
+  assert.equal(changed.length, 2326);
+  assert.equal(new Set(changed.map((row) => row.id)).size, changed.length);
+  assert.ok(changed.every((row) => row.resourceId === "one"));
+  assert.equal(changed.find((row) => row.id === "c").source, "new value");
+  assert.ok(changed.some((row) => row.id === "n4300"));
   db.close();
 });

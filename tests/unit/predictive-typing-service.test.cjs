@@ -11,6 +11,22 @@ function loadPredictiveTyping() {
   return import(pathToFileURL(path.join(root, "src/features/editor/predictive-typing-service.js")).href);
 }
 
+test("prediction never tokenizes protected payloads and respects forbidden terms across TM channels", async () => {
+  const { prepareCompletionCandidates } = await loadPredictiveTyping();
+  const candidates = prepareCompletionCandidates({
+    locale: "tr",
+    termMatches: [{ targetTerm: "eski", status: "forbidden" }],
+    tmMatches: [
+      { score: 92, target: '<ph id="7"/> Eski sayı', safeToApply: false },
+      { score: 99, target: '<ph id="8"/> payload' },
+      { score: 92, target: "Eski ürün" },
+      { score: 100, target: "raw", adaptedTarget: "Düzeltilmiş" },
+      { score: 90, target: "10 kutu", numericMismatch: true }
+    ]
+  });
+  assert.deepEqual(candidates.map((item) => item.text).sort(), ["Düzeltilmiş", "ürün"]);
+});
+
 test("predictive typing ranks safe terminology before TM fragments and honors resource priority", async () => {
   const { prepareCompletionCandidates } = await loadPredictiveTyping();
   const candidates = prepareCompletionCandidates({

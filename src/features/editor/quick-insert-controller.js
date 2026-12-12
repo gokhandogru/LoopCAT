@@ -1,3 +1,11 @@
+import {
+  forbidden,
+  forbiddenTargetFilter,
+  plainSuggestion,
+  reusableTarget,
+  suggestionContext
+} from "./translation-safety.js";
+
 function requireElement(value, label) {
   if (!value?.addEventListener || !value?.classList) {
     throw new TypeError(`QuickInsertController requires ${label}.`);
@@ -56,6 +64,13 @@ export function createQuickInsertController(options) {
   let activeIndex = 0;
   let visibleResults = [];
   let returnTarget = null;
+  let displayedContext = "";
+  let request = 0;
+
+  function currentContext() {
+    const segment = session.getSegment();
+    return JSON.stringify([suggestionContext(session.getProject(), segment), segment?.target, segment?.status]);
+  }
 
   function isOpen() {
     return !overlay.classList.contains("hidden");
@@ -79,8 +94,21 @@ export function createQuickInsertController(options) {
   }
 
   function buildResults() {
+    const terms = sources.getTerms();
+    const blocked = forbiddenTargetFilter(terms, session.getProject()?.targetLang);
     const tmResults = sources
       .getTm()
+      .filter(
+        (match) =>
+          !match.requiresReview &&
+          !match.substitution &&
+          !match.numericMismatch &&
+          match.matchKind !== "subsegment" &&
+          match.id !== "previous-source-version" &&
+          match.searchComplete !== false &&
+          reusableTarget(match) &&
+          !blocked(reusableTarget(match))
+      )
       .slice(0, 4)
       .map((match) => ({
         kind: "tm",
@@ -88,12 +116,30 @@ export function createQuickInsertController(options) {
         label: localization.source("TM match"),
         meta: `${Number(match.score || 0)}%${match.tmName ? ` · ${text(match.tmName)}` : ""}`,
         source: text(match.source),
-        target: text(match.target),
+        target: reusableTarget(match),
         value: match
       }));
-    const termResults = sources
-      .getTerms()
-      .filter((term) => !term.isForbidden && text(term.targetTerm))
+    const fragmentResults = (sources.getFragments?.() || [])
+      .filter((match) => reusableTarget(match) && plainSuggestion(match.target) && !blocked(match.target))
+      .slice(0, 3)
+      .map((match) => ({
+        kind: "fragment",
+        id: text(match.id),
+        label: localization.source("TM phrase"),
+        meta: text(match.tmName),
+        source: text(match.source),
+        target: reusableTarget(match),
+        value: match
+      }));
+    const termResults = terms
+      .filter(
+        (term) =>
+          !forbidden(term) &&
+          text(term.targetTerm).trim() &&
+          plainSuggestion(term.targetTerm) &&
+          !blocked(term.targetTerm)
+      )
+      .sort((a, b) => Number(a.status === "admitted") - Number(b.status === "admitted"))
       .slice(0, 3)
       .map((term) => ({
         kind: "term",
@@ -108,7 +154,7 @@ export function createQuickInsertController(options) {
       .getAi()
       .slice()
       .reverse()
-      .filter((suggestion) => text(suggestion.suggestedTarget))
+      .filter((suggestion) => text(suggestion.suggestedTarget).trim() && !blocked(suggestion.suggestedTarget))
       .slice(0, 2)
       .map((suggestion) => ({
         kind: "ai",
@@ -119,10 +165,11 @@ export function createQuickInsertController(options) {
         target: text(suggestion.suggestedTarget),
         value: suggestion
       }));
-    return [...tmResults, ...termResults, ...aiResults].slice(0, 9);
+    return [...termResults, ...tmResults, ...fragmentResults, ...aiResults].slice(0, 9);
   }
 
   function render() {
+    displayedContext = currentContext();
     visibleResults = buildResults();
     activeIndex = 0;
     resultsRoot.replaceChildren();
@@ -166,6 +213,7 @@ export function createQuickInsertController(options) {
   }
 
   function close({ restoreFocus = true } = {}) {
+    request++;
     if (!isOpen()) return false;
     overlay.classList.add("hidden");
     overlay.setAttribute("aria-hidden", "true");
@@ -179,9 +227,24 @@ export function createQuickInsertController(options) {
   async function execute(index = activeIndex) {
     const result = visibleResults[index];
     if (!result) return false;
+    if (
+      displayedContext !== currentContext() ||
+      !buildResults().some(
+        (next) =>
+          next.kind === result.kind &&
+          next.id === result.id &&
+          next.source === result.source &&
+          next.target === result.target
+      )
+    ) {
+      close();
+      return false;
+    }
     close({ restoreFocus: false });
     if (result.kind === "tm") {
       await actions.insertTm(result.target, { channel: "match", resourceId: result.id });
+    } else if (result.kind === "fragment") {
+      await actions.insertTm(result.target, { channel: "match", resourceId: result.id, atCaret: true });
     } else if (result.kind === "term") {
       await actions.insertTerm(result.target, { resourceId: result.id, sourceTerm: result.value.sourceTerm || "" });
     } else {
@@ -195,17 +258,18 @@ export function createQuickInsertController(options) {
     const project = session.getProject();
     const segment = session.getSegment();
     if (!project || !segment) return false;
-    const context = { projectId: project.id, segmentId: segment.id };
+    const context = currentContext();
+    const generation = ++request;
     returnTarget = ownerDocument.activeElement;
     await Promise.allSettled([sources.refreshTm(), sources.refreshTerms()]);
-    if (session.getProject()?.id !== context.projectId || session.getSegment()?.id !== context.segmentId) return false;
+    if (generation !== request || context !== currentContext()) return false;
     if (!render()) {
       status.set(localization.source("No TM, terminology, or saved AI suggestions are available."), "saved");
       return false;
     }
     if (meta) {
       meta.textContent = localization.source(
-        "Choose a result. TM and AI replace the target; terms insert at the caret."
+        "TM matches and AI replace the target. Phrases and terms insert at the caret."
       );
     }
     overlay.classList.remove("hidden");

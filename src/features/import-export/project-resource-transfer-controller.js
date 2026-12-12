@@ -6,6 +6,8 @@ import { validateProjectResourceTransferControllerOptions } from "./project-reso
  * presentation refreshes, downloads, and activity persistence remain injected.
  *
  * @param {{
+ *   transfer?: any,
+ *   decodingOptions?: () => {encoding:string},
  *   session: { getProject: () => any },
  *   files: {
  *     assertSize: (file: any, label: string) => unknown,
@@ -114,10 +116,51 @@ export function createProjectResourceTransferController(options) {
       : parsers.parseTermList(await files.readText(file), parseOptions);
   }
 
+  async function importOriginal(file, format) {
+    const isTm = format === "TMX";
+    const project = session.getProject();
+    const link = isTm ? resources.mainTmLink?.() : resources.selectedTermBaseLink?.();
+    if (link?.readOnly || link?.access === "read-only") throw new Error("This resource is read-only.");
+    const name = isTm ? resources.mainTmName() : resources.selectedTermBaseName();
+    const { resource, imported, skipped, invalid } = await options.transfer.importFile(file, {
+      type: isTm ? "tm" : "tb",
+      name,
+      resourceId: link?.resourceId,
+      projectResource: true,
+      encoding: options.decodingOptions?.().encoding,
+      sourceLang: project.sourceLang,
+      targetLang: project.targetLang,
+      projectName: `${project.name} TMX import`,
+      onProgress: isTm ? tmImportProgress(file, "Saving TM entries") : termImportProgress(file, "Saving terms")
+    });
+    resources.markProjectsUsingDirty(resource.type, resource.name, project.sourceLang, project.targetLang);
+    if (isTm) await refresh.tmMatches();
+    else {
+      await refresh.projectTerms({ rerender: true });
+      await refresh.terms();
+    }
+    const activityLogged = await activity.logOptionalProject(
+      "resource-import",
+      format + " imported",
+      {
+        fileName: file.name,
+        ...(isTm ? { entryCount: imported, tmName: name } : { termCount: imported, termBaseName: name }),
+        skipped,
+        invalid
+      },
+      format + " import"
+    );
+    const message =
+      `Imported ${imported} ${isTm ? "TM entries" : termLabel(imported)}` +
+      (skipped + invalid ? ` · ${skipped + invalid} skipped` : "");
+    status.set(status.appendActivityWarning(message, activityLogged), status.exportMode("saved", activityLogged));
+  }
+
   async function importTmx(file) {
     if (!session.getProject()) return;
     files.assertSize(file, "TMX file");
     await files.reportProgress("Reading TMX", file);
+    if (options.transfer) return importOriginal(file, "TMX");
     const text = await files.readText(file);
     await files.reportProgress("Parsing TMX", file);
     const parsedEntries = await parsers.parseTmx(
@@ -202,6 +245,7 @@ export function createProjectResourceTransferController(options) {
     if (!session.getProject()) return;
     files.assertSize(file, "TBX file");
     await files.reportProgress("Reading TBX", file);
+    if (options.transfer) return importOriginal(file, "TBX");
     const text = await files.readText(file);
     await files.reportProgress("Parsing TBX", file);
     const parsedTerms = await parsers.parseTbx(
@@ -257,6 +301,7 @@ export function createProjectResourceTransferController(options) {
     files.assertSize(file, "Term list file");
     const termBaseName = resources.selectedTermBaseName();
     await files.reportProgress("Reading term list", file);
+    if (options.transfer) return importOriginal(file, "Term list");
     const parsedTerms = await parseTermListFile(file, {
       sourceLang: session.getProject().sourceLang,
       targetLang: session.getProject().targetLang,
