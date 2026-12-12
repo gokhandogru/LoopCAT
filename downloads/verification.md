@@ -1,3 +1,35 @@
+# LoopCAT 0.0.4-dev.20261212.1 release verification
+
+Published on 12 December 2026 as a development preview.
+
+- [GitHub prerelease, all twelve files and checksums](https://github.com/gokhandogru/LoopCAT/releases/tag/preview-0.0.4-dev.20261212.1)
+- [All-platform workflow](https://github.com/gokhandogru/LoopCAT/actions/runs/49032516081)
+- [Package sizes, direct links and SHA-256 digests](latest-release.json)
+- [Release notes and upgrade guidance](../docs/releases/0.0.4-dev.20261212.1.md)
+- [Public downloads website](https://loopcat-downloads.gokhan-dogru.chatgpt.site)
+
+## Source and builds
+
+The [tagged source](https://github.com/gokhandogru/LoopCAT/commit/766131054020d221ed11f6072fa84a555cbe16dd) is `766131054020d221ed11f6072fa84a555cbe16dd`. The build ID is `0.0.4-dev.20261212.1+source.cf1a63a797e1`, derived from source fingerprint `cf1a63a797e180e7a531e6d25293e545456188b23f7825f4dac2f40b69566409`. Download-only changes to this directory preserve the packaged source.
+
+All seven jobs passed. The builds cover Windows installer and portable editions, universal macOS, Linux x64 and the static web application. The two Mac launch jobs unpacked the distributed archive and launched it on Apple Silicon and Intel. The final job checked the combined release bundle.
+
+The Windows and web receipts matched the source snapshot and ZIP contents. Downloaded platform artifacts passed their SHA-256 lists and the all-platform layout check. The Linux ZIP contains the original AppImage and DEB. A separate readback checked both hashes, CRCs and the AppImage executable bit.
+
+## Publication checks
+
+GitHub reported the expected sizes and SHA-256 digests for all ten application packages, the macOS guide and the checksum list. Anonymous HTTP checks confirmed all twelve files and byte counts. The public checksum list was downloaded and hashed. The three ZIP mirrors in this directory match the corresponding release files.
+
+The existing public downloads site was updated to version 14. Browser checks covered the ten package choices, matching checksum links, both Mac chip options, the live GitHub feed and the fallback snapshot. Checks also covered the news and gallery, narrow screens and the English and Arabic manual links. No installer clicks were counted by the browser checks.
+
+## Scope and limitations
+
+During preparation the version check caught a missing unsigned-preview label. The TMX and assignment workflows also exposed a contrast issue when buttons changed state. The final source corrects the label and switches the button background and text together. The original checks remain in place.
+
+Windows builds are unsigned. The universal macOS build uses an ad-hoc signature without Developer ID signing or notarization. This preview requires separately supplied signed dictionaries for spelling checks. Back up the workspace before updating and review final files in their target applications. See [file recovery](../docs/file-recovery.md) and [the preservation review](../docs/file-preservation-review-2026-12-12.md).
+
+---
+
 # LoopCAT 0.0.4-dev.20261210.1 release verification
 
 Verified and published on 10 December 2026.
