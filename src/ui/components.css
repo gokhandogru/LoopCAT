@@ -28,6 +28,8 @@
   background: var(--color-accent);
   color: var(--color-on-accent);
   box-shadow: var(--elevation-none);
+  /* Switch the fill with the text when a primary action becomes enabled. */
+  transition-property: border-color;
 }
 
 .liquid-glass-edition button:disabled,
